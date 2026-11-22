@@ -1,0 +1,5 @@
+# Eigene Messdaten nicht ins Repository
+test/data/
+*.vkx
+node_modules/
+.DS_Store

@@ -1,0 +1,82 @@
+# Vakaros Analyse
+
+Web-App (PWA) zur Auswertung von **Vakaros-Atlas**-Daten für das Leistungssegeln. Läuft im Browser auf **Mac und iPad**
+(Safari, Chrome), lässt sich auf dem iPad als App auf den Home-Bildschirm legen und funktioniert danach auch offline.
+Es wird **kein Apple-Entwickler-Account** benötigt, und es gibt keinen Server: Alle Daten bleiben lokal auf dem Gerät.
+
+## Funktionen
+
+- **Import**: `.vkx` (Originaldatei vom Atlas, Format v1.4) und `.csv` (Export aus Vakaros Connect).
+  Mac: per Drag & Drop oder Dateiauswahl. iPad: über die Dateien-App bzw. iCloud Drive.
+- **Archiv**: Sessions werden lokal gespeichert (IndexedDB, mit Originaldatei) und lassen sich mit Name, Boot, Revier,
+  Tags und Notizen versehen. Ein **Backup** sichert alles als JSON-Datei, z. B. nach iCloud Drive, und überträgt es auf ein anderes Gerät.
+- **Wind**:
+  - **Auto-Kalibrierung**: Eine Basisrichtung kommt aus der Kursverteilung beider Bugs und der Krängungsrichtung.
+    Verfeinert wird sie über die Winkelhalbierende vor und nach jeder Wende bzw. Halse, so folgt sie Winddrehern über die Zeit.
+  - **Manuell**: Windrichtung von Hand setzen. Die Windstärke lässt sich ebenfalls manuell eintragen, für Archiv und Vergleich.
+  - **Calypso**: Liegen Winddaten vor (VKX-Zeile `0x0A`), wird der wahre Wind (TWD/TWS) aus dem scheinbaren Wind und der Bootsbewegung berechnet.
+- **Karte**:
+  - Farbe = Speed, VMG, VMG in % vom Ziel, Krängung oder Windwinkel; Breite = Krängung oder Speed.
+  - Ladder-Linien quer zum Wind, Manöver-Marker, Windanzeige.
+  - Zeitstrahl mit Speed, VMG, Krängung und Windrichtung, Wiedergabe in 5–60-facher Geschwindigkeit.
+  - Karte und Zeitstrahl sind verknüpft: Ein Tipp auf die Karte springt zum Zeitpunkt.
+- **Manöver**: Erkennung über den Wechsel der Bugseite (Wahrer Windwinkel), getrennt nach Wende, Halse und Rundung bzw. Raum-Manöver.
+  - **Verlorene Meter** = Soll-VMG × Zeitfenster − tatsächlicher Raumgewinn in Windrichtung. Berechnet wird gegen drei Referenzen:
+    die Ø-VMG der Session, die Ziel-VMG (Bestwerte) und die VMG direkt vorher/nachher.
+  - Speed-Einbruch, Zeit bis 90 % Speed, Wendewinkel, Drehdauer.
+  - Krängungsspitze und **überschießende Krängung** (Spitze minus stabile Krängung danach).
+  - **Steckbrief**: alle Manöver ausgerichtet auf „Bug durch den Wind“, mit Median-Kurve.
+- **Polar & Krängung**:
+  - Aktueller Polar: Speed über Windwinkel, 90.-Perzentil-Kurve, Ziel-VMG und Ziel-Windwinkel.
+  - Streudiagramm Krängung ↔ Speed je Bug, Tabelle nach Kurs und Bugseite.
+  - Vorschlag für den Krängungs-Nullpunkt, falls der Sensor schief montiert ist.
+- **Vergleich**: Mehrere Boote derselben Session werden zeitlich synchronisiert, mit Ladder-Diagramm (Luv-Abstand).
+  Sessions verschiedener Tage werden als Verlauf verglichen. Es gibt Kennzahlen-Tabellen, Verteilungen je Boot und Steckbrief-Mediane.
+
+## Starten
+
+Die App besteht nur aus statischen Dateien und braucht keinen Build-Schritt. Sie muss aber über `http(s)://` ausgeliefert werden,
+nicht per `file://`.
+
+Lokal auf dem Mac:
+
+```bash
+python3 -m http.server 8000
+```
+
+Danach `http://localhost:8000` im Browser öffnen.
+
+**Für das iPad** wird die App einmal gehostet, z. B. kostenlos über **GitHub Pages**
+(Repository → Settings → Pages → Branch wählen). Hinweis: Für private Repositories ist GitHub Pages nur mit einem kostenpflichtigen GitHub-Plan möglich.
+Dann die Seite in Safari öffnen → Teilen → **„Zum Home-Bildschirm“**. Die Daten bleiben trotzdem nur auf dem Gerät.
+
+> Safari kann lokalen Speicher von Websites löschen, die länger nicht genutzt wurden. Als App auf dem Home-Bildschirm
+> ist das deutlich robuster. Trotzdem regelmäßig **„Backup sichern“** verwenden.
+
+## Projektstruktur
+
+| Datei | Inhalt |
+|---|---|
+| `js/parsers.js` | VKX- und CSV-Import (Quaternion → Krängung, Trimm, Kurs) |
+| `js/analysis.js` | Analyse-Engine: Wind, Manöver, verlorene Meter, Schläge, Polar (ohne DOM, in Node testbar) |
+| `js/app.js` | Oberfläche, Ansichten, Synchronisation |
+| `js/map.js`, `js/charts.js` | Karte (Leaflet + eigene Canvas-Ebene) und Diagramme (uPlot, Canvas) |
+| `js/db.js` | Lokale Datenbank (IndexedDB) und Backup |
+| `sw.js`, `manifest.webmanifest` | Offline-Fähigkeit / installierbare App |
+| `vendor/` | Leaflet 1.9.4, uPlot 1.6.30 (lokal, damit offline nutzbar) |
+
+Schnelltest der Analyse mit einer eigenen Datei:
+
+```bash
+node test/run.mjs pfad/zur/datei.vkx
+```
+
+Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository übernommen.
+
+## Offene Punkte / Ideen
+
+- Calypso: Vorzeichen und Bezug des scheinbaren Windwinkels mit einer echten Datei prüfen
+  (angenommen wird: Grad im Uhrzeigersinn ab Bug). CSV-Spaltennamen für Wind (`awa`, `aws_kts`) ggf. anpassen.
+- Startlinie und Race-Timer aus VKX (`0x04`/`0x05`) für die Startanalyse anzeigen.
+- Polar nach Windstärke-Klassen, sobald Calypso-Daten vorliegen.
+- Später optional: mit Capacitor als native iPad/Mac-App verpacken (dafür ist ein Apple-Entwickler-Account nötig).

@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Vakaros Analyse</title>
+<meta name="description" content="Auswertung von Vakaros-Atlas-Daten für das Leistungssegeln: Speed, VMG, Wenden, Halsen, Krängung, Bootsvergleich.">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Vakaros">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="vendor/uplot/uPlot.min.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><img src="icons/icon.svg" alt="" width="22" height="22"> <span>Vakaros Analyse</span></div>
+  <nav class="tabs" role="tablist">
+    <button data-view="sessions" class="active">📁 <span>Sessions</span></button>
+    <button data-view="map" data-needs="session">🗺️ <span>Karte</span></button>
+    <button data-view="maneuvers" data-needs="session">↩︎ <span>Manöver</span></button>
+    <button data-view="polar" data-needs="session">🎯 <span>Polar &amp; Krängung</span></button>
+    <button data-view="compare">⚖️ <span>Vergleich</span></button>
+  </nav>
+  <div class="top-right">
+    <span id="current-label" class="current-label"></span>
+    <button id="theme-btn" class="icon-btn" title="Hell/Dunkel (hoher Kontrast für draußen)">☀︎</button>
+  </div>
+</header>
+
+<main>
+  <!-- ============ SESSIONS ============ -->
+  <section id="view-sessions" class="view active">
+    <div class="sessions-head">
+      <div>
+        <h1>Sessions</h1>
+        <p class="muted">Vakaros-Dateien (<b>.vkx</b> vom Atlas oder <b>.csv</b> aus Vakaros Connect) importieren. Alles bleibt lokal auf diesem Gerät gespeichert.</p>
+      </div>
+      <div class="actions">
+        <label class="btn primary">＋ Dateien importieren<input id="file-input" type="file" accept=".vkx,.csv,.VKX,.CSV,application/octet-stream,text/csv" multiple hidden></label>
+        <button id="backup-btn" class="btn">⤓ Backup sichern</button>
+        <label class="btn">⤒ Backup laden<input id="backup-input" type="file" accept=".json,application/json" hidden></label>
+      </div>
+    </div>
+    <div id="dropzone" class="dropzone">Dateien hierher ziehen (Mac) oder über „Dateien importieren“ aus der Dateien-App / iCloud Drive wählen (iPad)</div>
+    <div id="session-filter" class="filter-row">
+      <input id="search" type="search" placeholder="Suchen: Name, Boot, Revier, Tag …">
+      <span id="storage-info" class="muted small"></span>
+    </div>
+    <div id="session-list" class="session-grid"></div>
+  </section>
+
+  <!-- ============ KARTE ============ -->
+  <section id="view-map" class="view">
+    <div class="analysis-layout">
+      <aside class="side" id="side">
+        <button class="side-toggle" id="side-toggle" title="Seitenleiste ein-/ausblenden">⟨</button>
+        <div class="side-inner">
+          <h3>Performance</h3>
+          <div id="kpis" class="kpi-grid"></div>
+
+          <h3>Darstellung</h3>
+          <div class="ctl-row"><span class="ctl-label">Farbe</span><div class="seg" id="color-seg"></div></div>
+          <div class="ctl-row"><span class="ctl-label">Breite</span><div class="seg" id="width-seg"></div></div>
+          <div class="legend"><div class="legend-bar" id="legend-bar"></div><div class="legend-lab"><span id="legend-lo"></span><span id="legend-title"></span><span id="legend-hi"></span></div></div>
+          <label class="check"><input type="checkbox" id="ladder-chk"> Ladder-Linien (quer zum Wind)</label>
+
+          <h3>Wind &amp; Kalibrierung</h3>
+          <div id="wind-panel" class="wind-panel"></div>
+
+          <h3>Manöver <span id="man-count" class="muted"></span></h3>
+          <div id="man-list" class="man-list"></div>
+
+          <h3>Schläge</h3>
+          <div id="legs" class="legs"></div>
+        </div>
+      </aside>
+      <div class="map-col">
+        <div id="map" class="map"></div>
+        <div class="timeline-wrap">
+          <div class="timeline-bar">
+            <button id="play-btn" class="icon-btn" title="Wiedergabe">▶</button>
+            <select id="play-speed" title="Wiedergabe-Geschwindigkeit"><option value="5">5×</option><option value="10" selected>10×</option><option value="30">30×</option><option value="60">60×</option></select>
+            <span class="muted small">Ziehen = Zoom · Doppelklick = alles · Karte antippen = Zeitpunkt</span>
+            <span id="cursor-info" class="cursor-info"></span>
+          </div>
+          <div id="timeline" class="timeline"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ MANÖVER ============ -->
+  <section id="view-maneuvers" class="view">
+    <div class="page">
+      <div class="page-head">
+        <h1>Manöver-Analyse</h1>
+        <div class="seg" id="man-filter">
+          <button data-f="tack" class="active">Wenden</button><button data-f="gybe">Halsen</button><button data-f="all">Alle</button>
+        </div>
+        <label class="check"><input type="checkbox" id="man-rounding"> inkl. Rundungen &amp; Raum-Manöver</label>
+      </div>
+      <div id="man-summary" class="kpi-grid wide"></div>
+      <p class="muted small">Alle Manöver ausgerichtet auf <b>0 s = Bug durch den Wind</b>. Dünne Linien = einzelne Manöver, dick = Median, weiß = ausgewählt.
+        <b>Verlorene Meter</b> = Soll-VMG × Zeitfenster (−<span class="lp"></span> s … +<span class="lq"></span> s) − tatsächlicher Raumgewinn in/gegen Windrichtung.</p>
+      <div class="fp-grid">
+        <div class="card"><div class="fp" id="fp-speed"></div></div>
+        <div class="card"><div class="fp" id="fp-vmg"></div></div>
+        <div class="card"><div class="fp" id="fp-heel"></div></div>
+        <div class="card"><div class="fp" id="fp-turn"></div></div>
+      </div>
+      <div class="card table-card"><table class="data" id="man-table"></table></div>
+    </div>
+  </section>
+
+  <!-- ============ POLAR ============ -->
+  <section id="view-polar" class="view">
+    <div class="page">
+      <div class="page-head"><h1>Polar &amp; Krängung</h1><span class="muted" id="polar-sub"></span></div>
+      <div class="polar-grid">
+        <div class="card"><h3>Aktueller Polar <span class="muted small">(Speed über Windwinkel · Farbe = Krängung · Linie = 90. Perzentil · grün = Ziel-VMG)</span></h3><canvas id="polar-canvas" class="polar-canvas"></canvas></div>
+        <div class="card"><h3>Krängung ↔ Speed <span class="seg small-seg" id="scatter-seg"><button data-c="up" class="active">Am Wind</button><button data-c="down">Vorwind</button></span></h3><canvas id="scatter-canvas" class="scatter-canvas"></canvas>
+          <p class="muted small">Grün = Steuerbordbug, rot = Backbordbug. Linie = Median je 2°. Wo liegt das Optimum, ist es auf beiden Bugen gleich?</p></div>
+      </div>
+      <div class="card table-card"><h3>Kurse &amp; Bugseiten</h3><table class="data" id="course-table"></table></div>
+    </div>
+  </section>
+
+  <!-- ============ VERGLEICH ============ -->
+  <section id="view-compare" class="view">
+    <div class="page">
+      <div class="page-head"><h1>Vergleich</h1><span class="muted">Mehrere Boote derselben Session (zeitgleich) oder eigene Sessions im Verlauf</span></div>
+      <div id="compare-pick" class="compare-pick"></div>
+      <div id="compare-body"></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="edit-dlg">
+  <form method="dialog" class="dlg">
+    <h3>Session bearbeiten</h3>
+    <label>Name<input name="name" required></label>
+    <label>Boot / Segler<input name="boat" placeholder="z. B. GER 123 – Anna/Ben"></label>
+    <label>Revier<input name="spot" placeholder="z. B. Flensburger Förde"></label>
+    <label>Tags (Komma-getrennt)<input name="tags" placeholder="Training, Leichtwind"></label>
+    <label>Notizen<textarea name="notes" rows="3"></textarea></label>
+    <div class="dlg-actions"><button value="cancel" class="btn">Abbrechen</button><button value="ok" class="btn primary">Speichern</button></div>
+  </form>
+</dialog>
+<div id="toast" class="toast"></div>
+<div id="busy" class="busy" hidden><div class="spinner"></div><span id="busy-text">Analysiere …</span></div>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="vendor/uplot/uPlot.iife.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

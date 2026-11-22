@@ -1,0 +1,159 @@
+// Diagramme: Zeitstrahl, Manöver-Steckbrief, Polar, Streudiagramme (uPlot + Canvas).
+/* global uPlot */
+import { colorAt } from './map.js';
+import { helpers } from './analysis.js';
+
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const axis = (extra = {}) => ({ stroke: css('--muted'), grid: { stroke: css('--grid'), width: 1 }, ticks: { stroke: css('--grid'), width: 1 }, font: '11px system-ui', ...extra });
+export const C = { speed: '#3b82f6', vmg: '#a855f7', heel: '#eab308', twd: '#14b8a6', target: '#22c55e' };
+
+function sizeOf(el) { const r = el.getBoundingClientRect(); return { width: Math.max(200, r.width), height: Math.max(120, r.height) }; }
+function autoResize(u, el) { const ro = new ResizeObserver(() => u.setSize(sizeOf(el))); ro.observe(el); u._ro = ro; }
+export function destroy(u) { if (u) { u._ro?.disconnect(); u.destroy(); } }
+
+// Touch-Unterstützung (iPad): Finger bewegt den Cursor
+function touchCursor(u, onMove) {
+  const over = u.over;
+  const h = (e) => { const t = e.touches[0]; if (!t) return; const r = over.getBoundingClientRect(); const left = t.clientX - r.left; u.setCursor({ left, top: 10 }); onMove && onMove(u.posToVal(left, 'x')); e.preventDefault(); };
+  over.addEventListener('touchstart', h, { passive: false });
+  over.addEventListener('touchmove', h, { passive: false });
+}
+
+// ---------- Zeitstrahl ----------
+const hhmm = (sec) => new Date(sec * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+const timeAxis = () => axis({ values: (u, splits) => splits.map(hhmm) });
+const xSeries = { value: (u, v) => v == null ? '–' : new Date(v * 1000).toLocaleTimeString('de-DE') };
+
+export function timeline(el, A, { onCursor, showTwd = true } = {}) {
+  const P = A.P, step = Math.max(1, Math.round(1 / P.dt)); // 1 Hz reicht für die Übersicht
+  const xs = [], sp = [], vm = [], he = [], tw = [];
+  for (let i = 0; i < P.n; i += step) { xs.push((P.t0 + P.s[i] * 1000) / 1000); sp.push(P.sog[i]); vm.push(Math.abs(A.vmg[i])); he.push(P.heel[i]); tw.push(A.twd[i]); }
+  const series = [xSeries,
+    { label: 'Speed', stroke: C.speed, width: 1.4, value: (u, v) => v == null ? '–' : v.toFixed(1) + ' kn' },
+    { label: 'VMG', stroke: C.vmg, width: 1.2, dash: [4, 3], value: (u, v) => v == null ? '–' : v.toFixed(1) + ' kn' },
+    { label: 'Krängung', stroke: C.heel, width: 1.2, scale: 'deg', value: (u, v) => v == null ? '–' : v.toFixed(0) + '°' },
+  ];
+  const data = [xs, sp, vm, he];
+  if (showTwd) { series.push({ label: 'Wind', stroke: C.twd, width: 1.5, scale: 'twd', value: (u, v) => v == null ? '–' : Math.round(v) + '°' }); data.push(tw); }
+  const opts = {
+    ...sizeOf(el), series,
+    scales: { x: { time: true }, y: { range: (u, a, b) => [0, Math.max(4, Math.ceil(b))] }, deg: { range: [-45, 45] }, twd: { range: (u, a, b) => [a - 10, b + 10] } },
+    axes: [timeAxis(), axis({ label: 'kn', size: 40 }), axis({ scale: 'deg', side: 1, grid: { show: false }, size: 40, values: (u, v) => v.map((x) => x + '°') })],
+    cursor: { drag: { x: true, y: false }, points: { size: 6 } },
+    legend: { live: true },
+    hooks: { setCursor: [(u) => { const i = u.cursor.idx; if (i != null && onCursor) onCursor(Math.min(P.n - 1, i * step)); }] },
+  };
+  const u = new uPlot(opts, data, el);
+  u._step = step; autoResize(u, el); touchCursor(u);
+  return u;
+}
+export function setTimelineCursor(u, idx) { if (!u) return; const i = Math.round(idx / u._step); const x = u.data[0][i]; if (x == null) return; u.setCursor({ left: u.valToPos(x, 'x'), top: 20 }); }
+
+// ---------- Manöver-Steckbrief: alle Manöver übereinander + Median ----------
+export function fingerprint(el, mans, key, { title, unit, selected, colors, medianOnly = false } = {}) {
+  const xs = []; for (let t = -15; t <= 30; t += 0.5) xs.push(t);
+  const data = [xs], series = [{}];
+  const groups = colors ? mans : [mans];
+  groups.forEach((g, gi) => {
+    const list = colors ? g.list : g;
+    const col = colors ? colors[gi] : C[key === 'turn' ? 'twd' : key] || C.speed;
+    if (!medianOnly) for (const m of list) {
+      data.push(m.curve[key]);
+      series.push({ stroke: m === selected ? '#ffffff' : col + (colors ? '55' : '40'), width: m === selected ? 2.5 : 1, spanGaps: false, points: { show: false } });
+    }
+    const med = xs.map((_, j) => helpers.median(list.map((m) => m.curve[key][j]).filter((v) => v != null)));
+    data.push(med.map((v) => (Number.isFinite(v) ? v : null)));
+    series.push({ label: colors ? g.name : 'Median', stroke: col, width: 3, points: { show: false } });
+  });
+  const opts = {
+    ...sizeOf(el), title, series, legend: { show: !!colors },
+    scales: { x: { time: false } },
+    axes: [axis({ values: (u, v) => v.map((x) => x + ' s') }), axis({ size: 40, values: (u, v) => v.map((x) => x + (unit || '')) })],
+    cursor: { points: { show: false }, y: false },
+    hooks: { draw: [(u) => { const x = u.valToPos(0, 'x', true); const ctx = u.ctx; ctx.save(); ctx.strokeStyle = css('--muted'); ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(x, u.bbox.top); ctx.lineTo(x, u.bbox.top + u.bbox.height); ctx.stroke(); ctx.restore(); }] },
+  };
+  const u = new uPlot(opts, data, el); autoResize(u, el); return u;
+}
+
+// ---------- Polar (Canvas): Speed über TWA, links Steuerbord, rechts Backbord ----------
+export function polar(canvas, A, { colorBy = 'heel' } = {}) {
+  const dpr = window.devicePixelRatio || 1, r0 = canvas.getBoundingClientRect();
+  const W = r0.width, H = r0.height; canvas.width = W * dpr; canvas.height = H * dpr;
+  const ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const pts = A.polar.pts, maxV = Math.ceil(Math.max(4, ...pts.map((p) => p[1])) );
+  const cx = W / 2, cy = H * 0.5, R = Math.min(W / 2 - 20, H / 2 - 20);
+  const pos = (twa, v) => { const a = twa * Math.PI / 180; return [cx + Math.sin(a) * v / maxV * R, cy - Math.cos(a) * v / maxV * R]; };
+  ctx.strokeStyle = css('--grid'); ctx.fillStyle = css('--muted'); ctx.font = '11px system-ui'; ctx.lineWidth = 1;
+  for (let v = 2; v <= maxV; v += 2) { ctx.beginPath(); ctx.arc(cx, cy, v / maxV * R, 0, Math.PI * 2); ctx.stroke(); ctx.fillText(v + ' kn', cx + 3, cy - v / maxV * R - 2); }
+  for (let a = 0; a < 360; a += 30) { const [x, y] = pos(a, maxV); ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(x, y); ctx.stroke(); const lab = a <= 180 ? a : 360 - a; const [lx, ly] = pos(a, maxV * 1.07); ctx.fillText(lab + '°', lx - 10, ly + 4); }
+  ctx.fillText('Stb ←', 8, 16); ctx.fillText('→ Bb', W - 40, 16);
+  // Punkte
+  for (const p of pts) {
+    const f = colorBy === 'heel' ? Math.abs(p[2]) / 30 : colorBy === 'tws' && p[3] != null ? p[3] / 20 : 0.3;
+    ctx.fillStyle = colorAt(f); ctx.globalAlpha = 0.35;
+    const [x, y] = pos(p[0], p[1]); ctx.fillRect(x - 1.2, y - 1.2, 2.4, 2.4);
+  }
+  ctx.globalAlpha = 1;
+  // P90-Kurve beidseitig
+  ctx.strokeStyle = css('--fg'); ctx.lineWidth = 2.5;
+  for (const side of [-1, 1]) {
+    ctx.beginPath(); let started = false;
+    for (const c of A.polar.curve) { if (c.p90 == null) { started = false; continue; } const [x, y] = pos(side * c.twa, c.p90); started ? ctx.lineTo(x, y) : ctx.moveTo(x, y); started = true; }
+    ctx.stroke();
+  }
+  // Zielpunkte
+  for (const t of [A.polar.targetUp, A.polar.targetDown]) if (t) for (const side of [-1, 1]) {
+    const [x, y] = pos(side * t.twa, t.speed); ctx.fillStyle = '#22c55e'; ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fill();
+  }
+  // Windpfeil
+  ctx.fillStyle = '#14b8a6'; ctx.font = 'bold 13px system-ui'; ctx.fillText('↓ Wind', cx + 14, 14);
+}
+
+// ---------- Streudiagramm Krängung vs. Speed/VMG (Am Wind, je Bug) ----------
+export function heelScatter(canvas, A, { y = 'speed', course = 'up' } = {}) {
+  const dpr = window.devicePixelRatio || 1, r0 = canvas.getBoundingClientRect();
+  const W = r0.width, H = r0.height; canvas.width = W * dpr; canvas.height = H * dpr;
+  const ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const P = A.P, m = { l: 44, r: 12, t: 12, b: 30 };
+  const pts = [];
+  for (let i = 0; i < P.n; i += 2) {
+    if (!P.moving[i]) continue; const at = Math.abs(A.twa[i]);
+    if (course === 'up' ? at > A.settings.upwindMax : at < A.settings.downwindMin) continue;
+    pts.push([P.heel[i], y === 'speed' ? P.sog[i] : Math.abs(A.vmg[i]), A.twa[i] < 0]);
+  }
+  const ymax = Math.ceil(Math.max(2, ...pts.map((p) => p[1])));
+  const X = (h) => m.l + (h + 40) / 80 * (W - m.l - m.r), Y = (v) => H - m.b - v / ymax * (H - m.t - m.b);
+  ctx.strokeStyle = css('--grid'); ctx.fillStyle = css('--muted'); ctx.font = '11px system-ui';
+  for (let h = -40; h <= 40; h += 10) { ctx.beginPath(); ctx.moveTo(X(h), m.t); ctx.lineTo(X(h), H - m.b); ctx.stroke(); ctx.fillText(h + '°', X(h) - 9, H - 12); }
+  for (let v = 0; v <= ymax; v += 1) { ctx.beginPath(); ctx.moveTo(m.l, Y(v)); ctx.lineTo(W - m.r, Y(v)); ctx.stroke(); ctx.fillText(v + ' kn', 4, Y(v) + 4); }
+  ctx.fillText('← Krängung Stb-Bug     Krängung Bb-Bug →', W / 2 - 110, m.t + 10);
+  for (const p of pts) { ctx.fillStyle = p[2] ? 'rgba(34,197,94,.35)' : 'rgba(239,68,68,.35)'; ctx.fillRect(X(p[0]) - 1.2, Y(p[1]) - 1.2, 2.4, 2.4); }
+  // Median je 2°-Klasse
+  ctx.strokeStyle = css('--fg'); ctx.lineWidth = 2.5; ctx.beginPath(); let st = false;
+  for (let h = -40; h < 40; h += 2) { const v = pts.filter((p) => p[0] >= h && p[0] < h + 2).map((p) => p[1]); if (v.length < 15) { st = false; continue; } const md = helpers.median(v); st ? ctx.lineTo(X(h + 1), Y(md)) : ctx.moveTo(X(h + 1), Y(md)); st = true; }
+  ctx.stroke();
+}
+
+// ---------- Ladder-Diagramm (Vergleich) ----------
+export function ladderChart(el, xs, seriesData, names, colors) {
+  const opts = {
+    ...sizeOf(el),
+    series: [xSeries, ...names.map((n, k) => ({ label: n, stroke: colors[k], width: 2, value: (u, v) => v == null ? '–' : (v > 0 ? '+' : '') + v.toFixed(0) + ' m' }))],
+    scales: { x: { time: true } },
+    axes: [timeAxis(), axis({ size: 50, values: (u, v) => v.map((x) => x + ' m') })],
+  };
+  const u = new uPlot(opts, [xs, ...seriesData], el); autoResize(u, el); return u;
+}
+
+// ---------- Streifen-Diagramm (Verteilung je Boot), HTML/SVG ----------
+export function stripPlot(values, colors, names, unit, { lowerIsBetter = true } = {}) {
+  const all = values.flat().filter(Number.isFinite); if (!all.length) return '<p class="muted">Keine Daten</p>';
+  const lo = Math.min(0, ...all), hi = Math.max(...all), W = 100;
+  const X = (v) => ((v - lo) / (hi - lo || 1)) * W;
+  const rows = values.map((vals, k) => {
+    const md = helpers.median(vals);
+    const dots = vals.filter(Number.isFinite).map((v) => `<circle cx="${X(v)}%" cy="12" r="4" fill="${colors[k]}" fill-opacity=".55"/>`).join('');
+    return `<div class="strip-row"><span class="strip-name" style="color:${colors[k]}">${names[k]}</span><svg class="strip-svg">${dots}<line x1="${X(md)}%" x2="${X(md)}%" y1="2" y2="22" stroke="var(--fg)" stroke-width="3"/></svg><span class="strip-med">${Number.isFinite(md) ? md.toFixed(1).replace('.', ',') : '–'} ${unit}</span></div>`;
+  }).join('');
+  return `<div class="strip">${rows}<div class="strip-axis"><span>${lo.toFixed(0)} ${unit}</span><span>${lowerIsBetter ? '← besser' : 'besser →'}</span><span>${hi.toFixed(0)} ${unit}</span></div></div>`;
+}
