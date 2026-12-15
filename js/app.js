@@ -2,7 +2,7 @@
 import { parseFile } from './parsers.js';
 import { analyze, fmt, wrap, lowerBound, helpers, DEFAULTS, sections, subsetStats } from './analysis.js';
 import { db, exportBackup, importBackup } from './db.js';
-import { MapView, METRICS, GRADIENT_CSS, BOAT_COLORS } from './map.js';
+import { MapView, METRICS, GRADIENT_CSS, BOAT_COLORS, rangeOf } from './map.js';
 import * as charts from './charts.js';
 import { parseFitnessFile, fitnessToTrack, FITNESS_RE } from './fitness.js';
 import { analyzeBio, overlap, ZONES, estimateOffset } from './bio.js';
@@ -741,14 +741,17 @@ async function renderCompare() {
     <p class="muted">${sync ? `⏱️ <b>Synchron</b>: ${items.length} Boote überlappen zeitlich (${fmt.time(t0)}–${fmt.time(t1)}). Ladder bezogen auf ${esc(names[0])}.` : items.length > 1 ? '📅 Keine zeitliche Überlappung – Vergleich der Kennzahlen (z. B. Entwicklung über mehrere Trainings).' : 'Wähle weitere Sessions zum Vergleichen.'}</p>
     <div class="cmp-grid">
       <div class="card table-card" style="margin:0"><h3>Kennzahlen</h3>${table}<p class="muted small">Grün = bester Wert der Reihe.</p></div>
-      <div class="card"><h3>Tracks</h3><div id="cmp-map" class="cmp-map"></div></div>
+      <div class="card"><h3>Tracks</h3><div id="cmp-map" class="cmp-map"></div><p class="muted small" id="cmp-shade"></p></div>
     </div>
+    ${sync ? `<div class="card" style="margin-top:12px"><h3>Zeitleisten (zeitgleich) <span class="muted small" style="text-transform:none;letter-spacing:0">Finger/Maus auf der Zeitleiste = alle Boote auf der Karte · Ziehen = Zoom (alle gleich) · Doppelklick = alles</span></h3>
+      ${items.map((it, k) => `<div class="tl-row"><div class="tl-label"><i style="background:${colors[k]}"></i>${esc(names[k])}</div><div class="timeline" id="cmp-tl-${k}"></div></div>`).join('')}</div>` : ''}
     ${sync ? '<div class="card" style="margin-top:12px"><h3>Ladder: Luv-Abstand zum Referenzboot (+ = weiter in Luv)</h3><div id="cmp-ladder" class="ladder"></div></div>' : ''}
     ${sync ? `<div class="card" style="margin-top:12px" id="st-card"><h3>⏱️ Speedtest – wer ist schneller, wenn beide nebeneinander segeln?</h3>
       <div class="st-ctl">Boot <select id="st-b">${names.map((nm, k) => `<option value="${k}" ${k === 1 ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
         gegen Referenz <select id="st-a">${names.map((nm, k) => `<option value="${k}" ${k === 0 ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
         <span class="muted small">max. Abstand <input id="st-dist" type="number" min="50" max="2000" step="50" value="${state.stDist || 400}"> m</span></div>
       <div id="st-body"></div></div>` : ''}
+    <div class="card" style="margin-top:12px" id="mc-card"><h3>🔄 Wendenvergleich – zwei Manöver direkt nebeneinander</h3><div class="st-ctl" id="mc-ctl"></div><div id="mc-body"></div></div>
     <div class="cmp-grid">
       <div class="card"><h3>Verlorene Meter je Wende</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.metersLost)), colors, names, 'm')}
         <h3>Wendewinkel</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.angle)), colors, names, '°')}
@@ -763,9 +766,24 @@ async function renderCompare() {
   if (farKm > 20) { $('#cmp-map').outerHTML = `<p class="muted">Die Sessions liegen in verschiedenen Revieren (${Math.round(farKm)} km auseinander) – keine gemeinsame Karte.</p>`; }
   else {
   cmpMap = new MapView($('#cmp-map'));
-  const tracks = items.map((it, k) => ({ A: it.A, colorKey: 'none', widthKey: 'none', fixedColor: colors[k], baseWidth: 3, ...(sync ? { i0: lowerBound(it.track.t, t0), i1: Math.max(lowerBound(it.track.t, t1) - 1, 1) } : {}) }));
+  // Helligkeit = Speed, gemeinsame Skala aller Boote
+  const rs = items.map((it) => rangeOf(it.A, 'speed')), shade = { range: [Math.min(...rs.map((r) => r[0])), Math.max(...rs.map((r) => r[1]))] };
+  const tracks = items.map((it, k) => ({ A: it.A, colorKey: 'none', widthKey: 'none', fixedColor: colors[k], shade, baseWidth: 3, ...(sync ? { i0: lowerBound(it.track.t, t0), i1: Math.max(lowerBound(it.track.t, t1) - 1, 1) } : {}) }));
   cmpMap.show(tracks, { fit: true }); cmpMap.invalidate();
+  $('#cmp-shade').textContent = `Helligkeit = Speed: dunkel = langsam (${n1(shade.range[0])} kn), hell = schnell (${n1(shade.range[1])} kn) – gleiche Skala für alle Boote.`;
   }
+  // Zeitleisten aller Boote übereinander, zeitgleich gekoppelt
+  if (sync) {
+    const tls = items.map((it, k) => charts.timeline($('#cmp-tl-' + k), it.A, { showTwd: false }));
+    cmpCharts.push(...tls);
+    charts.linkTimelines(tls, (x) => {
+      if (!cmpMap) return;
+      const T = x * 1000;
+      cmpMap.setCursor(items.map((it, k) => { const t = it.track.t; if (T < t[0] || T > t[t.length - 1]) return null; const i = Math.min(t.length - 1, lowerBound(t, T)); return { lat: it.track.lat[i], lon: it.track.lon[i], hdg: it.A.P.hdg[i], color: colors[k] }; }).filter(Boolean));
+    });
+    charts.setTimelineRange(tls[0], t0 / 1000, t1 / 1000);
+  }
+  renderManCompare(items, names, colors, sync);
   // Steckbrief
   const groups = items.map((it, k) => ({ name: names[k], list: tacks[k] })).filter((g) => g.list.length);
   if (groups.length) {
@@ -791,15 +809,66 @@ async function renderCompare() {
   }
 }
 
+// ---------- Wendenvergleich: je Boot ein Manöver wählen ----------
+let mcCharts = [];
+function renderManCompare(items, names, colors, sync) {
+  const key = items.map((it) => it.rec.id).join('|');
+  if (state.mcKey !== key) { state.mcKey = key; state.mc = { a: 0, b: items.length > 1 ? 1 : 0, ma: null, mb: null }; }
+  const mc = state.mc, mans = (k) => items[k].A.maneuvers;
+  const firstTack = (k) => { const L = mans(k); const j = L.findIndex((m) => m.type === 'tack' && !m.rounding); return j >= 0 ? j : L.length ? 0 : null; };
+  // passendes Manöver des anderen Boots (gleicher Typ, zeitlich am nächsten, max. 2 min)
+  const pair = (fromK, j, toK) => {
+    const m = mans(fromK)[j]; if (!m || !sync || fromK === toK) return null;
+    let best = null, bd = 120000; mans(toK).forEach((x, q) => { const d = Math.abs(x.t - m.t); if (x.type === m.type && d < bd) { bd = d; best = q; } }); return best;
+  };
+  if (mc.ma == null || !mans(mc.a)[mc.ma]) mc.ma = firstTack(mc.a);
+  if (mc.mb == null || !mans(mc.b)[mc.mb]) mc.mb = pair(mc.a, mc.ma, mc.b) ?? (mc.a === mc.b ? (mans(mc.b).length > 1 ? (mc.ma + 1) % mans(mc.b).length : mc.ma) : firstTack(mc.b));
+  const boatSel = (id, cur) => `<select id="${id}">${names.map((nm, k) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>`;
+  const manSel = (id, k, cur) => `<select id="${id}">${mans(k).map((m, j) => `<option value="${j}" ${j === cur ? 'selected' : ''}>${m.label} ${fmt.time(m.t)} · ${n1(m.metersLost)} m</option>`).join('')}</select>`;
+  const cA = colors[mc.a], cB = mc.a === mc.b ? '#f97316' : colors[mc.b];
+  $('#mc-ctl').innerHTML = `<span class="swatch-dot" style="background:${cA}"></span>${boatSel('mc-a', mc.a)}${manSel('mc-ma', mc.a, mc.ma)}
+    <b>gegen</b> <span class="swatch-dot" style="background:${cB}"></span>${boatSel('mc-b', mc.b)}${manSel('mc-mb', mc.b, mc.mb)}
+    <button class="btn sm" id="mc-map">Auf Karte zeigen</button>`;
+  const rer = () => renderManCompare(items, names, colors, sync);
+  $('#mc-a').onchange = (e) => { mc.a = +e.target.value; mc.ma = firstTack(mc.a); mc.mb = null; rer(); };
+  $('#mc-b').onchange = (e) => { mc.b = +e.target.value; mc.mb = pair(mc.a, mc.ma, mc.b) ?? firstTack(mc.b); rer(); };
+  $('#mc-ma').onchange = (e) => { mc.ma = +e.target.value; const p = pair(mc.a, mc.ma, mc.b); if (p != null) mc.mb = p; rer(); };
+  $('#mc-mb').onchange = (e) => { mc.mb = +e.target.value; rer(); };
+  mcCharts.forEach(charts.destroy); mcCharts = [];
+  const mA = mans(mc.a)[mc.ma], mB = mans(mc.b)[mc.mb], body = $('#mc-body');
+  if (!mA || !mB) { body.innerHTML = '<p class="muted">Keine Manöver erkannt.</p>'; return; }
+  const lA = `${names[mc.a]} ${fmt.time(mA.t).slice(0, 5)}`, lB = `${names[mc.b]} ${fmt.time(mB.t).slice(0, 5)}`;
+  // Zeilen: [Titel, Wert, Einheit, Nachkommastellen, besser: 1 = größer, -1 = kleiner, 0 = neutral]
+  const rows = [['Winkel', 'angle', '°', 0, 0], ['Speed ein', 'vIn', ' kn', 1, 1], ['Speed min', 'vMin', ' kn', 1, 1], ['Speed-Einbruch', 'dropPct', ' %', 0, -1], ['90 % Speed nach', 't90', ' s', 1, -1],
+    ['Verlorene Meter', 'metersLost', ' m', 1, -1], ['vs. Ziel', 'metersLostPolar', ' m', 1, -1], ['Krängungsspitze', 'heelPeak', '°', 0, 0], ['Überschießen', 'overshoot', '°', 0, -1], ['Drehdauer', 'turnTime', ' s', 1, 0],
+    ...(Number.isFinite(mA.dHr) || Number.isFinite(mB.dHr) ? [['❤️ Puls-Anstieg', 'dHr', ' bpm', 0, 0]] : [])];
+  const cell = (v, d, u) => Number.isFinite(v) ? n1(v, d) + u : '–';
+  body.innerHTML = `<div class="mc-grid">
+      <div class="table-card"><table class="data compact"><thead><tr><th></th><th style="color:${cA}">${esc(lA)}</th><th style="color:${cB}">${esc(lB)}</th><th>Differenz</th></tr></thead><tbody>
+      <tr><td class="muted">Typ</td><td>${mA.label}</td><td>${mB.label}</td><td></td></tr>
+      ${rows.map(([t, k, u, d, better]) => { const a = mA[k], b = mB[k], df = b - a; const cls = !better || !Number.isFinite(df) || Math.round(Math.abs(df) * 10 ** d) === 0 ? '' : (df * better > 0 ? 'gain-pos' : 'gain-neg');
+        return `<tr><td class="muted">${t}</td><td>${cell(a, d, u)}</td><td>${cell(b, d, u)}</td><td class="${cls}">${Number.isFinite(df) ? (cls ? (df > 0 ? '+' : '') + n1(df, d) : '±0') + u : '–'}</td></tr>`; }).join('')}
+      </tbody></table><p class="muted small">Differenz = rechts − links; grün = rechtes Manöver besser.</p></div>
+      <div><div id="mc-fp-speed" class="fp"></div><div id="mc-fp-heel" class="fp"></div><div id="mc-fp-vmg" class="fp"></div></div></div>`;
+  const groups = [{ name: lA, list: [mA] }, { name: lB, list: [mB] }];
+  for (const [k, title, unit] of [['speed', 'Speed (kn)', ''], ['heel', 'Krängung (°, + = neue Leeseite)', '°'], ['vmg', 'VMG in Kursrichtung (kn)', '']]) mcCharts.push(charts.fingerprint($('#mc-fp-' + k), groups, k, { title, unit, colors: [cA, cB], medianOnly: true }));
+  $('#mc-map').onclick = () => {
+    if (!cmpMap) return toast('Keine gemeinsame Karte (verschiedene Reviere)');
+    const seg = (it, m, col) => { const s = it.A.P.s; return { A: it.A, colorKey: 'none', widthKey: 'none', fixedColor: col, baseWidth: 4, i0: lowerBound(s, m.s - 15), i1: Math.min(it.A.P.n - 1, lowerBound(s, m.s + 30)) }; };
+    cmpMap.show([seg(items[mc.a], mA, cA), seg(items[mc.b], mB, cB)], { fit: true });
+    $('#cmp-map').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+}
+
 // ---------- Speedtest (Vergleich) ----------
 let stChart = null;
 function renderSpeedTest(items, names, colors) {
   const ia = +$('#st-a').value, ib = +$('#st-b').value, body = $('#st-body');
   charts.destroy(stChart); stChart = null;
   if (ia === ib) { body.innerHTML = '<p class="muted">Bitte zwei verschiedene Boote wählen.</p>'; return; }
-  const r = speedTest(items[ia], items[ib], { maxDist: state.stDist || 400 });
+  const r = speedTest(items[ia], items[ib], { maxDist: state.stDist || 400, minDur: 20 });
   const nA = esc(names[ia]), nB = esc(names[ib]);
-  if (!r || !r.segments.length) { body.innerHTML = `<p class="muted">Keine Abschnitte gefunden, in denen ${nA} und ${nB} näher als ${state.stDist || 400} m auf gleichem Kurs und Bug segeln (ohne Manöver, mind. 60 s). Abstand erhöhen?</p>`; return; }
+  if (!r || !r.segments.length) { body.innerHTML = `<p class="muted">Keine Abschnitte gefunden, in denen ${nA} und ${nB} näher als ${state.stDist || 400} m auf gleichem Kurs und Bug segeln (ohne Manöver, mind. 20 s). Abstand erhöhen?</p>`; return; }
   const g = (v, unit = ' m/min') => Number.isFinite(v) ? `<span class="${v >= 0 ? 'gain-pos' : 'gain-neg'}">${v > 0 ? '+' : ''}${n1(v, 1)}${unit}</span>` : '–';
   const box = (label, S) => S.n ? `<div class="kpi"><div class="k-label">${label} · ${S.n} Abschnitte · ${fmt.dur(S.dur)}</div><div class="k-val">${g(S.gainVmg, '')}<small>m/min</small></div>
     <div class="k-sub">${nB} ${S.gainVmg >= 0 ? 'gewinnt' : 'verliert'} gegenüber ${nA} · nach vorne ${g(S.gainFwd)} · Höhe ${g(S.gainHeight)}</div></div>` : '';
@@ -987,7 +1056,7 @@ async function renderVideo() {
   $('.video-info').hidden = !vids.length; $('#video-del').hidden = !vids.length; $('#video-sync-btn').hidden = !vids.length;
   $('#video-select').hidden = !vids.length; $('#video-rate').hidden = !vids.length;
   $('#video-select').innerHTML = vids.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} · ${fmt.time(vTime(v, 0)).slice(0, 5)} · ${fmt.dur(v.duration)}</option>`).join('');
-  if (!vMap) vMap = new MapView($('#video-map'), { onPick: ({ index, maneuver }) => videoPick(maneuver ? maneuver.idx : index) });
+  if (!vMap) vMap = new MapView($('#video-map'), { onPick: ({ index, maneuver, A: PA }) => (PA && PA !== state.cur?.A ? videoPickTime(PA.track.t[index]) : videoPick(maneuver ? maneuver.idx : index)) });
   const fresh = vMap._A !== A; vMap._A = A;
   vBase = { A, colorKey: state.color, widthKey: 'none', baseWidth: 3 };
   vMap.show([vBase], { fit: fresh, maneuvers: A.maneuvers }); // berechnet vBase.colorRange
@@ -999,6 +1068,7 @@ async function renderVideo() {
     vtl.over.addEventListener('click', () => { const i = vtl.cursor.idx; if (i != null) videoPick(Math.min(A.P.n - 1, i * vtl._step)); });
   }
   $('#video-sync-man').innerHTML = '<option value="">– Manöver wählen –</option>' + A.maneuvers.map((m, k) => `<option value="${k}">${m.label} ${fmt.time(m.t)}</option>`).join('');
+  renderVideoBoats();
   if (!vids.length) { vCur = null; if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; } return; }
   const v = vids.find((x) => x.id === state.videoId) || vids[0];
   $('#video-select').value = v.id;
@@ -1034,11 +1104,12 @@ function onVideoTime() {
   if (T < t[0] || T > t[t.length - 1]) { videoTrackUntil(T < t[0] ? 0 : P.n - 1, true); hud.innerHTML = `<b>${fmt.time(T)}</b><br><span style="opacity:.8">außerhalb der Session</span>`; return; }
   const i = Math.min(P.n - 1, lowerBound(t, T));
   videoTrackUntil(i, el.paused);
-  vMap.setCursor([{ lat: A.track.lat[i], lon: A.track.lon[i], hdg: P.hdg[i], color: '#ffffff' }]);
+  const others = vOth.map((o) => { const ot = o.c.A.track.t; if (T < ot[0] || T > ot[ot.length - 1]) return null; const j = Math.min(ot.length - 1, lowerBound(ot, T)); return { o, j }; }).filter(Boolean);
+  vMap.setCursor([{ lat: A.track.lat[i], lon: A.track.lon[i], hdg: P.hdg[i], color: '#ffffff' }, ...others.map(({ o, j }) => ({ lat: o.c.A.track.lat[j], lon: o.c.A.track.lon[j], hdg: o.c.A.P.hdg[j], color: o.color }))]);
   if (!el.paused) vMap.panTo(A.track.lat[i], A.track.lon[i]);
   const now = performance.now(); if (now - vLastTl > 150 && !state.vSync) { vLastTl = now; charts.setTimelineCursor(vtl, i); }
   const twa = A.twa[i];
-  hud.innerHTML = `<b>${fmt.time(T)}</b><br><span class="big">${n1(P.sog[i])}</span> kn · VMG ${n1(Math.abs(A.vmg[i]))}<br>${hasHeel(c) ? `Krängung ${n1(Math.abs(P.heel[i]), 0)}° · ` : ''}TWA ${n1(Math.abs(twa), 0)}° ${twa < 0 ? 'Stb' : 'Bb'}${A.bio.map((b) => `<br>❤️ ${esc(b.label)} ${n1(b.hr[i], 0)}`).join('')}`;
+  hud.innerHTML = `<b>${fmt.time(T)}</b><br><span class="big">${n1(P.sog[i])}</span> kn · VMG ${n1(Math.abs(A.vmg[i]))}<br>${hasHeel(c) ? `Krängung ${n1(Math.abs(P.heel[i]), 0)}° · ` : ''}TWA ${n1(Math.abs(twa), 0)}° ${twa < 0 ? 'Stb' : 'Bb'}${A.bio.map((b) => `<br>❤️ ${esc(b.label)} ${n1(b.hr[i], 0)}`).join('')}${others.map(({ o, j }) => `<br><span style="color:${o.color}">●</span> ${esc(o.name)} ${n1(o.c.A.P.sog[j])} kn · VMG ${n1(Math.abs(o.c.A.vmg[j]))}`).join('')}`;
 }
 // Track bis zum Video-Zeitpunkt bunt, die Zukunft blass grau (beim Abspielen max. ~8× pro Sekunde neu zeichnen)
 function videoTrackUntil(i, now = false) {
@@ -1046,12 +1117,54 @@ function videoTrackUntil(i, now = false) {
   const t = performance.now();
   if (i === vLastTrack.i || (!now && t - vLastTrack.t < 120)) return;
   vLastTrack = { i, t };
-  const n = vBase.A.P.n;
-  if (!state.vFuture) { vMap.setTrackList([vBase]); return; }
+  const n = vBase.A.P.n, T = vBase.A.track.t[Math.min(i, n - 1)];
+  // weitere Boote: Index zum gleichen Zeitpunkt
+  const parts = [[vBase, i, n], ...vOth.map((o) => { const ot = o.c.A.track.t, N = o.c.A.P.n; return [o.base, T < ot[0] ? 0 : Math.min(N - 1, lowerBound(ot, T)), N]; })];
+  if (!state.vFuture) { vMap.setTrackList(parts.map(([b]) => b)); return; }
   vMap.setTrackList([
-    { ...vBase, colorKey: 'none', fixedColor: '#b4bdca', alpha: 0.7, baseWidth: 3, i0: Math.min(i, n - 1), i1: n - 1 },
-    { ...vBase, i0: 0, i1: i },
+    ...parts.map(([b, k, N]) => ({ ...b, colorKey: 'none', fixedColor: '#b4bdca', shade: null, alpha: 0.7, baseWidth: 3, i0: Math.min(k, N - 1), i1: N - 1 })),
+    ...parts.map(([b, k]) => ({ ...b, i0: 0, i1: k })),
   ]);
+}
+
+// ---------- Video: weitere Boote (zeitgleiche Sessions) ----------
+let vOth = [], vOthTl = [], vBoatsRun = 0;
+async function renderVideoBoats() {
+  const c = state.cur; if (!c) return;
+  const run = ++vBoatsRun;
+  if (state.vOthersFor !== c.rec.id) { state.vOthers = new Set(); state.vOthersFor = c.rec.id; }
+  const S = c.A.summary;
+  const cand = state.sessions.filter((s) => s.id !== c.rec.id && s.summary && overlap(s.summary.start, s.summary.end, S.start, S.end) > 60000);
+  const ids = [...state.vOthers].filter((id) => cand.some((s) => s.id === id));
+  const color = (k) => BOAT_COLORS[(k + 1) % BOAT_COLORS.length];
+  const el = $('#video-boats'); el.hidden = !cand.length;
+  el.innerHTML = cand.length ? '<span class="muted small">Weitere Boote:</span>' + cand.map((s) => { const k = ids.indexOf(s.id); return `<label class="btn sm"><input type="checkbox" data-vb="${esc(s.id)}" ${k >= 0 ? 'checked' : ''}>${k >= 0 ? `<span class="swatch" style="background:${color(k)}"></span>` : ''}${esc(s.boat || s.name)}</label>`; }).join('') : '';
+  const list = [];
+  for (const [k, id] of ids.entries()) {
+    try { if (!state.cache.has(id)) state.cache.set(id, await loadSession(id)); const o = state.cache.get(id); list.push({ c: o, name: o.rec.boat || o.rec.name, color: color(k) }); } catch (e) { toast(e.message); }
+  }
+  if (run !== vBoatsRun || state.cur !== c) return; // inzwischen neu ausgelöst
+  for (const o of list) o.base = { A: o.c.A, colorKey: 'none', widthKey: 'none', fixedColor: o.color, shade: { range: rangeOf(o.c.A, 'speed') }, baseWidth: 3 };
+  vOth = list;
+  // Zeitleisten der weiteren Boote unter der eigenen, zeitlich gekoppelt
+  vOthTl.forEach(charts.destroy); vOthTl = [];
+  const box = $('#video-tl-extra');
+  box.innerHTML = vOth.map((o, k) => `<div class="tl-row"><div class="tl-label"><i style="background:${o.color}"></i>${esc(o.name)}</div><div class="timeline" id="vtl-x${k}"></div></div>`).join('');
+  $('.video-tl').style.height = vOth.length ? `${170 + 170 * vOth.length}px` : '';
+  vOth.forEach((o, k) => {
+    const u = charts.timeline($('#vtl-x' + k), o.c.A, { showTwd: false });
+    u.over.addEventListener('click', () => { if (u.cursor.left >= 0) videoPickTime(u.posToVal(u.cursor.left, 'x') * 1000); });
+    vOthTl.push(u);
+  });
+  charts.linkTimelines([vtl, ...vOthTl]);
+  if (vtl) charts.setTimelineRange(vtl, S.start / 1000, S.end / 1000, vtl._shade);
+  vMap?.invalidate();
+  vLastTrack = { i: -1, t: 0 };
+  if (vCur) onVideoTime(); else videoTrackUntil(0, true);
+}
+function videoPickTime(T) {
+  const t = state.cur?.A.track.t; if (!t) return;
+  videoPick(Math.max(0, Math.min(t.length - 1, lowerBound(t, T))));
 }
 function videoLoop() { onVideoTime(); vRaf = requestAnimationFrame(videoLoop); }
 function stopVideoLoop() { if (vRaf) { cancelAnimationFrame(vRaf); vRaf = null; } }
@@ -1102,6 +1215,7 @@ function bindVideo() {
   el.addEventListener('seeked', onVideoTime);
   el.addEventListener('timeupdate', () => { if (!vRaf) onVideoTime(); });
   $('#video-sync-btn').onclick = () => setVideoSync(!state.vSync);
+  $('#video-boats').onchange = (e) => { const id = e.target.dataset.vb; if (!id) return; state.vOthers ||= new Set(); e.target.checked ? state.vOthers.add(id) : state.vOthers.delete(id); renderVideoBoats(); };
   const fb = $('#video-future'); fb.classList.toggle('active', state.vFuture);
   fb.onclick = () => { state.vFuture = !state.vFuture; localStore('vfuture', state.vFuture ? '1' : '0'); fb.classList.toggle('active', state.vFuture); vLastTrack = { i: -1, t: 0 }; onVideoTime(); };
   $('#video-sync-cancel').onclick = () => setVideoSync(false);

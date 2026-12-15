@@ -47,8 +47,21 @@ export function timeline(el, A, { onCursor, onRange, showTwd = true } = {}) {
     cursor: { drag: { x: true, y: false }, points: { size: 6 } },
     legend: { live: true },
     hooks: {
-      setCursor: [(u) => { const i = u.cursor.idx; if (i != null && onCursor) onCursor(Math.min(P.n - 1, i * step)); }],
-      setScale: [(u, key) => { if (key === 'x' && onRange && !(u._quietUntil > Date.now())) onRange(u.scales.x.min, u.scales.x.max); }],
+      setCursor: [(u) => {
+        const L = u._link; // gekoppelte Zeitleisten (mehrere Boote): Cursor zeitgleich mitführen
+        if (L && !L.busy && u.cursor.left >= 0) {
+          L.busy = true; const x = u.posToVal(u.cursor.left, 'x');
+          for (const o of L.members) if (o !== u) o.setCursor({ left: o.valToPos(x, 'x'), top: 20 });
+          L.busy = false; if (L.onTime) L.onTime(x, u);
+        }
+        const i = u.cursor.idx; if (i != null && onCursor) onCursor(Math.min(P.n - 1, i * step));
+      }],
+      setScale: [(u, key) => {
+        if (key !== 'x') return;
+        const L = u._link;
+        if (L && !L.busy) { L.busy = true; for (const o of L.members) if (o !== u) o.setScale('x', { min: u.scales.x.min, max: u.scales.x.max }); L.busy = false; }
+        if (onRange && !(u._quietUntil > Date.now())) onRange(u.scales.x.min, u.scales.x.max);
+      }],
       draw: [(u) => { // Zeiten, in denen das Boot außerhalb des Kartenausschnitts ist, grau abdecken
         if (!u._shade?.length) return;
         const ctx = u.ctx; ctx.save(); ctx.fillStyle = css('--panel') + 'cc';
@@ -70,6 +83,12 @@ export function setTimelineRange(u, min, max, shade = null) {
   u._shade = shade; u._quietUntil = Date.now() + 250;
   if (min == null) { min = u.data[0][0]; max = u.data[0][u.data[0].length - 1]; }
   u.setScale('x', { min, max });
+}
+// Zeitleisten koppeln (gleicher Zeitbereich, Cursor & Zoom synchron); onTime(sec) beim Bewegen des Cursors
+export function linkTimelines(list, onTime = null) {
+  const L = { members: list.filter(Boolean), busy: false, onTime };
+  for (const u of L.members) u._link = L;
+  return L;
 }
 export function setTimelineCursor(u, idx) { if (!u) return; const i = Math.round(idx / u._step); const x = u.data[0][i]; if (x == null) return; u.setCursor({ left: u.valToPos(x, 'x'), top: 20 }); }
 

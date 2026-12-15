@@ -115,6 +115,7 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
   (`js/video.js`: Apple-Aufnahmezeit mit Zeitzone, sonst `mvhd`; GoPro-Ortszeit wird um die Gerätezeitzone korrigiert).
 - Video, Karte und Zeitleiste laufen synchron; Einblendung mit Speed, VMG, Krängung, TWA, Puls; Zeitlupe.
 - „Synchronisieren“: Video-Moment und Track-Moment (z. B. Wende) gleichsetzen; Feinabgleich ±1 s / ±1 h.
+- Weitere Boote (zeitgleiche Sessions) per Haken einblenden: Track in Bootsfarbe (Helligkeit = Speed), Werte in der Einblendung, Zeitleisten gekoppelt darunter.
 - Track auf der Karte: gefahrener Teil bunt, kommender grau; Schalter „◐ Zukunft grau“ blendet das aus.
 - Videos liegen in IndexedDB (Store `videos`), nicht im Backup.
 
@@ -122,7 +123,13 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
 
 - Je drei beste und schwächste Manöver (verlorene Meter) mit Begründung gegenüber dem Median, Karte, Wiedergabe (2×) und Video.
 
+## Vergleich: Zeitleisten, Helligkeit, Wendenvergleich
+
+- Tracks in Bootsfarbe, Helligkeit = Speed (gemeinsame Skala).
+- Zeitgleiche Boote: Zeitleisten übereinander, Cursor und Zoom gekoppelt, Cursor zeigt alle Boote auf der Karte.
+- Wendenvergleich: je Boot ein Manöver wählen (automatische Paarung bei zeitgleichen Booten), Tabelle mit Differenz und Verläufe übereinander.
+
 ## Speedtest (Vergleich)
 
-- `js/speedtest.js`: Abschnitte, in denen zwei zeitgleiche Boote < 400 m auseinander auf gleichem Kurs/Bug ohne Manöver segeln (≥ 60 s).
+- `js/speedtest.js`: Abschnitte, in denen zwei zeitgleiche Boote < 400 m auseinander auf gleichem Kurs/Bug ohne Manöver segeln (≥ 20 s).
   Gewinn in m/min über lineare Regression der relativen Position – in Windrichtung (VMG), entlang des Kurses (vorne) und quer dazu (Höhe).

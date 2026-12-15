@@ -278,3 +278,14 @@ fieldset.extra legend { font-size: 12px; padding: 0 4px; }
 .psel-list .btn { gap: 6px; }
 .psel-list .pill { pointer-events: none; }
 .dlg-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+
+/* gekoppelte Zeitleisten mehrerer Boote */
+.tl-row { height: 190px; display: flex; flex-direction: column; }
+.tl-label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 4px 6px 0; }
+.tl-label i, .swatch-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+.mc-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 12px; }
+@media (max-width: 900px) { .mc-grid { grid-template-columns: 1fr; } }
+.video-boats { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.video-boats label { gap: 6px; }
+.video-boats .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+#video-tl-extra .tl-row { height: 170px; flex: none; }

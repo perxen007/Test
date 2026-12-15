@@ -27,7 +27,14 @@ export const METRICS = {
   none: { label: 'konstant' },
 };
 
-function rangeOf(A, key) {
+// Bootsfarbe nach Speed aufhellen/abdunkeln: f = 0 dunkel (langsam) … 0,5 Grundfarbe … 1 hell (schnell)
+export function shadeColor(hex, f) {
+  const h = hex.replace('#', ''), c = [0, 2, 4].map((k) => parseInt(h.slice(k, k + 2), 16));
+  f = Math.max(0, Math.min(1, f));
+  const o = f < 0.5 ? c.map((x) => x * (0.35 + 1.3 * f)) : c.map((x) => x + (255 - x) * (f - 0.5) * 1.0);
+  return `rgb(${o.map((x) => Math.round(x)).join(',')})`;
+}
+export function rangeOf(A, key) {
   if (key === 'target') return [50, 110];
   if (key === 'twa') return [30, 180];
   const v = []; for (let i = 0; i < A.P.n; i += 3) { if (!A.P.moving[i]) continue; const x = METRICS[key].get(A, i); if (Number.isFinite(x)) v.push(x); }
@@ -57,6 +64,8 @@ const TrackLayer = L.Layer.extend({
       const { A, colorKey, widthKey, fixedColor, i0 = 0, i1 = A.P.n - 1, alpha = 1 } = T;
       const lat = A.track.lat, lon = A.track.lon;
       const cr = colorKey !== 'none' ? (T.colorRange || rangeOf(A, colorKey)) : null;
+      // shade: { range: [lo, hi] } → Bootsfarbe, Helligkeit = Speed (gleiche Skala für alle Boote)
+      const sh = T.shade && fixedColor ? T.shade : null, shades = sh ? Array.from({ length: 21 }, (_, k) => shadeColor(fixedColor, k / 20)) : null;
       const wr = widthKey !== 'none' ? (widthKey === 'heel' ? [0, 30] : rangeOf(A, widthKey)) : null;
       T.colorRange = cr;
       ctx.globalAlpha = alpha;
@@ -66,6 +75,7 @@ const TrackLayer = L.Layer.extend({
         if ((p.x < -50 && prev.x < -50) || (p.y < -50 && prev.y < -50) || (p.x > size.x + 50 && prev.x > size.x + 50) || (p.y > size.y + 50 && prev.y > size.y + 50)) { prev = p; continue; }
         let col = fixedColor || '#94a3b8';
         if (cr) { const v = METRICS[colorKey].get(A, i); col = Number.isFinite(v) ? colorAt((v - cr[0]) / (cr[1] - cr[0] || 1)) : '#666'; }
+        else if (sh) { const v = A.P.sog[i], f = (v - sh.range[0]) / (sh.range[1] - sh.range[0] || 1); col = shades[Math.round(Math.max(0, Math.min(1, f)) * 20)]; }
         let w = T.baseWidth || 3;
         if (wr) { const v = METRICS[widthKey].get(A, i); w = 1.5 + 14 * Math.max(0, Math.min(1, (v - wr[0]) / (wr[1] - wr[0] || 1))); }
         if (!A.P.moving[i]) { col = '#64748b'; w = 1.5; }
@@ -103,7 +113,8 @@ export class MapView {
     if (!A) return;
     if (fit) {
       const b = L.latLngBounds([]);
-      for (const T of tracks) for (let i = 0; i < T.A.P.n; i += 20) b.extend([T.A.track.lat[i], T.A.track.lon[i]]);
+      // nur den gezeigten Abschnitt (i0…i1) einpassen
+      for (const T of tracks) { const i0 = T.i0 ?? 0, i1 = Math.min(T.i1 ?? T.A.P.n - 1, T.A.P.n - 1), st = Math.max(1, Math.floor((i1 - i0) / 300)); for (let i = i0; i <= i1; i += st) b.extend([T.A.track.lat[i], T.A.track.lon[i]]); b.extend([T.A.track.lat[i1], T.A.track.lon[i1]]); }
       if (b.isValid()) this.map.fitBounds(b, { padding: [30, 30] });
     }
     if (maneuvers) for (const m of maneuvers) {
