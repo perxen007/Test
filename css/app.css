@@ -197,3 +197,5 @@ fieldset.extra legend { font-size: 12px; padding: 0 4px; }
 .extra-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; }
 .extra-row input[type=number] { width: 100%; }
 #extras-edit h3 { margin: 6px 0; }
+.wind-alt { margin-top: 8px; padding: 8px; border-radius: 8px; background: var(--card2); font-size: 12px; }
+.wind-alt.warn { background: rgba(245,179,1,.14); }

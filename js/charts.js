@@ -77,7 +77,7 @@ export function bioScatter(canvas, A, { x = 'heel' } = {}) {
   const dpr = window.devicePixelRatio || 1, r0 = canvas.getBoundingClientRect();
   const W = r0.width, H = r0.height; canvas.width = W * dpr; canvas.height = H * dpr;
   const ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-  const m = { l: 48, r: 12, t: 12, b: 30 };
+  const m = { l: 48, r: 12, t: 24, b: 30 };
   const sets = A.bio.map((b) => ({ color: b.color, pts: b.pts.filter((p) => x !== 'heel' || Math.abs(p[3]) < A.settings.upwindMax).map((p) => [x === 'heel' ? Math.abs(p[0]) : x === 'speed' ? p[2] : Math.abs(p[3]), p[1]]) }));
   const all = sets.flatMap((s) => s.pts); if (!all.length) return;
   const xmax = x === 'heel' ? 40 : x === 'twa' ? 180 : Math.ceil(Math.max(...all.map((p) => p[0])));
@@ -87,7 +87,7 @@ export function bioScatter(canvas, A, { x = 'heel' } = {}) {
   const xs = x === 'heel' ? 5 : x === 'twa' ? 30 : 1, unit = x === 'speed' ? ' kn' : '°';
   for (let v = 0; v <= xmax; v += xs) { ctx.beginPath(); ctx.moveTo(X(v), m.t); ctx.lineTo(X(v), H - m.b); ctx.stroke(); ctx.fillText(v + unit, X(v) - 8, H - 12); }
   for (let v = y0; v <= y1; v += 10) { ctx.beginPath(); ctx.moveTo(m.l, Y(v)); ctx.lineTo(W - m.r, Y(v)); ctx.stroke(); ctx.fillText(v + '', 8, Y(v) + 4); }
-  ctx.fillText('bpm', 8, m.t + 2);
+  ctx.fillText('bpm', 8, 12);
   for (const s of sets) { ctx.fillStyle = s.color + '55'; for (const p of s.pts) ctx.fillRect(X(p[0]) - 1.2, Y(p[1]) - 1.2, 2.4, 2.4); }
   for (const s of sets) { // Median je Klasse
     ctx.strokeStyle = s.color; ctx.lineWidth = 3; ctx.beginPath(); let st = false;
@@ -113,7 +113,7 @@ export function fingerprint(el, mans, key, { title, unit, selected, colors, medi
     series.push({ label: colors ? g.name : 'Median', stroke: col, width: 3, points: { show: false } });
   });
   const opts = {
-    ...sizeOf(el), title, series, legend: { show: !!colors },
+    ...sizeOf(el), title, series, legend: { show: !!colors && medianOnly },
     scales: { x: { time: false } },
     axes: [axis({ values: (u, v) => v.map((x) => x + ' s') }), axis({ size: 40, values: (u, v) => v.map((x) => x + (unit || '')) })],
     cursor: { points: { show: false }, y: false },

@@ -8,6 +8,7 @@ const norm360 = (a) => ((a % 360) + 360) % 360;
 export const DEFAULTS = {
   twdMode: 'auto',        // 'auto' (aus Kursen + Manövern kalibriert), 'manual', 'sensor' (Calypso)
   twd: null,              // manuelle Windrichtung (°)
+  twdBase: null,          // gewählte Windachse für die Auto-Kalibrierung (z. B. Uhr-Daten ohne Krängung)
   tws: null,              // manuelle Windstärke (kn), nur Information/Vergleich
   heelOffset: 0,          // Krängungs-Nullpunkt (°), wird abgezogen
   minSpeed: 1.5,          // kn – darunter gilt das Boot als "steht"
@@ -325,12 +326,41 @@ function buildPolar(P, twa, nearMan, tws) {
   return { curve, pts };
 }
 
+// Ohne Krängungssensor (z. B. nur Uhr-GPS) ist die Windachse mehrdeutig (W, W±90°, W+180°).
+// Entscheidung über das Segelverhalten: Wenden kosten mehr Speed als Halsen, am Wind ist man
+// langsamer als vor dem Wind, und die richtige Achse erklärt die meisten Kurswechsel als Manöver.
+function chooseAxisWithoutHeel(P, base, st) {
+  // alle Richtungen im 10°-Raster testen (Basis eingeschlossen); die Feinjustierung übernimmt danach die Manöver-Kalibrierung
+  const cand = [base]; for (let W = 0; W < 360; W += 10) if (Math.abs(wrap(W - base)) >= 5) cand.push(W);
+  const res = cand.map((W) => {
+    const twd = new Float64Array(P.n).fill(W);
+    const d = detectManeuvers(P, twd, st), m = maneuverMetrics(P, twd, d.twa, d.raw, st);
+    const t = m.filter((x) => x.type === 'tack' && !x.rounding), g = m.filter((x) => x.type === 'gybe' && !x.rounding);
+    const dT = median(t.map((x) => x.dropPct)), dG = median(g.map((x) => x.dropPct));
+    const up = [], dn = [];
+    for (let i = 0; i < P.n; i++) if (P.moving[i]) { const a = Math.abs(d.twa[i]); if (a < st.upwindMax) up.push(P.sog[i]); else if (a > st.downwindMin) dn.push(P.sog[i]); }
+    const vU = mean(up), vD = mean(dn), vAvg = (vU + vD) / 2 || 1;
+    const score = (Number.isFinite(dT) && Number.isFinite(dG) ? dT - dG : 0) + 40 * ((vD - vU) / vAvg || 0) + 0.5 * (t.length + g.length);
+    return { W, score };
+  }).sort((a, b) => b.score - a.score);
+  // Alternativen = beste Kandidaten, die sich deutlich (> 40°) von der gewählten Richtung unterscheiden
+  const alts = []; for (const r of res.slice(1)) if (Math.abs(wrap(r.W - res[0].W)) > 40 && alts.every((x) => Math.abs(wrap(x.W - r.W)) > 40)) alts.push(r);
+  return { best: res[0].W, candidates: [res[0], ...alts.slice(0, 3)], ambiguous: alts.length > 0 && alts[0].score > res[0].score * 0.8 };
+}
+
 // ---------- Hauptfunktion ----------
 export function analyze(track, settings = {}) {
   const st = { ...DEFAULTS, ...settings };
   const P = prepare(track, st);
   const sensor = windFromSensor(track, P);
-  const baseTWD = estimateTWDFromHeadings(P);
+  let baseTWD = estimateTWDFromHeadings(P);
+  let heelCount = 0; for (let i = 0; i < P.n; i += 2) if (P.moving[i] && Math.abs(P.heel[i]) > 5) heelCount++;
+  const hasHeel = heelCount >= 50;
+  let axis = null;
+  if (Number.isFinite(st.twdBase)) baseTWD = st.twdBase; // vom Nutzer gewählte Windachse, wird weiter kalibriert
+  else if (!hasHeel && !(st.twdMode === 'manual' && Number.isFinite(st.twd)) && !(st.twdMode === 'sensor' && sensor)) {
+    axis = chooseAxisWithoutHeel(P, baseTWD, st); baseTWD = axis.best;
+  }
   let twdArr, windSource, windPoints = [];
   const mode = st.twdMode === 'sensor' && !sensor ? 'auto' : st.twdMode;
 
@@ -345,7 +375,7 @@ export function analyze(track, settings = {}) {
       const w = windFromManeuvers(P, m, baseTWD);
       twdArr = w.twd; windPoints = w.points;
     }
-    windSource = 'aus Kursen & Manövern kalibriert';
+    windSource = hasHeel ? 'aus Kursen & Manövern kalibriert' : 'aus Kursen & Manövern kalibriert (ohne Krängung)';
   }
 
   const det = detectManeuvers(P, twdArr, st);
@@ -390,7 +420,8 @@ export function analyze(track, settings = {}) {
     vmgUp: stats.up_all?.vmg, vmgDown: stats.down_all?.vmg,
     twd: twdMean, twdRange: [twdMin, twdMax], baseTWD, windSource,
     tws: sensor ? mean(Array.from(sensor.tws)) : st.tws, hasWindSensor: !!sensor,
-    heelOffsetSuggest, center: [P.lat0, P.lon0],
+    heelOffsetSuggest, center: [P.lat0, P.lon0], hasHeel,
+    windAlternatives: axis ? axis.candidates.slice(1).map((c) => c.W) : [], windAmbiguous: axis ? axis.ambiguous : false,
   };
 
   return { settings: st, track, P, twd: twdArr, twa, vmg: vmgArr, sensor, maneuvers, legs, stats, polar, summary, windPoints };

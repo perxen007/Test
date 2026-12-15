@@ -34,6 +34,10 @@ Es wird **kein Apple-Entwickler-Account** benötigt, und es gibt keinen Server: 
   - Wird beim Import **automatisch der zeitgleichen Session zugeordnet**; mehrere Personen pro Session möglich
     (z. B. Steuermann + Vorschoter). Name/Rolle, HFmax und Zeitversatz unter „Bearbeiten“.
   - Ohne passende Vakaros-Session wird aus dem Uhr-GPS eine eigene Session (ohne Krängung).
+    Die Uhrpunkte werden auf 1 Hz interpoliert. Bei „Intelligenter Aufzeichnung“ (Punkte nur alle 3–8 s)
+    erscheint ein Hinweis – besser „Aufzeichnung: jede Sekunde“ einstellen.
+    Ohne Krängung wird die Windachse aus dem Manöververhalten geschätzt (Wenden bremsen stärker als Halsen,
+    vor dem Wind schneller als am Wind). Ist das nicht eindeutig, bietet das Wind-Panel Alternativen zum Anklicken an.
   - Bei Uhr + Brustgurt (z. B. HRM-Pro) kommt der Puls vom Gurt; RR-Intervalle → HRV (RMSSD), wenn aufgezeichnet.
   - **Belastung**: Ø/max. Puls, Pulszonen (% HFmax), TRIMP, Puls je Kurs und Bug, Puls-Anstieg je Wende/Halse,
     Puls im Manöver-Steckbrief, Puls ↔ Krängung/Speed/Windwinkel, Schläge mit Puls, Ermüdung (Drift) am Wind.

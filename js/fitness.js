@@ -211,17 +211,31 @@ export async function parseFitnessFile(name, buffer) {
   return parseHrCSV(text);
 }
 
-// Fitness-Track als Segel-Track (wenn keine Vakaros-Datei dazu existiert): ohne Krängung
+// Fitness-Track als Segel-Track (wenn keine Vakaros-Datei dazu existiert): ohne Krängung.
+// Uhren speichern oft nur alle 1–10 s einen Punkt („intelligente Aufzeichnung“) – deshalb auf 1 Hz
+// umrechnen (Lücken bis 30 s linear interpoliert), damit die Manövererkennung genug Punkte hat.
 export function fitnessToTrack(f) {
   const keep = []; for (let i = 0; i < f.t.length; i++) if (Number.isFinite(f.lat[i]) && Number.isFinite(f.lon[i])) keep.push(i);
-  const pick = (a) => Float64Array.from(keep, (k) => a[k]);
-  const t = pick(f.t), lat = pick(f.lat), lon = pick(f.lon), n = t.length;
+  if (keep.length < 10) throw new Error('Zu wenige GPS-Punkte');
+  const T = [], LAT = [], LON = [], SP = [];
+  for (let k = 0; k < keep.length; k++) {
+    const i = keep[k]; T.push(f.t[i]); LAT.push(f.lat[i]); LON.push(f.lon[i]); SP.push(f.speed[i]);
+    const j = keep[k + 1]; if (j === undefined) break;
+    const gap = (f.t[j] - f.t[i]) / 1000;
+    if (gap > 1.5 && gap <= 30) for (let s = 1; s < gap; s++) {
+      const u = s / gap; T.push(f.t[i] + s * 1000); LAT.push(f.lat[i] + (f.lat[j] - f.lat[i]) * u); LON.push(f.lon[i] + (f.lon[j] - f.lon[i]) * u);
+      SP.push(Number.isFinite(f.speed[i]) && Number.isFinite(f.speed[j]) ? f.speed[i] + (f.speed[j] - f.speed[i]) * u : NaN);
+    }
+  }
+  const n = T.length, t = Float64Array.from(T), lat = Float64Array.from(LAT), lon = Float64Array.from(LON);
   const sog = new Float64Array(n), cog = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     const a = Math.max(0, i - 2), b = Math.min(n - 1, i + 2);
     const dy = (lat[b] - lat[a]) * 111320, dx = (lon[b] - lon[a]) * 111320 * Math.cos(lat[i] * Math.PI / 180), dt = (t[b] - t[a]) / 1000 || 1;
     cog[i] = ((Math.atan2(dx, dy) * 180 / Math.PI) + 360) % 360;
-    const s = f.speed[keep[i]]; sog[i] = Number.isFinite(s) ? s : Math.hypot(dx, dy) / dt * MS_TO_KN;
+    sog[i] = Number.isFinite(SP[i]) ? SP[i] : Math.hypot(dx, dy) / dt * MS_TO_KN;
   }
-  return { t, lat, lon, sog, cog, hdg: Float64Array.from(cog), heel: new Float64Array(n).fill(NaN), trim: new Float64Array(n).fill(NaN), wind: null, stw: null, events: [], meta: { format: 'fit', noHeel: true, points: n, warning: null } };
+  const rawDt = (f.t[keep[keep.length - 1]] - f.t[keep[0]]) / 1000 / Math.max(1, keep.length - 1);
+  return { t, lat, lon, sog, cog, hdg: Float64Array.from(cog), heel: new Float64Array(n).fill(NaN), trim: new Float64Array(n).fill(NaN), wind: null, stw: null, events: [],
+    meta: { format: 'fit', noHeel: true, points: n, rawPoints: keep.length, rawInterval: rawDt, warning: rawDt > 2.5 ? `Uhr hat nur etwa alle ${rawDt.toFixed(0)} s einen Punkt gespeichert – für genauere Manöverwerte in den Uhr-Einstellungen „Aufzeichnung: jede Sekunde“ wählen.` : null } };
 }
