@@ -8,7 +8,11 @@ const axis = (extra = {}) => ({ stroke: css('--muted'), grid: { stroke: css('--g
 export const C = { speed: '#3b82f6', vmg: '#a855f7', heel: '#eab308', twd: '#14b8a6', target: '#22c55e', hr: '#f43f5e' };
 
 function sizeOf(el) { const r = el.getBoundingClientRect(); return { width: Math.max(200, r.width), height: Math.max(120, r.height) }; }
-function autoResize(u, el) { const ro = new ResizeObserver(() => u.setSize(sizeOf(el))); ro.observe(el); u._ro = ro; }
+function autoResize(u, el, withLegend = false) {
+  // withLegend: Behälter hat feste Höhe → Legende (unter der Grafik) mit einrechnen, damit sie nicht in die nächste Zeile ragt
+  const fit = () => { const s = sizeOf(el); if (withLegend) { const extra = [...u.root.querySelectorAll('.u-legend, .u-title')].reduce((h, e) => h + e.offsetHeight, 0); s.height = Math.max(70, s.height - extra - 2); } u.setSize(s); };
+  const ro = new ResizeObserver(fit); ro.observe(el); u._ro = ro; if (withLegend) fit();
+}
 export function destroy(u) { if (u) { u._ro?.disconnect(); u.destroy(); } }
 
 // Touch-Unterstützung (iPad): Finger bewegt den Cursor
@@ -74,7 +78,7 @@ export function timeline(el, A, { onCursor, onRange, showTwd = true } = {}) {
     },
   };
   const u = new uPlot(opts, data, el);
-  u._step = step; autoResize(u, el); touchCursor(u);
+  u._step = step; autoResize(u, el, true); touchCursor(u);
   return u;
 }
 // Zeitbereich setzen, ohne onRange auszulösen (für die Kopplung Karte → Zeitleiste)
@@ -108,7 +112,7 @@ export function hrTimeline(el, A) {
       for (const m of A.maneuvers) { if (m.rounding) continue; const x = u.valToPos(m.t / 1000, 'x', true); ctx.strokeStyle = m.type === 'tack' ? 'rgba(245,179,1,.35)' : 'rgba(239,68,68,.35)'; ctx.beginPath(); ctx.moveTo(x, u.bbox.top); ctx.lineTo(x, u.bbox.top + u.bbox.height); ctx.stroke(); }
       ctx.restore(); }] },
   };
-  const u = new uPlot(opts, [xs, sp, ...hrs], el); autoResize(u, el); touchCursor(u); return u;
+  const u = new uPlot(opts, [xs, sp, ...hrs], el); autoResize(u, el, true); touchCursor(u); return u;
 }
 
 // ---------- Puls ↔ Krängung / Speed / Windwinkel (alle Personen) ----------
@@ -158,7 +162,7 @@ export function fingerprint(el, mans, key, { title, unit, selected, colors, medi
     cursor: { points: { show: false }, y: false },
     hooks: { draw: [(u) => { const x = u.valToPos(0, 'x', true); const ctx = u.ctx; ctx.save(); ctx.strokeStyle = css('--muted'); ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(x, u.bbox.top); ctx.lineTo(x, u.bbox.top + u.bbox.height); ctx.stroke(); ctx.restore(); }] },
   };
-  const u = new uPlot(opts, data, el); autoResize(u, el); return u;
+  const u = new uPlot(opts, data, el); autoResize(u, el, true); return u;
 }
 
 // ---------- Polar (Canvas): Speed über TWA, links Steuerbord, rechts Backbord ----------
@@ -229,7 +233,7 @@ export function ladderChart(el, xs, seriesData, names, colors) {
     scales: { x: { time: true } },
     axes: [timeAxis(), axis({ size: 50, values: (u, v) => v.map((x) => x + ' m') })],
   };
-  const u = new uPlot(opts, [xs, ...seriesData], el); autoResize(u, el); return u;
+  const u = new uPlot(opts, [xs, ...seriesData], el); autoResize(u, el, true); return u;
 }
 
 // ---------- Streifen-Diagramm (Verteilung je Boot), HTML/SVG ----------
