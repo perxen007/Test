@@ -10,7 +10,18 @@ export const C = { speed: '#3b82f6', vmg: '#a855f7', heel: '#eab308', twd: '#14b
 function sizeOf(el) { const r = el.getBoundingClientRect(); return { width: Math.max(200, r.width), height: Math.max(120, r.height) }; }
 function autoResize(u, el, withLegend = false) {
   // withLegend: Behälter hat feste Höhe → Legende (unter der Grafik) mit einrechnen, damit sie nicht in die nächste Zeile ragt
-  const fit = () => { const s = sizeOf(el); if (withLegend) { const extra = [...u.root.querySelectorAll('.u-legend, .u-title')].reduce((h, e) => h + e.offsetHeight, 0); s.height = Math.max(70, s.height - extra - 2); } u.setSize(s); };
+  // Ausgeblendete Ansicht (display:none → Größe 0) nicht vermessen: sonst schrumpft die Grafik auf Mindestbreite,
+  // die Legende bricht vielfach um und beim Wiedereinblenden bleibt nur ein schmaler Streifen übrig.
+  const fit = () => {
+    const r = el.getBoundingClientRect(); if (r.width < 20 || r.height < 20) return;
+    const s = sizeOf(el);
+    if (withLegend) {
+      if (Math.abs(u.width - s.width) > 1) u.setSize({ width: s.width, height: u.height }); // erst Breite → Legende richtig umbrechen
+      const extra = [...u.root.querySelectorAll('.u-legend, .u-title')].reduce((h, e) => h + e.offsetHeight, 0);
+      s.height = Math.max(70, s.height - extra - 2);
+    }
+    if (Math.abs(u.width - s.width) > 1 || Math.abs(u.height - s.height) > 1) u.setSize(s);
+  };
   const ro = new ResizeObserver(fit); ro.observe(el); u._ro = ro; if (withLegend) fit();
 }
 export function destroy(u) { if (u) { u._ro?.disconnect(); u.destroy(); } }
