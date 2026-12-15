@@ -298,3 +298,8 @@ fieldset.extra legend { font-size: 12px; padding: 0 4px; }
 .tl-toggle { margin-left: auto; min-height: 30px; padding: 4px 10px; }
 
 .cmp-bar { padding: 8px 0 0; }
+
+.person-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.person-head .btn { text-transform: none; letter-spacing: 0; }
+.fit-unused { margin-bottom: 12px; }
+.fit-unused-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }

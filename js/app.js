@@ -647,8 +647,12 @@ function renderFitness() {
   const c = state.cur, A = c.A, bio = A.bio, body = $('#fit-body');
   fitCharts.forEach(charts.destroy); fitCharts = [];
   $('#fit-sub').textContent = `${c.rec.name} · ${fmt.date(A.summary.start)}`;
+  const shown = new Set(bio.map((b) => b.id));
+  const unused = (c.rec.extras || []).filter((e) => !shown.has(e.id));
+  const unusedHtml = unused.length ? `<div class="card fit-unused"><h3>Angehängt, aber ohne Puls in dieser Session</h3>${unused.map((e) => `<div class="fit-unused-row"><span>❤️ ${esc(e.label)} <span class="muted small">${esc(e.device || '')} · ${esc(e.fileName)}</span></span><button class="btn sm danger" data-rm="${esc(e.id)}">✕ Entfernen</button></div>`).join('')}
+    <p class="muted small">Keine Pulswerte im Zeitraum der Session – falsche Datei oder Zeitversatz (unter „Bearbeiten“ prüfen).</p></div>` : '';
   if (!bio.length) {
-    body.innerHTML = `<div class="empty">Für diese Session sind noch keine Puls-Daten vorhanden.<br><br>
+    body.innerHTML = unusedHtml + `<div class="empty">Für diese Session sind noch keine Puls-Daten vorhanden.<br><br>
       Garmin Connect (Web) → Aktivität → ⚙︎ → <b>„Original exportieren“</b> (ZIP mit .fit) oder in der Garmin-Connect-App teilen → Datei sichern.
       Dann hier oder unter „Sessions → Dateien importieren“ laden – die Zuordnung erfolgt automatisch über die Uhrzeit.
       Bei Uhr + Brustgurt (z. B. HRM-Pro) stammt der Puls automatisch vom Gurt.${(c.rec.extras || []).length ? '<br><br>⚠️ Angehängte Dateien enthalten keine Pulswerte im Zeitraum dieser Session – Zeitversatz unter „Bearbeiten“ prüfen.' : ''}</div>`;
@@ -658,7 +662,8 @@ function renderFitness() {
   const zoneBar = (b) => { const tot = b.zones.reduce((a, x) => a + x, 0) || 1; return `<div class="zone-bar">${b.zones.map((z, k) => `<div style="width:${z / tot * 100}%;background:${ZONES[k].color}" title="${ZONES[k].name} ${ZONES[k].label}: ${fmt.dur(z)}"></div>`).join('')}</div>
     <div class="zone-leg">${ZONES.map((Z, k) => `<span><i style="background:${Z.color}"></i>${Z.name} ${Math.round(Z.lo * 100)}–${Z.hi > 1 ? '' : Math.round(Z.hi * 100)} %: <b>${Math.round(b.zones[k] / 60)}</b> min</span>`).join('')}</div>`; };
   const persons = bio.map((b) => `<div class="card person">
-      <h3><span class="dot" style="background:${b.color};display:inline-block"></span> ${esc(b.label)} <span class="muted small" style="text-transform:none;letter-spacing:0">${esc(b.device)}${b.hasStrap ? ' · Brustgurt' : ''} · ${Math.round(b.coverage * 100)} % der Session</span></h3>
+      <h3 class="person-head"><span><span class="dot" style="background:${b.color};display:inline-block"></span> ${esc(b.label)} <span class="muted small" style="text-transform:none;letter-spacing:0">${esc(b.device)}${b.hasStrap ? ' · Brustgurt' : ''} · ${Math.round(b.coverage * 100)} % der Session</span></span>
+        <button class="btn sm danger" data-rm="${esc(b.id)}" title="Diese Person / Puls-Datei aus der Session entfernen">✕ Entfernen</button></h3>
       <div class="kpi-grid wide">
         ${kpi('Ø Puls', n1(b.avg, 0), 'bpm', 'c-hr', `${n1(b.min, 0)}–${n1(b.max, 0)} bpm`)}
         ${kpi('HFmax', b.hfmax, 'bpm', '', b.hfmaxEstimated ? 'aus Daten geschätzt – unter „Bearbeiten“ setzen' : 'eingetragen')}
@@ -671,7 +676,7 @@ function renderFitness() {
         ${b.rmssd ? kpi('HRV (RMSSD)', n1(b.rmssd, 0), 'ms', '', 'aus RR-Intervallen des Gurts') : ''}
       </div>${zoneBar(b)}</div>`).join('');
   const legRows = A.legs.map((l, k) => `<tr data-i="${l.i0}"><td>${k + 1}</td><td><span class="pill ${l.course}">${courseName[l.course]}</span></td><td>${sideName[l.side]}</td><td>${Math.round(l.dur)} s</td><td class="c-speed">${n1(l.speed)}</td><td class="c-vmg">${l.course === 'reach' ? '–' : n1(l.vmg, 2)}</td>${hasHeel(c) ? `<td>${n1(l.heel, 0)}°</td>` : ''}${bio.map((b) => `<td style="color:${b.color}">${n1(b.legs[k], 0)}</td>`).join('')}</tr>`).join('');
-  body.innerHTML = `${persons}
+  body.innerHTML = `${persons}${unusedHtml}
     <div class="card" style="margin-top:12px"><h3>Puls im Verlauf <span class="muted small" style="text-transform:none;letter-spacing:0">(Speed grau hinterlegt)</span></h3><div id="fit-tl" class="ladder"></div></div>
     <div class="cmp-grid">
       <div class="card"><h3>Puls ↔ <span class="seg small-seg" id="bio-x">${hasHeel(c) ? `<button data-x="heel" class="${state.bioX === 'heel' ? 'active' : ''}">Krängung (am Wind)</button>` : ''}<button data-x="speed" class="${state.bioX === 'speed' || !hasHeel(c) ? 'active' : ''}">Speed</button><button data-x="twa" class="${state.bioX === 'twa' ? 'active' : ''}">Windwinkel</button></span></h3>
@@ -688,6 +693,19 @@ function renderFitness() {
     else $(el).innerHTML = `<p class="muted">Keine ${title}</p>`;
   }
   $('#bio-x').onclick = (e) => { if (e.target.dataset.x) { state.bioX = e.target.dataset.x; renderFitness(); } };
+}
+
+// Person / Puls-Datei aus der aktuellen Session entfernen
+async function removeExtra(extraId) {
+  const c = state.cur; if (!c) return;
+  const rec = await db.get(c.rec.id), ex = (rec.extras || []).find((e) => e.id === extraId); if (!ex) return;
+  if (!confirm(`„${ex.label}“ (${ex.device || ex.fileName}) aus dieser Session entfernen?${ex.self ? '\nHinweis: Das ist der Puls der Uhr-Aufzeichnung selbst – die Session bleibt, aber ohne Puls.' : ''}`)) return;
+  await db.update(rec.id, { extras: rec.extras.filter((e) => e.id !== extraId) });
+  state.cache.delete(rec.id);
+  state.cur = await loadSession(rec.id);
+  await refreshSessions();
+  toast(`❤️ ${ex.label} entfernt`);
+  setView('fitness', false);
 }
 
 // ---------- Vergleich ----------
@@ -1049,7 +1067,7 @@ function bind() {
     if (state.cur && (!target || state.cur.rec.id === target)) { state.cur = await loadSession(state.cur.rec.id); setView(state.view, false); }
   };
   $('#fit-attach').onclick = () => { state.attachTarget = state.cur?.rec.id; $('#hr-input').click(); };
-  $('#fit-body').onclick = (e) => { const tr = e.target.closest('tr[data-i]'); if (tr) { setView('map'); setCursor(+tr.dataset.i, 'map'); mapView.zoomTo(state.cur.A.track.lat[+tr.dataset.i], state.cur.A.track.lon[+tr.dataset.i], 15); } };
+  $('#fit-body').onclick = (e) => { const rm = e.target.closest('[data-rm]'); if (rm) return removeExtra(rm.dataset.rm); const tr = e.target.closest('tr[data-i]'); if (tr) { setView('map'); setCursor(+tr.dataset.i, 'map'); mapView.zoomTo(state.cur.A.track.lat[+tr.dataset.i], state.cur.A.track.lon[+tr.dataset.i], 15); } };
   $('#psel-list').onclick = (e) => { const b = e.target.closest('button[data-s]'); const c = state.cur; if (!b || !c?.secs) return; const k = +b.dataset.s; c.psel.has(k) ? c.psel.delete(k) : c.psel.add(k); renderPolar(); };
   $('#psel-quick').onclick = (e) => {
     const md = e.target.closest('button[data-m]')?.dataset.m;
