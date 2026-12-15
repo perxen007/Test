@@ -1,0 +1,227 @@
+// Import von Fitness-Daten (Garmin-Uhr, Brustgurt): FIT, ZIP (Garmin-Connect-Export), TCX, GPX, Puls-CSV.
+// Ergebnis: { t: Float64Array (ms UTC), hr, lat, lon, speed (kn), cad, temp, rr: [ms…] | null,
+//             device: 'Garmin …', hasGps, hasHr, start, end }
+// Ohne DOM – läuft auch in Node (Tests).
+
+const MS_TO_KN = 1.943844;
+const FIT_EPOCH = 631065600; // 1989-12-31T00:00:00Z in Unix-Sekunden
+const SEMI = 180 / 2 ** 31;
+
+// Garmin-Produkt-IDs (Auswahl) – sonst wird die Nummer angezeigt
+const GARMIN_PRODUCTS = {
+  1: 'HRM1', 2: 'AXH01 (HRM)', 1752: 'HRM-Run', 2327: 'HRM-Tri', 2328: 'HRM-Swim', 3299: 'HRM-Dual', 3300: 'HRM-Pro', 4024: 'HRM-Pro Plus', 4589: 'HRM-Fit', 4813: 'HRM 600',
+  2697: 'fenix 5', 3110: 'fenix 6 Pro', 3290: 'fenix 6X Pro', 3906: 'fenix 7', 3907: 'fenix 7S', 3908: 'fenix 7X', 4536: 'fenix 8',
+  2604: 'quatix 5', 3288: 'quatix 6', 4135: 'quatix 7', 4587: 'quatix 7 Pro',
+  3113: 'Forerunner 945', 3652: 'Forerunner 945 LTE', 4315: 'Forerunner 965', 4257: 'Forerunner 265', 3589: 'Forerunner 745', 3076: 'Forerunner 245',
+  3289: 'Instinct', 3888: 'Instinct 2', 4588: 'Instinct 3', 3943: 'epix (Gen 2)', 4313: 'epix Pro', 3851: 'Venu 2', 4260: 'Venu 3', 4061: 'Enduro 2',
+};
+const MANUFACTURERS = { 1: 'Garmin', 123: 'Polar', 69: 'Stryd', 32: 'Wahoo', 263: 'Coros', 294: 'Coros', 255: 'Entwicklung', 15: 'Dynastream' };
+
+// ---------------- FIT ----------------
+// Basis-Typen: Index (untere 5 Bits) -> [Größe, Leser, ungültiger Wert]
+const BT = {
+  0: [1, 'u8', 0xff], 1: [1, 's8', 0x7f], 2: [1, 'u8', 0xff], 3: [2, 's16', 0x7fff], 4: [2, 'u16', 0xffff],
+  5: [4, 's32', 0x7fffffff], 6: [4, 'u32', 0xffffffff], 7: [1, 'str', null], 8: [4, 'f32', null], 9: [8, 'f64', null],
+  10: [1, 'u8', 0x00], 11: [2, 'u16', 0x0000], 12: [4, 'u32', 0x00000000], 13: [1, 'u8', 0xff],
+  14: [8, 's64', null], 15: [8, 'u64', null], 16: [8, 'u64', null],
+};
+
+function readVal(dv, o, kind, le) {
+  switch (kind) {
+    case 'u8': return dv.getUint8(o); case 's8': return dv.getInt8(o);
+    case 'u16': return dv.getUint16(o, le); case 's16': return dv.getInt16(o, le);
+    case 'u32': return dv.getUint32(o, le); case 's32': return dv.getInt32(o, le);
+    case 'f32': return dv.getFloat32(o, le); case 'f64': return dv.getFloat64(o, le);
+    case 's64': case 'u64': return Number(dv[kind === 's64' ? 'getBigInt64' : 'getBigUint64'](o, le));
+    default: return null;
+  }
+}
+
+export function parseFIT(buffer) {
+  const dv = new DataView(buffer), n = buffer.byteLength;
+  const rec = { t: [], hr: [], lat: [], lon: [], speed: [], cad: [], temp: [] };
+  const rr = []; // RR-Intervalle (ms) aus HRV-Nachrichten (Brustgurt)
+  const devices = [];
+  let fileStart = 0, sport = null;
+
+  while (fileStart + 12 <= n) {
+    const hSize = dv.getUint8(fileStart);
+    if (hSize !== 12 && hSize !== 14) break;
+    const dataSize = dv.getUint32(fileStart + 4, true);
+    const sig = String.fromCharCode(dv.getUint8(fileStart + 8), dv.getUint8(fileStart + 9), dv.getUint8(fileStart + 10), dv.getUint8(fileStart + 11));
+    if (sig !== '.FIT') throw new Error('Keine gültige FIT-Datei');
+    let o = fileStart + hSize; const end = Math.min(n, o + dataSize);
+    const defs = {}; let lastTs = 0;
+
+    while (o < end) {
+      const hdr = dv.getUint8(o++);
+      if (hdr & 0x80) { // komprimierter Zeitstempel
+        const local = (hdr >> 5) & 0x03, off = hdr & 0x1f;
+        let ts = (lastTs & ~0x1f) + off; if (off < (lastTs & 0x1f)) ts += 0x20; lastTs = ts;
+        const d = defs[local]; if (!d) throw new Error('FIT: Daten ohne Definition');
+        o = readData(d, o, ts);
+        continue;
+      }
+      const local = hdr & 0x0f;
+      if (hdr & 0x40) { // Definitionsnachricht
+        const le = dv.getUint8(o + 1) === 0;
+        const gnum = dv.getUint16(o + 2, le), nf = dv.getUint8(o + 4); o += 5;
+        const fields = [];
+        for (let k = 0; k < nf; k++) { fields.push({ num: dv.getUint8(o), size: dv.getUint8(o + 1), bt: dv.getUint8(o + 2) & 0x1f }); o += 3; }
+        let devSize = 0;
+        if (hdr & 0x20) { const nd = dv.getUint8(o++); for (let k = 0; k < nd; k++) { devSize += dv.getUint8(o + 1); o += 3; } }
+        defs[local] = { gnum, le, fields, devSize };
+      } else {
+        const d = defs[local]; if (!d) throw new Error('FIT: Daten ohne Definition');
+        o = readData(d, o, null);
+      }
+    }
+    fileStart = end + 2; // CRC
+
+    function readData(d, o, tsCompressed) {
+      const v = {};
+      for (const f of d.fields) {
+        const [bsz, kind, inval] = BT[f.bt] || [1, 'u8', null];
+        if (kind === 'str') { let s = ''; for (let k = 0; k < f.size; k++) { const c = dv.getUint8(o + k); if (!c) break; s += String.fromCharCode(c); } v[f.num] = s; }
+        else if (f.size >= bsz && o + bsz <= n) {
+          if (f.size > bsz && d.gnum === 78) { // Array (HRV)
+            const arr = []; for (let k = 0; k + bsz <= f.size; k += bsz) { const x = readVal(dv, o + k, kind, d.le); if (x !== inval) arr.push(x); } v[f.num] = arr;
+          } else { const x = readVal(dv, o, kind, d.le); v[f.num] = x === inval ? null : x; }
+        }
+        o += f.size;
+      }
+      o += d.devSize;
+      if (v[253] != null) lastTs = v[253];
+      const ts = v[253] ?? tsCompressed;
+      if (d.gnum === 20 && ts != null) { // record
+        rec.t.push((ts + FIT_EPOCH) * 1000);
+        rec.hr.push(v[3] ?? NaN);
+        rec.lat.push(v[0] != null ? v[0] * SEMI : NaN); rec.lon.push(v[1] != null ? v[1] * SEMI : NaN);
+        const sp = v[73] ?? v[6]; rec.speed.push(sp != null ? sp / 1000 * MS_TO_KN : NaN);
+        rec.cad.push(v[4] ?? NaN); rec.temp.push(v[13] ?? NaN);
+      } else if (d.gnum === 78 && Array.isArray(v[0])) { for (const x of v[0]) rr.push(x); } // hrv.time in 1/1000 s
+      else if (d.gnum === 0 || d.gnum === 23) { // file_id / device_info
+        const man = v[d.gnum === 0 ? 1 : 2], prod = v[d.gnum === 0 ? 2 : 4], name = d.gnum === 23 ? v[27] : null;
+        if (man != null) devices.push(name || `${MANUFACTURERS[man] || 'Hersteller ' + man} ${man === 1 ? GARMIN_PRODUCTS[prod] || prod || '' : prod ?? ''}`.trim());
+      } else if (d.gnum === 12 || d.gnum === 18) { if (v[d.gnum === 12 ? 0 : 5] != null) sport = v[d.gnum === 12 ? 0 : 5]; }
+      return o;
+    }
+  }
+  const out = finishFit(rec, rr.length ? rr : null);
+  // Gerät: Uhr zuerst, Brustgurt dazu (device_info nennt beides)
+  const uniq = [...new Set(devices.filter(Boolean))];
+  out.device = uniq.slice(0, 3).join(' + ') || 'FIT-Gerät';
+  out.hasStrap = uniq.some((d) => /HRM/i.test(d)) || !!out.rr;
+  out.sport = sport;
+  return out;
+}
+
+function finishFit(rec, rr) {
+  const idx = [...rec.t.keys()].sort((a, b) => rec.t[a] - rec.t[b]).filter((k, j, arr) => j === 0 || rec.t[k] > rec.t[arr[j - 1]]);
+  const o = {};
+  for (const key of Object.keys(rec)) o[key] = Float64Array.from(idx, (k) => rec[key][k]);
+  const n = o.t.length;
+  if (!n) throw new Error('Keine Messwerte in der Datei');
+  let nHr = 0, nGps = 0; for (let i = 0; i < n; i++) { if (o.hr[i] > 0) nHr++; if (Number.isFinite(o.lat[i])) nGps++; }
+  return { ...o, rr, hasHr: nHr > 10, hasGps: nGps > 30, start: o.t[0], end: o.t[n - 1] };
+}
+
+// ---------------- TCX / GPX (XML, ohne DOMParser für Node-Tests) ----------------
+const tag = (s, name) => { const m = s.match(new RegExp(`<(?:\\w+:)?${name}[^>]*>([\\s\\S]*?)</(?:\\w+:)?${name}>`)); return m ? m[1].trim() : null; };
+
+export function parseTCX(text) {
+  const rec = { t: [], hr: [], lat: [], lon: [], speed: [], cad: [], temp: [] };
+  for (const m of text.matchAll(/<(?:\w+:)?Trackpoint>([\s\S]*?)<\/(?:\w+:)?Trackpoint>/g)) {
+    const s = m[1], t = Date.parse(tag(s, 'Time')); if (!Number.isFinite(t)) continue;
+    const hrB = tag(s, 'HeartRateBpm');
+    rec.t.push(t); rec.hr.push(hrB ? +tag(hrB, 'Value') : NaN);
+    rec.lat.push(+(tag(s, 'LatitudeDegrees') ?? NaN)); rec.lon.push(+(tag(s, 'LongitudeDegrees') ?? NaN));
+    const sp = tag(s, 'Speed'); rec.speed.push(sp != null ? +sp * MS_TO_KN : NaN);
+    rec.cad.push(+(tag(s, 'Cadence') ?? NaN)); rec.temp.push(NaN);
+  }
+  const out = finishFit(rec, null);
+  const name = tag(text, 'Creator') ? tag(tag(text, 'Creator'), 'Name') : null;
+  out.device = name || 'TCX'; return out;
+}
+
+export function parseGPX(text) {
+  const rec = { t: [], hr: [], lat: [], lon: [], speed: [], cad: [], temp: [] };
+  for (const m of text.matchAll(/<trkpt\s+([^>]*)>([\s\S]*?)<\/trkpt>/g)) {
+    const at = m[1], s = m[2];
+    const t = Date.parse(tag(s, 'time')); if (!Number.isFinite(t)) continue;
+    const lat = +(at.match(/lat="([^"]+)"/)?.[1] ?? NaN), lon = +(at.match(/lon="([^"]+)"/)?.[1] ?? NaN);
+    rec.t.push(t); rec.lat.push(lat); rec.lon.push(lon);
+    rec.hr.push(+(tag(s, 'hr') ?? NaN)); rec.cad.push(+(tag(s, 'cad') ?? NaN)); rec.temp.push(+(tag(s, 'atemp') ?? NaN));
+    const sp = tag(s, 'speed'); rec.speed.push(sp != null ? +sp * MS_TO_KN : NaN);
+  }
+  const out = finishFit(rec, null);
+  out.device = text.match(/creator="([^"]+)"/)?.[1] || 'GPX'; return out;
+}
+
+// Einfache CSV: Zeit + Puls (z. B. Export aus Polar/Elite HRV/…): Spalten time|timestamp, hr|heart_rate|bpm
+export function parseHrCSV(text) {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  const sep = lines[0].includes(';') ? ';' : ',';
+  const head = lines[0].split(sep).map((h) => h.trim().toLowerCase().replace(/"/g, ''));
+  const ti = head.findIndex((h) => /^(time|timestamp|zeit|datetime|date)/.test(h));
+  const hi = head.findIndex((h) => /^(hr|heart.?rate|bpm|puls|herzfrequenz)/.test(h));
+  if (ti < 0 || hi < 0) throw new Error('CSV braucht Spalten für Zeit und Puls (z. B. „timestamp“, „hr“)');
+  const rec = { t: [], hr: [], lat: [], lon: [], speed: [], cad: [], temp: [] };
+  for (const l of lines.slice(1)) {
+    const f = l.split(sep).map((x) => x.replace(/"/g, '').trim());
+    let t = f[ti]; t = /^\d{10,13}$/.test(t) ? (+t < 1e12 ? +t * 1000 : +t) : Date.parse(t.replace(' ', 'T').replace(/([+-]\d\d)(\d\d)$/, '$1:$2'));
+    if (!Number.isFinite(t)) continue;
+    rec.t.push(t); rec.hr.push(+f[hi]); rec.lat.push(NaN); rec.lon.push(NaN); rec.speed.push(NaN); rec.cad.push(NaN); rec.temp.push(NaN);
+  }
+  const out = finishFit(rec, null); out.device = 'Puls-CSV'; return out;
+}
+
+// ---------------- ZIP (Garmin Connect „Original exportieren“) ----------------
+export async function unzipFirst(buffer, re = /\.(fit|tcx|gpx)$/i) {
+  const dv = new DataView(buffer), u8 = new Uint8Array(buffer);
+  let e = buffer.byteLength - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('ZIP-Verzeichnis nicht gefunden');
+  const count = dv.getUint16(e + 10, true); let o = dv.getUint32(e + 16, true);
+  for (let k = 0; k < count; k++) {
+    if (dv.getUint32(o, true) !== 0x02014b50) break;
+    const method = dv.getUint16(o + 10, true), csize = dv.getUint32(o + 20, true);
+    const nlen = dv.getUint16(o + 28, true), xlen = dv.getUint16(o + 30, true), clen = dv.getUint16(o + 32, true), loff = dv.getUint32(o + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(o + 46, o + 46 + nlen));
+    o += 46 + nlen + xlen + clen;
+    if (!re.test(name)) continue;
+    const ds = loff + 30 + dv.getUint16(loff + 26, true) + dv.getUint16(loff + 28, true);
+    const data = u8.slice(ds, ds + csize);
+    if (method === 0) return { name, buffer: data.buffer };
+    if (method !== 8) throw new Error('ZIP-Kompression nicht unterstützt');
+    const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return { name, buffer: await new Response(stream).arrayBuffer() };
+  }
+  throw new Error('Keine .fit/.tcx/.gpx-Datei im ZIP');
+}
+
+export const FITNESS_RE = /\.(fit|tcx|gpx|zip)$/i;
+
+// Einstieg: Dateiname + Inhalt (ArrayBuffer) -> Fitness-Track
+export async function parseFitnessFile(name, buffer) {
+  if (/\.zip$/i.test(name)) { const z = await unzipFirst(buffer); return { ...(await parseFitnessFile(z.name, z.buffer)), innerName: z.name }; }
+  if (/\.fit$/i.test(name)) return parseFIT(buffer);
+  const text = new TextDecoder().decode(buffer);
+  if (/\.tcx$/i.test(name)) return parseTCX(text);
+  if (/\.gpx$/i.test(name)) return parseGPX(text);
+  return parseHrCSV(text);
+}
+
+// Fitness-Track als Segel-Track (wenn keine Vakaros-Datei dazu existiert): ohne Krängung
+export function fitnessToTrack(f) {
+  const keep = []; for (let i = 0; i < f.t.length; i++) if (Number.isFinite(f.lat[i]) && Number.isFinite(f.lon[i])) keep.push(i);
+  const pick = (a) => Float64Array.from(keep, (k) => a[k]);
+  const t = pick(f.t), lat = pick(f.lat), lon = pick(f.lon), n = t.length;
+  const sog = new Float64Array(n), cog = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - 2), b = Math.min(n - 1, i + 2);
+    const dy = (lat[b] - lat[a]) * 111320, dx = (lon[b] - lon[a]) * 111320 * Math.cos(lat[i] * Math.PI / 180), dt = (t[b] - t[a]) / 1000 || 1;
+    cog[i] = ((Math.atan2(dx, dy) * 180 / Math.PI) + 360) % 360;
+    const s = f.speed[keep[i]]; sog[i] = Number.isFinite(s) ? s : Math.hypot(dx, dy) / dt * MS_TO_KN;
+  }
+  return { t, lat, lon, sog, cog, hdg: Float64Array.from(cog), heel: new Float64Array(n).fill(NaN), trim: new Float64Array(n).fill(NaN), wind: null, stw: null, events: [], meta: { format: 'fit', noHeel: true, points: n, warning: null } };
+}

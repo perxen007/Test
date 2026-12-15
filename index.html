@@ -25,6 +25,7 @@
     <button data-view="map" data-needs="session">🗺️ <span>Karte</span></button>
     <button data-view="maneuvers" data-needs="session">↩︎ <span>Manöver</span></button>
     <button data-view="polar" data-needs="session">🎯 <span>Polar &amp; Krängung</span></button>
+    <button data-view="fitness" data-needs="session">❤️ <span>Belastung</span></button>
     <button data-view="compare">⚖️ <span>Vergleich</span></button>
   </nav>
   <div class="top-right">
@@ -39,15 +40,16 @@
     <div class="sessions-head">
       <div>
         <h1>Sessions</h1>
-        <p class="muted">Vakaros-Dateien (<b>.vkx</b> vom Atlas oder <b>.csv</b> aus Vakaros Connect) importieren. Alles bleibt lokal auf diesem Gerät gespeichert.</p>
+        <p class="muted">Vakaros-Dateien (<b>.vkx</b> vom Atlas oder <b>.csv</b> aus Vakaros Connect) importieren. Garmin-Uhr / Brustgurt (<b>.fit</b>, <b>.zip</b> aus Garmin Connect, <b>.tcx</b>, <b>.gpx</b>) werden automatisch der zeitgleichen Session zugeordnet. Alles bleibt lokal auf diesem Gerät gespeichert.</p>
       </div>
       <div class="actions">
-        <label class="btn primary">＋ Dateien importieren<input id="file-input" type="file" accept=".vkx,.csv,.VKX,.CSV,application/octet-stream,text/csv" multiple hidden></label>
+        <label class="btn primary">＋ Dateien importieren<input id="file-input" type="file" accept=".vkx,.csv,.fit,.tcx,.gpx,.zip,application/octet-stream,text/csv,application/zip" multiple hidden></label>
+        <input id="hr-input" type="file" accept=".fit,.tcx,.gpx,.zip,.csv,application/octet-stream,application/zip,text/csv" multiple hidden>
         <button id="backup-btn" class="btn">⤓ Backup sichern</button>
         <label class="btn">⤒ Backup laden<input id="backup-input" type="file" accept=".json,application/json" hidden></label>
       </div>
     </div>
-    <div id="dropzone" class="dropzone">Dateien hierher ziehen (Mac) oder über „Dateien importieren“ aus der Dateien-App / iCloud Drive wählen (iPad)</div>
+    <div id="dropzone" class="dropzone">Dateien hierher ziehen (Mac) oder über „Dateien importieren“ aus der Dateien-App / iCloud Drive wählen (iPad) – Vakaros- und Garmin-Dateien gemischt möglich</div>
     <div id="session-filter" class="filter-row">
       <input id="search" type="search" placeholder="Suchen: Name, Boot, Revier, Tag …">
       <span id="storage-info" class="muted small"></span>
@@ -113,6 +115,7 @@
         <div class="card"><div class="fp" id="fp-vmg"></div></div>
         <div class="card"><div class="fp" id="fp-heel"></div></div>
         <div class="card"><div class="fp" id="fp-turn"></div></div>
+        <div class="card" id="fp-hr-card" hidden><div class="fp" id="fp-hr"></div></div>
       </div>
       <div class="card table-card"><table class="data" id="man-table"></table></div>
     </div>
@@ -128,6 +131,15 @@
           <p class="muted small">Grün = Steuerbordbug, rot = Backbordbug. Linie = Median je 2°. Wo liegt das Optimum, ist es auf beiden Bugen gleich?</p></div>
       </div>
       <div class="card table-card"><h3>Kurse &amp; Bugseiten</h3><table class="data" id="course-table"></table></div>
+    </div>
+  </section>
+
+  <!-- ============ BELASTUNG ============ -->
+  <section id="view-fitness" class="view">
+    <div class="page">
+      <div class="page-head"><h1>Belastung</h1><span class="muted" id="fit-sub"></span>
+        <button class="btn sm" id="fit-attach">＋ Garmin / Puls hinzufügen</button></div>
+      <div id="fit-body"></div>
     </div>
   </section>
 
@@ -149,6 +161,7 @@
     <label>Revier<input name="spot" placeholder="z. B. Flensburger Förde"></label>
     <label>Tags (Komma-getrennt)<input name="tags" placeholder="Training, Leichtwind"></label>
     <label>Notizen<textarea name="notes" rows="3"></textarea></label>
+    <div id="extras-edit"></div>
     <div class="dlg-actions"><button value="cancel" class="btn">Abbrechen</button><button value="ok" class="btn primary">Speichern</button></div>
   </form>
 </dialog>

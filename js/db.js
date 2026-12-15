@@ -64,7 +64,8 @@ function fromB64(b64) { const s = atob(b64), out = new Uint8Array(s.length); for
 
 export async function exportBackup() {
   const all = await tx('readonly', (os) => os.getAll());
-  const sessions = all.map((r) => ({ ...r, raw: typeof r.raw === 'string' ? { text: r.raw } : { b64: toB64(r.raw) } }));
+  const enc = (raw) => (raw == null ? null : typeof raw === 'string' ? { text: raw } : { b64: toB64(raw) });
+  const sessions = all.map((r) => ({ ...r, raw: enc(r.raw), extras: (r.extras || []).map((e) => ({ ...e, raw: enc(e.raw) })) }));
   return new Blob([JSON.stringify({ app: 'vakaros-analyse', version: 1, exported: Date.now(), sessions })], { type: 'application/json' });
 }
 
@@ -73,8 +74,8 @@ export async function importBackup(text) {
   if (data.app !== 'vakaros-analyse' || !Array.isArray(data.sessions)) throw new Error('Keine gültige Backup-Datei');
   let n = 0;
   for (const s of data.sessions) {
-    const raw = s.raw?.b64 ? fromB64(s.raw.b64) : s.raw?.text ?? '';
-    await db.put({ ...s, raw }); n++;
+    const dec = (r) => (r?.b64 ? fromB64(r.b64) : r?.text ?? null);
+    await db.put({ ...s, raw: dec(s.raw) ?? '', extras: (s.extras || []).map((e) => ({ ...e, raw: dec(e.raw) })) }); n++;
   }
   return n;
 }

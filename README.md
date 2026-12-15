@@ -30,6 +30,14 @@ Es wird **kein Apple-Entwickler-Account** benötigt, und es gibt keinen Server: 
   - Aktueller Polar: Speed über Windwinkel, 90.-Perzentil-Kurve, Ziel-VMG und Ziel-Windwinkel.
   - Streudiagramm Krängung ↔ Speed je Bug, Tabelle nach Kurs und Bugseite.
   - Vorschlag für den Krängungs-Nullpunkt, falls der Sensor schief montiert ist.
+- **Garmin-Uhr / Brustgurt** (`.fit`, `.zip` aus Garmin Connect „Original exportieren“, `.tcx`, `.gpx`, Puls-CSV):
+  - Wird beim Import **automatisch der zeitgleichen Session zugeordnet**; mehrere Personen pro Session möglich
+    (z. B. Steuermann + Vorschoter). Name/Rolle, HFmax und Zeitversatz unter „Bearbeiten“.
+  - Ohne passende Vakaros-Session wird aus dem Uhr-GPS eine eigene Session (ohne Krängung).
+  - Bei Uhr + Brustgurt (z. B. HRM-Pro) kommt der Puls vom Gurt; RR-Intervalle → HRV (RMSSD), wenn aufgezeichnet.
+  - **Belastung**: Ø/max. Puls, Pulszonen (% HFmax), TRIMP, Puls je Kurs und Bug, Puls-Anstieg je Wende/Halse,
+    Puls im Manöver-Steckbrief, Puls ↔ Krängung/Speed/Windwinkel, Schläge mit Puls, Ermüdung (Drift) am Wind.
+  - Karte: Farbe oder Breite = Puls; Zeitstrahl mit Puls; Vergleich mit Puls-Kennzahlen.
 - **Vergleich**: Mehrere Boote derselben Session werden zeitlich synchronisiert, mit Ladder-Diagramm (Luv-Abstand).
   Sessions verschiedener Tage werden als Verlauf verglichen. Es gibt Kennzahlen-Tabellen, Verteilungen je Boot und Steckbrief-Mediane.
 
@@ -61,9 +69,16 @@ Dann die Seite in Safari öffnen → Teilen → **„Zum Home-Bildschirm“**. D
 | `js/analysis.js` | Analyse-Engine: Wind, Manöver, verlorene Meter, Schläge, Polar (ohne DOM, in Node testbar) |
 | `js/app.js` | Oberfläche, Ansichten, Synchronisation |
 | `js/map.js`, `js/charts.js` | Karte (Leaflet + eigene Canvas-Ebene) und Diagramme (uPlot, Canvas) |
+| `js/fitness.js`, `js/bio.js` | Garmin/Brustgurt-Import (FIT, ZIP, TCX, GPX) und Belastungs-Analyse |
 | `js/db.js` | Lokale Datenbank (IndexedDB) und Backup |
 | `sw.js`, `manifest.webmanifest` | Offline-Fähigkeit / installierbare App |
 | `vendor/` | Leaflet 1.9.4, uPlot 1.6.30 (lokal, damit offline nutzbar) |
+
+Synthetische Garmin-FIT-Datei (Uhr + Brustgurt) zu einer Session erzeugen, z. B. zum Testen:
+
+```bash
+node test/make-fit.mjs pfad/zur/session.vkx uhr.fit --gps --hrbase=140
+```
 
 Schnelltest der Analyse mit einer eigenen Datei:
 

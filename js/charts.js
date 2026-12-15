@@ -5,7 +5,7 @@ import { helpers } from './analysis.js';
 
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const axis = (extra = {}) => ({ stroke: css('--muted'), grid: { stroke: css('--grid'), width: 1 }, ticks: { stroke: css('--grid'), width: 1 }, font: '11px system-ui', ...extra });
-export const C = { speed: '#3b82f6', vmg: '#a855f7', heel: '#eab308', twd: '#14b8a6', target: '#22c55e' };
+export const C = { speed: '#3b82f6', vmg: '#a855f7', heel: '#eab308', twd: '#14b8a6', target: '#22c55e', hr: '#f43f5e' };
 
 function sizeOf(el) { const r = el.getBoundingClientRect(); return { width: Math.max(200, r.width), height: Math.max(120, r.height) }; }
 function autoResize(u, el) { const ro = new ResizeObserver(() => u.setSize(sizeOf(el))); ro.observe(el); u._ro = ro; }
@@ -35,9 +35,13 @@ export function timeline(el, A, { onCursor, showTwd = true } = {}) {
   ];
   const data = [xs, sp, vm, he];
   if (showTwd) { series.push({ label: 'Wind', stroke: C.twd, width: 1.5, scale: 'twd', value: (u, v) => v == null ? '–' : Math.round(v) + '°' }); data.push(tw); }
+  for (const b of A.bio || []) {
+    const v = []; for (let i = 0; i < P.n; i += step) v.push(Number.isFinite(b.hr[i]) ? b.hr[i] : null);
+    series.push({ label: '❤️ ' + b.label, stroke: b.color, width: 1.5, scale: 'bpm', value: (u, x) => x == null ? '–' : Math.round(x) + ' bpm' }); data.push(v);
+  }
   const opts = {
     ...sizeOf(el), series,
-    scales: { x: { time: true }, y: { range: (u, a, b) => [0, Math.max(4, Math.ceil(b))] }, deg: { range: [-45, 45] }, twd: { range: (u, a, b) => [a - 10, b + 10] } },
+    scales: { x: { time: true }, y: { range: (u, a, b) => [0, Math.max(4, Math.ceil(b))] }, deg: { range: [-45, 45] }, twd: { range: (u, a, b) => [a - 10, b + 10] }, bpm: { range: (u, a, b) => [Math.max(40, (a ?? 60) - 10), (b ?? 180) + 5] } },
     axes: [timeAxis(), axis({ label: 'kn', size: 40 }), axis({ scale: 'deg', side: 1, grid: { show: false }, size: 40, values: (u, v) => v.map((x) => x + '°') })],
     cursor: { drag: { x: true, y: false }, points: { size: 6 } },
     legend: { live: true },
@@ -48,6 +52,49 @@ export function timeline(el, A, { onCursor, showTwd = true } = {}) {
   return u;
 }
 export function setTimelineCursor(u, idx) { if (!u) return; const i = Math.round(idx / u._step); const x = u.data[0][i]; if (x == null) return; u.setCursor({ left: u.valToPos(x, 'x'), top: 20 }); }
+
+// ---------- Pulsverlauf aller Personen (Speed als Hintergrund) ----------
+export function hrTimeline(el, A) {
+  const P = A.P, step = Math.max(1, Math.round(1 / P.dt));
+  const xs = [], sp = [], hrs = A.bio.map(() => []);
+  for (let i = 0; i < P.n; i += step) { xs.push((P.t0 + P.s[i] * 1000) / 1000); sp.push(P.sog[i]); A.bio.forEach((b, k) => hrs[k].push(Number.isFinite(b.hr[i]) ? b.hr[i] : null)); }
+  const opts = {
+    ...sizeOf(el),
+    series: [xSeries, { label: 'Speed', stroke: css('--muted') + '88', fill: css('--grid'), width: 1, scale: 'kn', value: (u, v) => v == null ? '–' : v.toFixed(1) + ' kn' },
+      ...A.bio.map((b) => ({ label: '❤️ ' + b.label, stroke: b.color, width: 1.6, value: (u, v) => v == null ? '–' : Math.round(v) + ' bpm' }))],
+    scales: { x: { time: true }, kn: { range: (u, a, b) => [0, b * 1.1] } },
+    axes: [timeAxis(), axis({ size: 44, values: (u, v) => v.map((x) => x + '') }), axis({ scale: 'kn', side: 1, grid: { show: false }, size: 40, values: (u, v) => v.map((x) => x + ' kn') })],
+    hooks: { drawClear: [(u) => { // Manöver als senkrechte Linien
+      const ctx = u.ctx; ctx.save();
+      for (const m of A.maneuvers) { if (m.rounding) continue; const x = u.valToPos(m.t / 1000, 'x', true); ctx.strokeStyle = m.type === 'tack' ? 'rgba(245,179,1,.35)' : 'rgba(239,68,68,.35)'; ctx.beginPath(); ctx.moveTo(x, u.bbox.top); ctx.lineTo(x, u.bbox.top + u.bbox.height); ctx.stroke(); }
+      ctx.restore(); }] },
+  };
+  const u = new uPlot(opts, [xs, sp, ...hrs], el); autoResize(u, el); touchCursor(u); return u;
+}
+
+// ---------- Puls ↔ Krängung / Speed / Windwinkel (alle Personen) ----------
+export function bioScatter(canvas, A, { x = 'heel' } = {}) {
+  const dpr = window.devicePixelRatio || 1, r0 = canvas.getBoundingClientRect();
+  const W = r0.width, H = r0.height; canvas.width = W * dpr; canvas.height = H * dpr;
+  const ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const m = { l: 48, r: 12, t: 12, b: 30 };
+  const sets = A.bio.map((b) => ({ color: b.color, pts: b.pts.filter((p) => x !== 'heel' || Math.abs(p[3]) < A.settings.upwindMax).map((p) => [x === 'heel' ? Math.abs(p[0]) : x === 'speed' ? p[2] : Math.abs(p[3]), p[1]]) }));
+  const all = sets.flatMap((s) => s.pts); if (!all.length) return;
+  const xmax = x === 'heel' ? 40 : x === 'twa' ? 180 : Math.ceil(Math.max(...all.map((p) => p[0])));
+  const ys = all.map((p) => p[1]), y0 = Math.floor(Math.min(...ys) / 10) * 10, y1 = Math.ceil(Math.max(...ys) / 10) * 10;
+  const X = (v) => m.l + v / xmax * (W - m.l - m.r), Y = (v) => H - m.b - (v - y0) / (y1 - y0 || 1) * (H - m.t - m.b);
+  ctx.strokeStyle = css('--grid'); ctx.fillStyle = css('--muted'); ctx.font = '11px system-ui';
+  const xs = x === 'heel' ? 5 : x === 'twa' ? 30 : 1, unit = x === 'speed' ? ' kn' : '°';
+  for (let v = 0; v <= xmax; v += xs) { ctx.beginPath(); ctx.moveTo(X(v), m.t); ctx.lineTo(X(v), H - m.b); ctx.stroke(); ctx.fillText(v + unit, X(v) - 8, H - 12); }
+  for (let v = y0; v <= y1; v += 10) { ctx.beginPath(); ctx.moveTo(m.l, Y(v)); ctx.lineTo(W - m.r, Y(v)); ctx.stroke(); ctx.fillText(v + '', 8, Y(v) + 4); }
+  ctx.fillText('bpm', 8, m.t + 2);
+  for (const s of sets) { ctx.fillStyle = s.color + '55'; for (const p of s.pts) ctx.fillRect(X(p[0]) - 1.2, Y(p[1]) - 1.2, 2.4, 2.4); }
+  for (const s of sets) { // Median je Klasse
+    ctx.strokeStyle = s.color; ctx.lineWidth = 3; ctx.beginPath(); let st = false;
+    for (let v = 0; v < xmax; v += xs) { const vals = s.pts.filter((p) => p[0] >= v && p[0] < v + xs).map((p) => p[1]); if (vals.length < 10) { st = false; continue; } const md = helpers.median(vals); st ? ctx.lineTo(X(v + xs / 2), Y(md)) : ctx.moveTo(X(v + xs / 2), Y(md)); st = true; }
+    ctx.stroke();
+  }
+}
 
 // ---------- Manöver-Steckbrief: alle Manöver übereinander + Median ----------
 export function fingerprint(el, mans, key, { title, unit, selected, colors, medianOnly = false } = {}) {
@@ -153,7 +200,8 @@ export function stripPlot(values, colors, names, unit, { lowerIsBetter = true } 
   const rows = values.map((vals, k) => {
     const md = helpers.median(vals);
     const dots = vals.filter(Number.isFinite).map((v) => `<circle cx="${X(v)}%" cy="12" r="4" fill="${colors[k]}" fill-opacity=".55"/>`).join('');
-    return `<div class="strip-row"><span class="strip-name" style="color:${colors[k]}">${names[k]}</span><svg class="strip-svg">${dots}<line x1="${X(md)}%" x2="${X(md)}%" y1="2" y2="22" stroke="var(--fg)" stroke-width="3"/></svg><span class="strip-med">${Number.isFinite(md) ? md.toFixed(1).replace('.', ',') : '–'} ${unit}</span></div>`;
+    const medLine = Number.isFinite(md) ? `<line x1="${X(md)}%" x2="${X(md)}%" y1="2" y2="22" stroke="var(--fg)" stroke-width="3"/>` : '';
+    return `<div class="strip-row"><span class="strip-name" style="color:${colors[k]}">${names[k]}</span><svg class="strip-svg">${dots}${medLine}</svg><span class="strip-med">${Number.isFinite(md) ? md.toFixed(1).replace('.', ',') : '–'} ${unit}</span></div>`;
   }).join('');
   return `<div class="strip">${rows}<div class="strip-axis"><span>${lo.toFixed(0)} ${unit}</span><span>${lowerIsBetter ? '← besser' : 'besser →'}</span><span>${hi.toFixed(0)} ${unit}</span></div></div>`;
 }

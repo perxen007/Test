@@ -23,6 +23,7 @@ export const METRICS = {
   heel: { label: 'Krängung', unit: '°', get: (A, i) => Math.abs(A.P.heel[i]) },
   twa: { label: 'Windwinkel', unit: '°', get: (A, i) => Math.abs(A.twa[i]) },
   target: { label: 'VMG % Ziel', unit: '%', get: (A, i) => { const up = Math.abs(A.twa[i]) < 90; const t = up ? A.polar.targetUp : A.polar.targetDown; return t ? Math.abs(A.vmg[i]) / t.vmg * 100 : NaN; } },
+  hr: { label: 'Puls', unit: 'bpm', get: (A, i) => A.bio?.[0]?.hr[i] },
   none: { label: 'konstant' },
 };
 

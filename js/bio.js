@@ -1,0 +1,94 @@
+// Belastungs-Analyse: Puls (Garmin-Uhr / Brustgurt) synchron zum Segel-Track.
+// Ohne DOM – testbar in Node.
+import { lowerBound, helpers } from './analysis.js';
+
+const { mean, median } = helpers;
+export const ZONES = [
+  { name: 'Z1', label: 'Erholung', lo: 0, hi: 0.6, color: '#64748b', w: 1 },
+  { name: 'Z2', label: 'Grundlage', lo: 0.6, hi: 0.7, color: '#3b82f6', w: 2 },
+  { name: 'Z3', label: 'Aerob', lo: 0.7, hi: 0.8, color: '#22c55e', w: 3 },
+  { name: 'Z4', label: 'Schwelle', lo: 0.8, hi: 0.9, color: '#f59e0b', w: 4 },
+  { name: 'Z5', label: 'Maximal', lo: 0.9, hi: 9, color: '#ef4444', w: 5 },
+];
+export const PERSON_COLORS = ['#f43f5e', '#06b6d4', '#84cc16', '#f97316'];
+
+// Puls auf die Zeitpunkte des Segel-Tracks legen (lineare Interpolation, Lücken > 10 s bleiben leer)
+function align(P, f, offsetSec) {
+  const H = new Float64Array(P.n).fill(NaN), off = (offsetSec || 0) * 1000;
+  const ft = f.t; let j = 0;
+  for (let i = 0; i < P.n; i++) {
+    const T = P.t0 + P.s[i] * 1000 - off;
+    while (j < ft.length - 2 && ft[j + 1] < T) j++;
+    const a = ft[j], b = ft[j + 1];
+    if (b === undefined || T < a - 3000 || T > b + 3000) continue;
+    const ha = f.hr[j], hb = f.hr[j + 1];
+    if (b - a > 10000) { if (Math.abs(T - a) < 3000 && ha > 0) H[i] = ha; else if (Math.abs(T - b) < 3000 && hb > 0) H[i] = hb; continue; }
+    if (ha > 0 && hb > 0) H[i] = ha + (hb - ha) * Math.max(0, Math.min(1, (T - a) / (b - a || 1)));
+    else if (ha > 0) H[i] = ha; else if (hb > 0) H[i] = hb;
+  }
+  return H;
+}
+
+function rmssd(rr) {
+  if (!rr || rr.length < 30) return null;
+  const v = rr.filter((x) => x > 250 && x < 2000); let s = 0, n = 0;
+  for (let i = 1; i < v.length; i++) { const d = v[i] - v[i - 1]; if (Math.abs(d) < 250) { s += d * d; n++; } }
+  return n ? Math.sqrt(s / n) : null;
+}
+
+export function analyzeBio(A, sources) {
+  const P = A.P, out = [];
+  sources.forEach((src, k) => {
+    const H = align(P, src.f, src.offsetSec);
+    let nValid = 0, maxH = 0; const vals = [];
+    for (let i = 0; i < P.n; i++) if (Number.isFinite(H[i])) { nValid++; vals.push(H[i]); if (H[i] > maxH) maxH = H[i]; }
+    const base = { id: src.id, label: src.label, device: src.f.device, color: PERSON_COLORS[k % PERSON_COLORS.length], hr: H, coverage: nValid / P.n };
+    if (nValid < 30) { out.push({ ...base, empty: true }); return; }
+    const hfmax = src.hfmax || Math.round(maxH), hfmaxEstimated = !src.hfmax;
+    // Zonen & TRIMP (Edwards)
+    const zones = ZONES.map(() => 0);
+    for (let i = 0; i < P.n; i++) {
+      if (!Number.isFinite(H[i])) continue;
+      const r = H[i] / hfmax, z = ZONES.findIndex((Z) => r >= Z.lo && r < Z.hi);
+      zones[z < 0 ? 4 : z] += P.dt;
+    }
+    const trimp = zones.reduce((s, sec, z) => s + sec / 60 * ZONES[z].w, 0);
+    const durH = nValid * P.dt / 3600;
+    // je Kurs und Bug
+    const groups = {};
+    for (let i = 0; i < P.n; i++) {
+      if (!Number.isFinite(H[i]) || !P.moving[i]) continue;
+      const at = Math.abs(A.twa[i]), c = at < A.settings.upwindMax ? 'up' : at > A.settings.downwindMin ? 'down' : 'reach', sd = A.twa[i] < 0 ? 'stb' : 'bb';
+      for (const key of [`${c}_${sd}`, `${c}_all`]) (groups[key] ||= []).push(H[i]);
+    }
+    const course = {}; for (const [key, v] of Object.entries(groups)) course[key] = { hr: mean(v), max: Math.max(...v), n: v.length };
+    // Manöver: Puls vorher, Spitze danach, Anstieg + Kurve
+    const mans = A.maneuvers.map((m) => {
+      const win = (a, b) => { const i0 = lowerBound(P.s, m.s + a), i1 = lowerBound(P.s, m.s + b); const v = []; for (let i = i0; i < i1; i++) if (Number.isFinite(H[i])) v.push(H[i]); return v; };
+      const pre = win(-15, -3), post = win(0, 30);
+      const curve = []; for (let t = -15; t <= 30; t += 0.5) { const i = Math.min(P.n - 1, lowerBound(P.s, m.s + t)); curve.push(Number.isFinite(H[i]) && Math.abs(P.s[i] - m.s - t) < 1.5 ? H[i] : null); }
+      const hrPre = pre.length ? mean(pre) : NaN, hrPeak = post.length ? Math.max(...post) : NaN;
+      return { hrPre, hrPeak, dHr: hrPeak - hrPre, curve };
+    });
+    // Schläge
+    const legs = A.legs.map((l) => { const v = []; for (let i = l.i0; i < l.i1; i++) if (Number.isFinite(H[i])) v.push(H[i]); return v.length ? mean(v) : NaN; });
+    // Streupunkte (1 Hz): Krängung, Puls, Speed, TWA
+    const pts = []; const step = Math.max(1, Math.round(1 / P.dt));
+    for (let i = 0; i < P.n; i += step) if (Number.isFinite(H[i]) && P.moving[i]) pts.push([P.heel[i], H[i], P.sog[i], A.twa[i]]);
+    // Ermüdung: Puls am Wind erstes vs. letztes Drittel
+    const upIdx = []; for (let i = 0; i < P.n; i++) if (Number.isFinite(H[i]) && P.moving[i] && Math.abs(A.twa[i]) < A.settings.upwindMax) upIdx.push(i);
+    const third = Math.floor(upIdx.length / 3);
+    const drift = third > 30 ? mean(upIdx.slice(-third).map((i) => H[i])) - mean(upIdx.slice(0, third).map((i) => H[i])) : NaN;
+    out.push({
+      ...base, avg: mean(vals), max: maxH, min: Math.min(...vals), hfmax, hfmaxEstimated, zones, trimp, trimpPerHour: durH ? trimp / durH : NaN,
+      highShare: (zones[3] + zones[4]) / (zones.reduce((a, b) => a + b, 0) || 1),
+      course, mans, legs, pts, drift, rmssd: rmssd(src.f.rr), hasStrap: !!src.f.hasStrap,
+      tackDhr: median(mans.filter((_, j) => A.maneuvers[j].type === 'tack' && !A.maneuvers[j].rounding).map((x) => x.dHr)),
+      gybeDhr: median(mans.filter((_, j) => A.maneuvers[j].type === 'gybe' && !A.maneuvers[j].rounding).map((x) => x.dHr)),
+    });
+  });
+  return out;
+}
+
+// Zeitliche Überlappung (ms) zweier Intervalle
+export const overlap = (a0, a1, b0, b1) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));

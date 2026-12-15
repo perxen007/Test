@@ -95,6 +95,7 @@ main { flex: 1; min-height: 0; position: relative; }
 .kpi .k-val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .kpi .k-val small { font-size: 12px; font-weight: 500; color: var(--muted); margin-left: 2px; }
 .kpi .k-sub { font-size: 11px; color: var(--muted); }
+.c-hr { color: #f43f5e; }
 .c-speed { color: var(--speed); } .c-vmg { color: var(--vmg); } .c-heel { color: var(--heel); } .c-tack { color: var(--tack); } .c-gybe { color: var(--gybe); } .c-good { color: var(--good); } .c-bad { color: var(--bad); }
 
 .ctl-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
@@ -184,3 +185,15 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
 .busy[hidden] { display: none; }
 .spinner { width: 28px; height: 28px; border: 3px solid rgba(255,255,255,.3); border-top-color: #fff; border-radius: 50%; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* Belastung / Puls */
+.person { margin-top: 12px; }
+.zone-bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; margin-top: 4px; background: var(--card2); }
+.zone-leg { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.zone-leg i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.hr-tag { background: rgba(244,63,94,.15); color: #fb7185; }
+fieldset.extra { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; margin: 0 0 8px; }
+fieldset.extra legend { font-size: 12px; padding: 0 4px; }
+.extra-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: end; }
+.extra-row input[type=number] { width: 100%; }
+#extras-edit h3 { margin: 6px 0; }

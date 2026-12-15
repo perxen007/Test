@@ -4,6 +4,8 @@ import { analyze, fmt, wrap, lowerBound, helpers, DEFAULTS } from './analysis.js
 import { db, exportBackup, importBackup } from './db.js';
 import { MapView, METRICS, GRADIENT_CSS, BOAT_COLORS } from './map.js';
 import * as charts from './charts.js';
+import { parseFitnessFile, fitnessToTrack, FITNESS_RE } from './fitness.js';
+import { analyzeBio, overlap, ZONES } from './bio.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -13,7 +15,7 @@ const n1 = (v, d = 1) => fmt.n(v, d);
 const state = {
   view: 'sessions', sessions: [], cur: null, // cur: { rec, track, A }
   color: 'speed', width: 'heel', ladder: false, selMan: null, cursor: 0,
-  manFilter: 'tack', manRounding: false, scatterCourse: 'up',
+  manFilter: 'tack', manRounding: false, scatterCourse: 'up', bioX: 'heel', attachTarget: null,
   compare: new Set(JSON.parse(localStore('compare') || '[]')),
   cache: new Map(),
 };
@@ -39,12 +41,27 @@ const sideName = { stb: 'Stb', bb: 'Bb' };
 async function loadSession(id) {
   const rec = await db.get(id);
   if (!rec) throw new Error('Session nicht gefunden');
-  const track = parseFile(rec.fileName, rec.raw);
-  const A = analyze(track, rec.settings || {});
-  decorate(A);
-  return { rec, track, A };
+  const isFit = FITNESS_RE.test(rec.fileName) || rec.fileType === 'fit';
+  const mainFit = isFit ? await parseFitnessFile(rec.fileName, rec.raw) : null;
+  const track = isFit ? fitnessToTrack(mainFit) : parseFile(rec.fileName, rec.raw);
+  // Puls-Quellen (Uhr/Brustgurt) parsen
+  const sources = [];
+  for (const e of rec.extras || []) {
+    try { sources.push({ ...e, f: e.self ? mainFit : await parseFitnessFile(e.fileName, e.raw) }); } catch (err) { toast(`${e.fileName}: ${err.message}`, 5000); }
+  }
+  const c = { rec, track, sources, A: analyze(track, rec.settings || {}) };
+  runBio(c);
+  return c;
 }
 function decorate(A) { for (const m of A.maneuvers) m.label = manLabel(m); }
+// Puls-Auswertung an die Analyse hängen; erste Person liefert die Manöver-Pulskurve
+function runBio(c) {
+  decorate(c.A);
+  c.A.bio = c.sources.length ? analyzeBio(c.A, c.sources).filter((b) => !b.empty) : [];
+  const b0 = c.A.bio[0];
+  c.A.maneuvers.forEach((m, j) => { m.hr = b0 ? b0.mans[j] : null; m.dHr = b0 ? b0.mans[j].dHr : NaN; m.hrPeak = b0 ? b0.mans[j].hrPeak : NaN; m.curve.hr = b0 ? b0.mans[j].curve : null; });
+}
+const hasHeel = (c) => !c.track.meta?.noHeel;
 
 function summaryForStore(A) {
   const S = A.summary;
@@ -59,9 +76,16 @@ function thumbOf(track) {
   return pts.map(([x, y]) => [+(5 + (x - x0) * sc).toFixed(1), +(5 + (y - y0) * sc).toFixed(1)]);
 }
 
+async function isHrCsv(f) { if (!/\.csv$/i.test(f.name)) return false; const head = (await f.slice(0, 400).text()).split(/\r?\n/)[0].toLowerCase(); return !/latitude|lat\b/.test(head); }
+// Signatur einer Aufzeichnung (Anzahl Punkte + Pulssumme) – erkennt dieselbe Datei als .fit und als ZIP
+const fitSig = (f) => { let s = 0; for (let i = 0; i < Math.min(600, f.t.length); i++) s += f.hr[i] > 0 ? f.hr[i] : 0; return `${f.t.length}:${Math.round(s)}:${f.start}`; };
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
+
 async function importFiles(files) {
+  const fit = [], vak = [];
+  for (const f of files) ((FITNESS_RE.test(f.name) || await isHrCsv(f)) ? fit : vak).push(f);
   let ok = 0;
-  for (const f of files) {
+  for (const f of vak) {
     busy(true, `Importiere ${f.name} …`); await nextFrame();
     try {
       const isVkx = /\.vkx$/i.test(f.name);
@@ -82,10 +106,48 @@ async function importFiles(files) {
       if (track.meta.warning) toast(track.meta.warning, 6000);
     } catch (e) { console.error(e); toast(`Fehler bei ${f.name}: ${e.message}`, 6000); }
   }
+  if (vak.length) await refreshSessions();
+  const msgs = [];
+  for (const f of fit) { busy(true, `Lese ${f.name} …`); await nextFrame(); try { msgs.push(await attachFitness(f, null)); ok++; } catch (e) { console.error(e); msgs.push(`${f.name}: ${e.message}`); } }
   busy(false);
   await refreshSessions();
-  if (ok) { toast(`${ok} Datei(en) importiert`); db.persist(); }
-  if (ok === 1 && files.length === 1) openSession(state.sessions.find((s) => s.fileName === files[0].name)?.id);
+  if (msgs.length) toast(msgs.join(' · '), 7000); else if (ok) toast(`${ok} Datei(en) importiert`);
+  if (ok) db.persist();
+  if (ok === 1 && vak.length === 1 && !fit.length) openSession(state.sessions.find((s) => s.fileName === vak[0].name)?.id);
+  if (state.cur && fit.length) { const id = state.cur.rec.id; state.cur = await loadSession(id); state.cache.clear(); setView(state.view, false); }
+}
+
+// Garmin-/Puls-Datei einer Session zuordnen (zeitgleich) oder als eigene Session anlegen (nur Uhr-GPS)
+async function attachFitness(file, targetId) {
+  const raw = await file.arrayBuffer();
+  const f = await parseFitnessFile(file.name, raw);
+  if (!f.hasHr && !f.hasGps) throw new Error('weder Puls noch GPS enthalten');
+  let target = targetId ? state.sessions.find((s) => s.id === targetId) : null, best = 0;
+  if (!target) for (const s of state.sessions) {
+    if (FITNESS_RE.test(s.fileName)) continue;
+    const ov = overlap(f.start, f.end, s.summary?.start ?? s.start, s.summary?.end ?? s.start);
+    if (ov > best) { best = ov; target = s; }
+  }
+  if (target && (targetId || best >= 60000)) {
+    const rec = await db.get(target.id); const extras = rec.extras || [];
+    // gleiche Aktivität (z. B. .fit und Garmin-ZIP derselben Aufzeichnung) nicht doppelt anhängen
+    const sig = fitSig(f);
+    if (extras.some((e) => e.sig === sig)) return `${file.name}: diese Aufzeichnung ist bereits an „${rec.name}“`;
+    extras.push({ id: newId(), sig, label: `Person ${extras.length + 1}`, fileName: file.name, raw, device: f.device, hasStrap: !!f.hasStrap, offsetSec: 0, hfmax: null, start: f.start, end: f.end });
+    await db.update(rec.id, { extras });
+    const ov = overlap(f.start, f.end, rec.summary.start, rec.summary.end);
+    return `❤️ ${f.device} → „${rec.name}“${f.hasHr ? '' : ' (ohne Puls!)'}${ov < 60000 ? ' – Zeiten überlappen kaum, Zeitversatz prüfen' : ''}`;
+  }
+  if (state.sessions.some((s) => FITNESS_RE.test(s.fileName) && Math.abs(s.start - f.start) < 5000)) return `${file.name}: diese Aufzeichnung ist bereits importiert`;
+  if (!f.hasGps) throw new Error(`keine zeitgleiche Session (${fmt.date(f.start)} ${fmt.time(f.start).slice(0, 5)}) – an einer Session über „❤️ Puls“ direkt anhängen`);
+  const track = fitnessToTrack(f), A = analyze(track, {});
+  const base = file.name.replace(/\.[^.]+$/, '');
+  await db.put({
+    id: newId(), name: base.replace(/[_]+/g, ' '), boat: f.device.split(' + ')[0], spot: '', tags: ['Uhr'], notes: '',
+    fileName: file.name, fileType: 'fit', raw, settings: {}, created: Date.now(), start: A.summary.start, summary: summaryForStore(A), thumb: thumbOf(track), points: track.t.length,
+    extras: f.hasHr ? [{ id: newId(), label: 'Person 1', self: true, fileName: file.name, device: f.device, hasStrap: !!f.hasStrap, offsetSec: 0, hfmax: null, start: f.start, end: f.end }] : [],
+  });
+  return `${file.name}: keine Vakaros-Session zur selben Zeit – als eigene Session aus dem Uhr-GPS angelegt (ohne Krängung)`;
 }
 
 async function refreshSessions() { state.sessions = await db.list(); renderSessions(); renderComparePick(); }
@@ -107,19 +169,20 @@ async function applySettings(patch) {
   const c = state.cur; if (!c) return;
   c.rec.settings = { ...(c.rec.settings || {}), ...patch };
   busy(true, 'Neu analysieren …'); await nextFrame();
-  c.A = analyze(c.track, c.rec.settings); decorate(c.A);
+  c.A = analyze(c.track, c.rec.settings); runBio(c);
   await db.update(c.rec.id, { settings: c.rec.settings, summary: summaryForStore(c.A) });
   state.cache.clear(); state.selMan = null;
   busy(false);
   renderAnalysis(false);
   if (state.view === 'maneuvers') renderManeuvers();
   if (state.view === 'polar') renderPolar();
+  if (state.view === 'fitness') renderFitness();
 }
 
 // ---------------- Ansichten ----------------
 function updateTabs() { $$('.tabs button[data-needs="session"]').forEach((b) => (b.disabled = !state.cur)); }
 function setView(v, fresh = false) {
-  if (!state.cur && ['map', 'maneuvers', 'polar'].includes(v)) v = 'sessions';
+  if (!state.cur && ['map', 'maneuvers', 'polar', 'fitness'].includes(v)) v = 'sessions';
   state.view = v;
   $$('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + v));
@@ -128,6 +191,7 @@ function setView(v, fresh = false) {
   if (v === 'maneuvers') renderManeuvers();
   if (v === 'polar') renderPolar();
   if (v === 'compare') renderCompare();
+  if (v === 'fitness') renderFitness();
 }
 
 // ---------- Sessions ----------
@@ -145,10 +209,11 @@ function renderSessions() {
         <div class="s-title">${esc(s.name)}</div>
         <div class="s-meta">${fmt.date(s.start)} · ${new Date(s.start).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ${esc(s.boat || '–')}${s.spot ? ' · ' + esc(s.spot) : ''} · ${s.fileType.toUpperCase()}</div>
         <div class="s-stats"><span><b>${fmt.dur(S.duration || 0)}</b></span><span>${n1((S.distance || 0) / 1852, 1)} sm</span><span>Ø <b class="c-speed">${n1(S.avgSpeed, 1)}</b> kn</span><span>max ${n1(S.maxSpeed)} kn</span><span>VMG↑ <b class="c-vmg">${n1(S.vmgUp, 2)}</b></span><span><span class="c-tack">●</span> ${S.nTacks ?? '–'} <span class="c-gybe">●</span> ${S.nGybes ?? '–'}</span><span>Wind ${n1(S.twd, 0)}°${Number.isFinite(S.tws) ? ' / ' + n1(S.tws, 0) + ' kn' : ''}${S.hasWindSensor ? ' 🌬️' : ''}</span></div>
-        <div>${(s.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}</div>
+        <div>${(s.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}${(s.extras || []).map((e) => `<span class="tag hr-tag" title="${esc(e.device)}">❤️ ${esc(e.label)}${e.hasStrap ? ' · Gurt' : ''}</span>`).join('')}</div>
         <div class="s-actions">
           <button class="btn sm" data-act="open">Öffnen</button>
           <button class="btn sm" data-act="edit">Bearbeiten</button>
+          <button class="btn sm" data-act="hr" title="Garmin-Uhr / Brustgurt-Datei an diese Session hängen">❤️ Puls</button>
           <label class="btn sm"><input type="checkbox" data-act="cmp" ${state.compare.has(s.id) ? 'checked' : ''}> Vergleich</label>
           <button class="btn sm danger" data-act="del" title="Löschen">🗑</button>
         </div>
@@ -158,6 +223,7 @@ function renderSessions() {
 
 async function sessionAction(id, act, target) {
   if (act === 'open') return openSession(id);
+  if (act === 'hr') { state.attachTarget = id; return $('#hr-input').click(); }
   if (act === 'cmp') { target.checked ? state.compare.add(id) : state.compare.delete(id); localStore('compare', JSON.stringify([...state.compare])); renderComparePick(); return; }
   if (act === 'del') {
     const s = state.sessions.find((x) => x.id === id);
@@ -169,12 +235,28 @@ async function sessionAction(id, act, target) {
   if (act === 'edit') {
     const rec = await db.get(id), dlg = $('#edit-dlg'), f = dlg.querySelector('form');
     f.name.value = rec.name; f.boat.value = rec.boat || ''; f.spot.value = rec.spot || ''; f.tags.value = (rec.tags || []).join(', '); f.notes.value = rec.notes || '';
+    const ex = rec.extras || [];
+    $('#extras-edit').innerHTML = ex.length ? `<h3>Garmin / Puls</h3>${ex.map((e, k) => `<fieldset class="extra" data-k="${k}">
+        <legend>❤️ ${esc(e.device)} <span class="muted small">${esc(e.fileName)}</span></legend>
+        <label>Person / Rolle<input data-f="label" value="${esc(e.label)}" placeholder="z. B. Steuermann, Vorschoter"></label>
+        <div class="extra-row"><label>HFmax (bpm)<input data-f="hfmax" type="number" min="120" max="230" value="${e.hfmax ?? ''}" placeholder="aus Daten"></label>
+        <label>Zeitversatz (s)<input data-f="offsetSec" type="number" step="1" value="${e.offsetSec || 0}" title="Positiv = Uhr geht vor"></label>
+        <label class="check"><input data-f="remove" type="checkbox"> entfernen</label></div></fieldset>`).join('')}
+        <p class="muted small">HFmax bestimmt die Pulszonen (ohne Angabe: höchster gemessener Wert). Zeitversatz nur nötig, wenn die Uhrzeit der Uhr abweicht.</p>` : '';
     dlg.returnValue = ''; dlg.showModal();
     dlg.onclose = async () => {
       if (dlg.returnValue !== 'ok') return;
       const patch = { name: f.name.value.trim() || rec.name, boat: f.boat.value.trim(), spot: f.spot.value.trim(), tags: f.tags.value.split(',').map((t) => t.trim()).filter(Boolean), notes: f.notes.value };
+      if (ex.length) {
+        patch.extras = ex.map((e, k) => {
+          const fs = $(`#extras-edit fieldset[data-k="${k}"]`), val = (n) => fs.querySelector(`[data-f="${n}"]`);
+          if (val('remove').checked) return null;
+          return { ...e, label: val('label').value.trim() || e.label, hfmax: val('hfmax').value ? +val('hfmax').value : null, offsetSec: +val('offsetSec').value || 0 };
+        }).filter(Boolean);
+      }
       await db.update(id, patch);
-      if (state.cur?.rec.id === id) Object.assign(state.cur.rec, patch);
+      state.cache.delete(id);
+      if (state.cur?.rec.id === id) { state.cur = await loadSession(id); setView(state.view, false); }
       refreshSessions();
     };
   }
@@ -202,13 +284,16 @@ function renderAnalysis(fresh) {
     kpi('Halsen', S.nGybes, '', 'c-gybe', `Ø ∠ ${n1(S.gybeAngle, 0)}°`),
     kpi('Verlust je Wende', n1(S.tackLoss), 'm', 'c-tack', `Median · 90 % Speed nach ${n1(S.tackT90)} s`),
     kpi('Verlust je Halse', n1(S.gybeLoss), 'm', 'c-gybe', 'Median · negativ = besser als Ø'),
-    kpi('Max. Krängung', n1(Math.abs(S.maxHeel)), '°', 'c-heel'),
-    kpi('Überschießen Wende', n1(S.tackOvershoot), '°', 'c-heel', 'Krängungsspitze − stabil'),
+    ...(hasHeel(c) ? [kpi('Max. Krängung', n1(Math.abs(S.maxHeel)), '°', 'c-heel'),
+      kpi('Überschießen Wende', n1(S.tackOvershoot), '°', 'c-heel', 'Krängungsspitze − stabil')] : []),
+    ...A.bio.map((b) => kpi(`❤️ Ø Puls · ${esc(b.label)}`, n1(b.avg, 0), 'bpm', 'c-hr', `max ${n1(b.max, 0)} · am Wind ${n1(b.course.up_all?.hr, 0)} · Wende +${n1(b.tackDhr, 0)}`)),
   ].join('');
+  if (!hasHeel(c) && state.width === 'heel') state.width = 'none';
+  if (!A.bio.length && state.color === 'hr') state.color = 'speed';
   // Darstellung
   const seg = (el, keys, cur, set) => { el.innerHTML = keys.map((k) => `<button data-k="${k}" class="${k === cur ? 'active' : ''}">${METRICS[k].label}</button>`).join(''); el.onclick = (e) => { const k = e.target.dataset.k; if (k) { set(k); renderAnalysis(false); } }; };
-  seg($('#color-seg'), ['speed', 'vmg', 'target', 'heel', 'twa'], state.color, (k) => (state.color = k));
-  seg($('#width-seg'), ['none', 'heel', 'speed'], state.width, (k) => (state.width = k));
+  seg($('#color-seg'), ['speed', 'vmg', 'target', ...(hasHeel(c) ? ['heel'] : []), 'twa', ...(A.bio.length ? ['hr'] : [])], state.color, (k) => (state.color = k));
+  seg($('#width-seg'), ['none', ...(hasHeel(c) ? ['heel'] : []), 'speed', ...(A.bio.length ? ['hr'] : [])], state.width, (k) => (state.width = k));
   $('#ladder-chk').checked = state.ladder;
   // Track zeichnen
   const T = { A, colorKey: state.color, widthKey: state.width, baseWidth: 3.5 };
@@ -278,7 +363,7 @@ function setCursor(i, src) {
   if (src === 'map' || src === 'play' || src === 'maneuver') charts.setTimelineCursor(tl, i);
   if (src === 'play') mapView?.panTo(A.track.lat[i], A.track.lon[i]);
   const twa = A.twa[i];
-  $('#cursor-info').innerHTML = `<b>${fmt.time(A.track.t[i])}</b> · <span class="c-speed">${n1(P.sog[i])} kn</span> · <span class="c-vmg">VMG ${n1(Math.abs(A.vmg[i]))}</span> · <span class="c-heel">${n1(P.heel[i], 0)}°</span> · TWA ${n1(Math.abs(twa), 0)}° ${twa < 0 ? 'Stb' : 'Bb'} · Wind ${n1(A.twd[i], 0)}°`;
+  $('#cursor-info').innerHTML = `<b>${fmt.time(A.track.t[i])}</b> · <span class="c-speed">${n1(P.sog[i])} kn</span> · <span class="c-vmg">VMG ${n1(Math.abs(A.vmg[i]))}</span>${hasHeel(c) ? ` · <span class="c-heel">${n1(P.heel[i], 0)}°</span>` : ''} · TWA ${n1(Math.abs(twa), 0)}° ${twa < 0 ? 'Stb' : 'Bb'} · Wind ${n1(A.twd[i], 0)}°${A.bio.map((b) => ` · <span style="color:${b.color}">❤️ ${n1(b.hr[i], 0)}</span>`).join('')}`;
 }
 
 function selectManeuver(m) {
@@ -332,10 +417,12 @@ function renderManeuvers() {
     kpi('90 % Speed nach', n1(med('t90')), 's'),
     kpi('Krängungsspitze', n1(med('heelPeak'), 0), '°', 'c-heel', `Überschießen ${n1(med('overshoot'), 0)}°`),
     kpi('Drehdauer', n1(med('turnTime')), 's'),
+    A.bio.length ? kpi(`❤️ Puls-Anstieg · ${esc(A.bio[0].label)}`, '+' + n1(med('dHr'), 0), 'bpm', 'c-hr', `Spitze ${n1(med('hrPeak'), 0)} bpm`) : '',
     best.length ? kpi('Bestes', fmt.time(best[0].t).slice(0, 5), '', 'c-good', `${n1(best[0].metersLost)} m`) : '',
     best.length > 1 ? kpi('Schlechtestes', fmt.time(best[best.length - 1].t).slice(0, 5), '', 'c-bad', `${n1(best[best.length - 1].metersLost)} m`) : '',
   ].join('');
-  for (const [key, title, unit] of [['speed', 'Speed (kn)', ''], ['vmg', 'VMG in Kursrichtung (kn)', ''], ['heel', 'Krängung (°, + = neue Leeseite)', '°'], ['turn', 'Kursänderung (°)', '°']]) {
+  $('#fp-hr-card').hidden = !A.bio.length;
+  for (const [key, title, unit] of [['speed', 'Speed (kn)', ''], ['vmg', 'VMG in Kursrichtung (kn)', ''], ['heel', 'Krängung (°, + = neue Leeseite)', '°'], ['turn', 'Kursänderung (°)', '°'], ...(A.bio.length ? [['hr', `Puls ${A.bio[0].label} (bpm)`, '']] : [])]) {
     charts.destroy(fps[key]);
     fps[key] = list.length ? charts.fingerprint($('#fp-' + key), list, key, { title, unit, selected: state.selMan }) : null;
     if (!list.length) $('#fp-' + key).innerHTML = '<p class="muted">Keine Manöver in dieser Auswahl</p>';
@@ -348,6 +435,7 @@ function renderManeuvers() {
     ['metersLostPolar', 'vs. Ziel', (m) => n1(m.metersLostPolar)], ['metersLostLocal', 'vs. vorher/nachher', (m) => n1(m.metersLostLocal)],
     ['heelPeak', 'Kräng.-Spitze', (m) => n1(m.heelPeak, 0) + '°'], ['overshoot', 'Überschießen', (m) => n1(m.overshoot, 0) + '°'],
     ['heelPost', 'Kräng. danach', (m) => n1(m.heelPost, 0) + '°'], ['turnTime', 'Drehdauer', (m) => n1(m.turnTime) + ' s'],
+    ...(A.bio.length ? [['dHr', '❤️ Anstieg', (m) => '+' + n1(m.dHr, 0)], ['hrPeak', '❤️ Spitze', (m) => n1(m.hrPeak, 0)]] : []),
   ];
   const sk = state.manSort || 't', dir = state.manSortDir || 1;
   const sorted = [...list].sort((a, b) => { const x = a[sk], y = b[sk]; return (typeof x === 'string' ? x.localeCompare(y) : (Number.isFinite(x) ? x : 1e9) - (Number.isFinite(y) ? y : 1e9)) * dir; });
@@ -367,6 +455,55 @@ function renderPolar() {
   const rows = [['up_stb', 'Am Wind', 'Stb'], ['up_bb', 'Am Wind', 'Bb'], ['reach_stb', 'Raum', 'Stb'], ['reach_bb', 'Raum', 'Bb'], ['down_stb', 'Vorwind', 'Stb'], ['down_bb', 'Vorwind', 'Bb']];
   $('#course-table').innerHTML = `<thead><tr><th>Kurs</th><th>Bug</th><th>Zeit</th><th>Ø Speed</th><th>Speed P90</th><th>Ø VMG</th><th>TWA</th><th>Ø Krängung</th><th>Krängung ±</th><th>Speed ±</th></tr></thead><tbody>${
     rows.filter(([k]) => A.stats[k]).map(([k, c, s]) => { const g = A.stats[k]; return `<tr><td>${c}</td><td>${s}</td><td>${fmt.dur(g.time)}</td><td class="c-speed">${n1(g.speed, 2)} kn</td><td>${n1(g.speedP90)} kn</td><td class="c-vmg">${c === 'Raum' ? '–' : n1(g.vmg, 2) + ' kn'}</td><td>${n1(g.twa, 0)}°</td><td class="c-heel">${n1(g.heel)}°</td><td>${n1(g.heelStd)}°</td><td>${n1(g.speedStd, 2)} kn</td></tr>`; }).join('')}</tbody>`;
+}
+
+// ---------- Belastung (Garmin / Brustgurt) ----------
+let fitCharts = [];
+function renderFitness() {
+  const c = state.cur, A = c.A, bio = A.bio, body = $('#fit-body');
+  fitCharts.forEach(charts.destroy); fitCharts = [];
+  $('#fit-sub').textContent = `${c.rec.name} · ${fmt.date(A.summary.start)}`;
+  if (!bio.length) {
+    body.innerHTML = `<div class="empty">Für diese Session sind noch keine Puls-Daten vorhanden.<br><br>
+      Garmin Connect (Web) → Aktivität → ⚙︎ → <b>„Original exportieren“</b> (ZIP mit .fit) oder in der Garmin-Connect-App teilen → Datei sichern.
+      Dann hier oder unter „Sessions → Dateien importieren“ laden – die Zuordnung erfolgt automatisch über die Uhrzeit.
+      Bei Uhr + Brustgurt (z. B. HRM-Pro) stammt der Puls automatisch vom Gurt.${(c.rec.extras || []).length ? '<br><br>⚠️ Angehängte Dateien enthalten keine Pulswerte im Zeitraum dieser Session – Zeitversatz unter „Bearbeiten“ prüfen.' : ''}</div>`;
+    return;
+  }
+  const kpi = (label, val, unit, cls = '', sub = '') => `<div class="kpi"><div class="k-label">${label}</div><div class="k-val ${cls}">${val}<small>${unit}</small></div>${sub ? `<div class="k-sub">${sub}</div>` : ''}</div>`;
+  const zoneBar = (b) => { const tot = b.zones.reduce((a, x) => a + x, 0) || 1; return `<div class="zone-bar">${b.zones.map((z, k) => `<div style="width:${z / tot * 100}%;background:${ZONES[k].color}" title="${ZONES[k].name} ${ZONES[k].label}: ${fmt.dur(z)}"></div>`).join('')}</div>
+    <div class="zone-leg">${ZONES.map((Z, k) => `<span><i style="background:${Z.color}"></i>${Z.name} ${Math.round(Z.lo * 100)}–${Z.hi > 1 ? '' : Math.round(Z.hi * 100)} %: <b>${Math.round(b.zones[k] / 60)}</b> min</span>`).join('')}</div>`; };
+  const persons = bio.map((b) => `<div class="card person">
+      <h3><span class="dot" style="background:${b.color};display:inline-block"></span> ${esc(b.label)} <span class="muted small" style="text-transform:none;letter-spacing:0">${esc(b.device)}${b.hasStrap ? ' · Brustgurt' : ''} · ${Math.round(b.coverage * 100)} % der Session</span></h3>
+      <div class="kpi-grid wide">
+        ${kpi('Ø Puls', n1(b.avg, 0), 'bpm', 'c-hr', `${n1(b.min, 0)}–${n1(b.max, 0)} bpm`)}
+        ${kpi('HFmax', b.hfmax, 'bpm', '', b.hfmaxEstimated ? 'aus Daten geschätzt – unter „Bearbeiten“ setzen' : 'eingetragen')}
+        ${kpi('Am Wind', n1(b.course.up_all?.hr, 0), 'bpm', 'c-hr', `Stb ${n1(b.course.up_stb?.hr, 0)} · Bb ${n1(b.course.up_bb?.hr, 0)}`)}
+        ${kpi('Vorwind', n1(b.course.down_all?.hr, 0), 'bpm', 'c-hr', `Stb ${n1(b.course.down_stb?.hr, 0)} · Bb ${n1(b.course.down_bb?.hr, 0)}`)}
+        ${kpi('Anstieg je Wende', '+' + n1(b.tackDhr, 0), 'bpm', 'c-tack', `je Halse +${n1(b.gybeDhr, 0)} bpm`)}
+        ${kpi('≥ 80 % HFmax', n1(b.highShare * 100, 0), '%', '', 'Anteil Zone 4–5')}
+        ${kpi('TRIMP', n1(b.trimp, 0), '', '', `${n1(b.trimpPerHour, 0)} pro Stunde (Edwards)`)}
+        ${kpi('Ermüdung am Wind', (b.drift > 0 ? '+' : '') + n1(b.drift, 0), 'bpm', '', 'letztes vs. erstes Drittel')}
+        ${b.rmssd ? kpi('HRV (RMSSD)', n1(b.rmssd, 0), 'ms', '', 'aus RR-Intervallen des Gurts') : ''}
+      </div>${zoneBar(b)}</div>`).join('');
+  const legRows = A.legs.map((l, k) => `<tr data-i="${l.i0}"><td>${k + 1}</td><td><span class="pill ${l.course}">${courseName[l.course]}</span></td><td>${sideName[l.side]}</td><td>${Math.round(l.dur)} s</td><td class="c-speed">${n1(l.speed)}</td><td class="c-vmg">${l.course === 'reach' ? '–' : n1(l.vmg, 2)}</td>${hasHeel(c) ? `<td>${n1(l.heel, 0)}°</td>` : ''}${bio.map((b) => `<td style="color:${b.color}">${n1(b.legs[k], 0)}</td>`).join('')}</tr>`).join('');
+  body.innerHTML = `${persons}
+    <div class="card" style="margin-top:12px"><h3>Puls im Verlauf <span class="muted small" style="text-transform:none;letter-spacing:0">(Speed grau hinterlegt)</span></h3><div id="fit-tl" class="ladder"></div></div>
+    <div class="cmp-grid">
+      <div class="card"><h3>Puls ↔ <span class="seg small-seg" id="bio-x">${hasHeel(c) ? `<button data-x="heel" class="${state.bioX === 'heel' ? 'active' : ''}">Krängung (am Wind)</button>` : ''}<button data-x="speed" class="${state.bioX === 'speed' || !hasHeel(c) ? 'active' : ''}">Speed</button><button data-x="twa" class="${state.bioX === 'twa' ? 'active' : ''}">Windwinkel</button></span></h3>
+        <canvas id="bio-scatter" class="scatter-canvas"></canvas><p class="muted small">Jeder Punkt = 1 s, Farbe = Person, Linie = Median. Zeigt, ab welcher Krängung / Geschwindigkeit die Belastung steigt.</p></div>
+      <div class="card"><h3>Puls im Manöver (Median der Wenden)</h3><div id="fit-fp" class="fp"></div><div id="fit-fp-g" class="fp"></div></div>
+    </div>
+    <div class="card table-card"><h3>Schläge: Leistung ↔ Puls</h3><table class="data compact"><thead><tr><th>#</th><th>Kurs</th><th>Bug</th><th>Dauer</th><th>Ø kn</th><th>VMG</th>${hasHeel(c) ? '<th>Kräng.</th>' : ''}${bio.map((b) => `<th style="color:${b.color}">❤️ ${esc(b.label)}</th>`).join('')}</tr></thead><tbody>${legRows}</tbody></table></div>`;
+  // Diagramme
+  fitCharts.push(charts.hrTimeline($('#fit-tl'), A));
+  requestAnimationFrame(() => charts.bioScatter($('#bio-scatter'), A, { x: hasHeel(c) ? state.bioX : (state.bioX === 'heel' ? 'speed' : state.bioX) }));
+  for (const [el, type, title] of [['#fit-fp', 'tack', 'Wenden'], ['#fit-fp-g', 'gybe', 'Halsen']]) {
+    const groups = bio.map((b) => ({ name: b.label, list: A.maneuvers.map((m, j) => (m.type === type && !m.rounding ? { curve: { hr: b.mans[j].curve } } : null)).filter(Boolean) })).filter((g) => g.list.length);
+    if (groups.length) fitCharts.push(charts.fingerprint($(el), groups, 'hr', { title: `${title}: Puls (bpm), 0 s = Bug durch den Wind`, colors: bio.filter((b, k) => groups.some((g) => g.name === b.label)).map((b) => b.color), medianOnly: false }));
+    else $(el).innerHTML = `<p class="muted">Keine ${title}</p>`;
+  }
+  $('#bio-x').onclick = (e) => { if (e.target.dataset.x) { state.bioX = e.target.dataset.x; renderFitness(); } };
 }
 
 // ---------- Vergleich ----------
@@ -405,10 +542,18 @@ async function renderCompare() {
     ['90 % Speed nach Wende (s)', (A) => A.summary.tackT90, -1], ['Überschießen Wende (°)', (A) => A.summary.tackOvershoot, -1],
     ['Ø Krängung Am Wind (°)', (A) => A.stats.up_all?.heelAbs, null], ['Krängung ± Am Wind (°)', (A) => A.stats.up_all?.heelStd, -1],
   ];
+  if (items.some((it) => it.A.bio.length)) rows.push(
+    ['❤️ Person', (A) => A.bio[0] ? `${A.bio[0].label}${A.bio.length > 1 ? ` (+${A.bio.length - 1})` : ''}` : '–', null],
+    ['❤️ Ø Puls gesamt', (A) => A.bio[0]?.avg, null], ['❤️ Ø Puls Am Wind', (A) => A.bio[0]?.course.up_all?.hr, null],
+    ['❤️ Ø Puls Vorwind', (A) => A.bio[0]?.course.down_all?.hr, null], ['❤️ Max. Puls', (A) => A.bio[0]?.max, null],
+    ['❤️ Anteil ≥ 80 % HFmax (%)', (A) => A.bio[0] ? A.bio[0].highShare * 100 : NaN, null], ['❤️ TRIMP / h', (A) => A.bio[0]?.trimpPerHour, null],
+    ['❤️ Puls-Anstieg je Wende', (A) => A.bio[0]?.tackDhr, null],
+    ['❤️ VMG↑ je 100 Schläge Am Wind', (A) => A.bio[0]?.course.up_all?.hr ? A.stats.up_all?.vmg / A.bio[0].course.up_all.hr * 100 : NaN, 1]);
   const table = `<table class="data"><thead><tr><th></th>${names.map((nm, k) => `<th style="color:${colors[k]}">${esc(nm)}</th>`).join('')}</tr></thead><tbody>${rows.map(([label, f, better]) => {
     const vals = items.map((it) => f(it.A));
     const nums = vals.filter(Number.isFinite); const bestV = !better || nums.length < 2 ? null : better > 0 ? Math.max(...nums) : Math.min(...nums);
-    return `<tr><td class="muted">${label}</td>${vals.map((v) => `<td class="${v === bestV ? 'best' : ''}">${typeof v === 'number' ? n1(v, better === 0 ? 0 : label.includes('VMG') || label.includes('Ø Speed') ? 2 : 1) : esc(v ?? '–')}</td>`).join('')}</tr>`;
+    const dec = better === 0 || (label.startsWith('❤️') && !label.includes('VMG')) ? 0 : label.includes('VMG') || label.includes('Ø Speed') ? 2 : 1;
+    return `<tr><td class="muted">${label}</td>${vals.map((v) => `<td class="${v === bestV ? 'best' : ''}">${typeof v === 'number' ? n1(v, dec) : esc(v ?? '–')}</td>`).join('')}</tr>`;
   }).join('')}</tbody></table>`;
   const tacks = items.map((it) => it.A.maneuvers.filter((m) => m.type === 'tack' && !m.rounding));
   body.innerHTML = `
@@ -423,7 +568,7 @@ async function renderCompare() {
         <h3>Wendewinkel</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.angle)), colors, names, '°')}
         <h3>Überschießende Krängung</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.overshoot)), colors, names, '°')}
         <h3>Zeit bis 90 % Speed</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.t90)), colors, names, 's')}</div>
-      <div class="card"><h3>Wende-Steckbrief (Median je Boot)</h3><div id="cmp-fp-speed" class="fp"></div><div id="cmp-fp-heel" class="fp"></div></div>
+      <div class="card"><h3>Wende-Steckbrief (Median je Boot)</h3><div id="cmp-fp-speed" class="fp"></div><div id="cmp-fp-heel" class="fp"></div>${items.some((it) => it.A.bio.length) ? '<div id="cmp-fp-hr" class="fp"></div>' : ''}</div>
     </div>`;
   // Karte (nur sinnvoll, wenn die Reviere nah beieinander liegen)
   if (cmpMap) { cmpMap.map.remove(); cmpMap = null; }
@@ -441,6 +586,8 @@ async function renderCompare() {
     const gc = items.map((_, k) => colors[k]).filter((_, k) => tacks[k].length);
     cmpCharts.push(charts.fingerprint($('#cmp-fp-speed'), groups, 'speed', { title: 'Speed (kn)', colors: gc, medianOnly: true }));
     cmpCharts.push(charts.fingerprint($('#cmp-fp-heel'), groups, 'heel', { title: 'Krängung (°)', unit: '°', colors: gc, medianOnly: true }));
+    const hg = groups.map((g, k) => ({ ...g, list: g.list.filter((m) => m.curve.hr) , color: gc[k] })).filter((g) => g.list.length);
+    if (hg.length && $('#cmp-fp-hr')) cmpCharts.push(charts.fingerprint($('#cmp-fp-hr'), hg, 'hr', { title: 'Puls (bpm, erste Person)', colors: hg.map((g) => g.color), medianOnly: true }));
   }
   // Ladder
   if (sync) {
@@ -462,7 +609,7 @@ function bind() {
   const dz = $('#dropzone');
   ['dragenter', 'dragover'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('over'); }));
   ['dragleave', 'drop'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === 'drop' || e.target === dz) dz.classList.remove('over'); }));
-  document.addEventListener('drop', (e) => { const f = [...(e.dataTransfer?.files || [])].filter((x) => /\.(vkx|csv)$/i.test(x.name)); if (f.length) importFiles(f); else if (e.dataTransfer?.files?.length) toast('Nur .vkx- und .csv-Dateien'); });
+  document.addEventListener('drop', (e) => { const f = [...(e.dataTransfer?.files || [])].filter((x) => /\.(vkx|csv|fit|tcx|gpx|zip)$/i.test(x.name)); if (f.length) importFiles(f); else if (e.dataTransfer?.files?.length) toast('Nur .vkx, .csv, .fit, .tcx, .gpx oder .zip'); });
   $('#search').oninput = renderSessions;
   $('#session-list').onclick = (e) => {
     const card = e.target.closest('.s-card'); if (!card) return;
@@ -489,6 +636,14 @@ function bind() {
     const m = state.cur.A.maneuvers[+tr.dataset.k];
     if (e.target.dataset.map) { setView('map'); selectManeuver(m); } else selectManeuver(m);
   };
+  $('#hr-input').onchange = async (e) => {
+    const files = [...e.target.files]; e.target.value = ''; const target = state.attachTarget; state.attachTarget = null;
+    const msgs = []; for (const f of files) { busy(true, `Lese ${f.name} …`); await nextFrame(); try { msgs.push(await attachFitness(f, target)); } catch (err) { msgs.push(`${f.name}: ${err.message}`); } }
+    busy(false); await refreshSessions(); toast(msgs.join(' · '), 7000); state.cache.clear();
+    if (state.cur && (!target || state.cur.rec.id === target)) { state.cur = await loadSession(state.cur.rec.id); setView(state.view, false); }
+  };
+  $('#fit-attach').onclick = () => { state.attachTarget = state.cur?.rec.id; $('#hr-input').click(); };
+  $('#fit-body').onclick = (e) => { const tr = e.target.closest('tr[data-i]'); if (tr) { setView('map'); setCursor(+tr.dataset.i, 'map'); mapView.zoomTo(state.cur.A.track.lat[+tr.dataset.i], state.cur.A.track.lon[+tr.dataset.i], 15); } };
   $('#scatter-seg').onclick = (e) => { if (e.target.dataset.c) { state.scatterCourse = e.target.dataset.c; renderPolar(); } };
   $('#compare-pick').onchange = (e) => { const id = e.target.dataset.id; if (!id) return; e.target.checked ? state.compare.add(id) : state.compare.delete(id); localStore('compare', JSON.stringify([...state.compare])); renderSessions(); renderCompare(); };
   $('#theme-btn').onclick = () => { const r = document.documentElement; const t = r.dataset.theme === 'light' ? 'dark' : 'light'; r.dataset.theme = t; localStore('theme', t); setView(state.view, false); };
