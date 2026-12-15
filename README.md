@@ -114,6 +114,7 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
   (`js/video.js`: Apple-Aufnahmezeit mit Zeitzone, sonst `mvhd`; GoPro-Ortszeit wird um die Gerätezeitzone korrigiert).
 - Video, Karte und Zeitleiste laufen synchron; Einblendung mit Speed, VMG, Krängung, TWA, Puls; Zeitlupe.
 - „Synchronisieren“: Video-Moment und Track-Moment (z. B. Wende) gleichsetzen; Feinabgleich ±1 s / ±1 h.
+- Track auf der Karte: gefahrener Teil bunt, kommender grau; Schalter „◐ Zukunft grau“ blendet das aus.
 - Videos liegen in IndexedDB (Store `videos`), nicht im Backup.
 
 ## Manöver: Beste / Schwächste

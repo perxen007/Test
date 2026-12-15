@@ -268,3 +268,4 @@ fieldset.extra legend { font-size: 12px; padding: 0 4px; }
 [hidden] { display: none !important; }
 .st-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; margin: 6px 0; }
 .st-legend i { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
+.btn.active { background: var(--accent-soft); border-color: var(--accent); }

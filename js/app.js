@@ -21,6 +21,7 @@ const state = {
   compare: new Set(JSON.parse(localStore('compare') || '[]')),
   cache: new Map(),
   sync: localStore('sync') === '1', // Zeitleiste an Kartenausschnitt gekoppelt
+  vFuture: localStore('vfuture') !== '0', // Video: kommender Track grau
 };
 function localStore(k, v) { try { if (v === undefined) return localStorage.getItem('va_' + k); localStorage.setItem('va_' + k, v); } catch { return null; } }
 
@@ -975,8 +976,9 @@ function videoTrackUntil(i, now = false) {
   if (i === vLastTrack.i || (!now && t - vLastTrack.t < 120)) return;
   vLastTrack = { i, t };
   const n = vBase.A.P.n;
+  if (!state.vFuture) { vMap.setTrackList([vBase]); return; }
   vMap.setTrackList([
-    { ...vBase, colorKey: 'none', fixedColor: '#9aa5b5', alpha: 0.3, baseWidth: 2.5, i0: Math.min(i, n - 1), i1: n - 1 },
+    { ...vBase, colorKey: 'none', fixedColor: '#b4bdca', alpha: 0.7, baseWidth: 3, i0: Math.min(i, n - 1), i1: n - 1 },
     { ...vBase, i0: 0, i1: i },
   ]);
 }
@@ -1029,6 +1031,8 @@ function bindVideo() {
   el.addEventListener('seeked', onVideoTime);
   el.addEventListener('timeupdate', () => { if (!vRaf) onVideoTime(); });
   $('#video-sync-btn').onclick = () => setVideoSync(!state.vSync);
+  const fb = $('#video-future'); fb.classList.toggle('active', state.vFuture);
+  fb.onclick = () => { state.vFuture = !state.vFuture; localStore('vfuture', state.vFuture ? '1' : '0'); fb.classList.toggle('active', state.vFuture); vLastTrack = { i: -1, t: 0 }; onVideoTime(); };
   $('#video-sync-cancel').onclick = () => setVideoSync(false);
   $('#video-sync-man').onchange = (e) => { const m = state.cur?.A.maneuvers[+e.target.value]; if (m) videoPick(m.idx); };
   $('#video-sync-ok').onclick = async () => {
