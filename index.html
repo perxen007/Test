@@ -26,6 +26,7 @@
     <button data-view="maneuvers" data-needs="session">↩︎ <span>Manöver</span></button>
     <button data-view="polar" data-needs="session">🎯 <span>Polar &amp; Krängung</span></button>
     <button data-view="fitness" data-needs="session">❤️ <span>Belastung</span></button>
+    <button data-view="video" data-needs="session">🎬 <span>Video</span></button>
     <button data-view="compare">⚖️ <span>Vergleich</span></button>
     <button data-view="help" title="Anleitung">❓ <span>Anleitung</span></button>
   </nav>
@@ -112,6 +113,7 @@
         <label class="check"><input type="checkbox" id="man-rounding"> inkl. Rundungen &amp; Raum-Manöver</label>
       </div>
       <div id="man-summary" class="kpi-grid wide"></div>
+      <div id="man-topflop" class="topflop"></div>
       <p class="muted small">Alle Manöver ausgerichtet auf <b>0 s = Bug durch den Wind</b>. Dünne Linien = einzelne Manöver, dick = Median, weiß = ausgewählt.
         <b>Verlorene Meter</b> = Soll-VMG × Zeitfenster (−<span class="lp"></span> s … +<span class="lq"></span> s) − tatsächlicher Raumgewinn in/gegen Windrichtung.</p>
       <div class="fp-grid">
@@ -147,6 +149,44 @@
     </div>
   </section>
 
+  <!-- ============ VIDEO ============ -->
+  <section id="view-video" class="view">
+    <div class="video-layout">
+      <div class="video-main">
+        <div class="video-bar">
+          <select id="video-select" title="Video wählen"></select>
+          <label class="btn sm primary">＋ Video hinzufügen<input id="video-input" type="file" accept="video/*,.mp4,.mov,.m4v" multiple hidden></label>
+          <select id="video-rate" title="Abspielgeschwindigkeit"><option value="0.25">0,25×</option><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
+          <button class="btn sm" id="video-sync-btn">📍 Synchronisieren</button>
+          <button class="btn sm danger" id="video-del" title="Video aus dieser Session entfernen">🗑</button>
+        </div>
+        <div id="video-empty" class="empty video-empty">
+          <b>Noch kein Video in dieser Session.</b><br>Über „＋ Video hinzufügen“ ein Video vom Handy, der GoPro oder einen Insta360-Export (MP4) wählen.
+          Die App liest die Aufnahmezeit aus der Datei und legt das Video automatisch passend zum Track.
+        </div>
+        <div id="video-stage" class="video-stage" hidden>
+          <video id="video-el" playsinline controls preload="metadata"></video>
+          <div id="video-hud" class="video-hud"></div>
+          <div id="video-missing" class="video-missing" hidden>Dieses Video ist auf diesem Gerät nicht gespeichert.
+            <label class="btn sm">Datei erneut wählen<input id="video-relink" type="file" accept="video/*,.mp4,.mov,.m4v" hidden></label></div>
+        </div>
+        <div id="video-syncpanel" class="video-syncpanel" hidden>
+          <b>Video synchronisieren</b>
+          <ol>
+            <li>Video an einer markanten Stelle anhalten – am besten genau, wenn der Bug in einer Wende durch den Wind geht.</li>
+            <li>Denselben Moment wählen: Manöver aus der Liste <select id="video-sync-man"></select> oder auf Karte / Zeitleiste antippen.</li>
+            <li><button class="btn sm primary" id="video-sync-ok">✓ Übernehmen</button> <button class="btn sm" id="video-sync-cancel">Abbrechen</button></li>
+          </ol>
+          <div class="muted small" id="video-sync-sel"></div>
+        </div>
+        <div class="video-info"><span id="video-sync-info" class="muted small"></span>
+          <span class="video-nudge">Feinabgleich <button class="btn sm" data-vd="-1">−1 s</button><button class="btn sm" data-vd="1">+1 s</button><button class="btn sm" data-vd="-3600">−1 h</button><button class="btn sm" data-vd="3600">+1 h</button></span></div>
+      </div>
+      <div class="video-side"><div id="video-map" class="map video-map"></div></div>
+    </div>
+    <div class="timeline-wrap video-tl"><div class="timeline-bar"><span class="muted small">Zeitleiste oder Karte antippen = Video springt dorthin · grau = kein Video</span></div><div id="video-timeline" class="timeline"></div></div>
+  </section>
+
   <!-- ============ VERGLEICH ============ -->
   <section id="view-compare" class="view">
     <div class="page">
@@ -165,7 +205,7 @@
       <nav class="help-toc" aria-label="Inhalt">
         <a href="#h-start">Schnellstart</a><a href="#h-import">Dateien importieren</a><a href="#h-sessions">Sessions</a>
         <a href="#h-karte">Karte</a><a href="#h-wind">Wind</a><a href="#h-manoever">Manöver</a><a href="#h-polar">Polar &amp; Krängung</a>
-        <a href="#h-puls">Belastung (Puls)</a><a href="#h-vergleich">Vergleich</a><a href="#h-geraete">Mac &amp; iPad</a>
+        <a href="#h-puls">Belastung (Puls)</a><a href="#h-video">Video</a><a href="#h-vergleich">Vergleich</a><a href="#h-geraete">Mac &amp; iPad</a>
         <a href="#h-begriffe">Begriffe</a><a href="#h-probleme">Probleme lösen</a>
       </nav>
 
@@ -233,7 +273,9 @@
       <ul>
         <li>Oben wählen: <b>Wenden</b>, <b>Halsen</b> oder <b>Alle</b>; optional inkl. Rundungen.</li>
         <li><b>Kurven</b> für Speed, VMG, Krängung, Drehung (und Puls): alle Manöver übereinandergelegt, <b>0 s = Bug durch den Wind</b>. Dünn = einzelne Manöver, dick = Median, weiß = ausgewählt.</li>
-        <li><b>Tabelle</b> – Spaltenkopf antippen sortiert, Zeile antippen wählt das Manöver aus.</li>
+        <li><b>Tabelle</b> – Spaltenkopf antippen sortiert, Zeile antippen wählt das Manöver aus. 🎬 springt ins Video, falls eines das Manöver zeigt.</li>
+        <li><b>🏆 Beste / ⚠️ Schwächste</b> – die drei besten und schwächsten Manöver (nach verlorenen Metern) mit kurzer Begründung im Vergleich zu deinem Durchschnitt, z. B. „starker Speed-Einbruch“ oder „zu weit gedreht“.
+          <b>▶ Abspielen</b> fährt das Manöver auf der Karte in doppelter Geschwindigkeit ab (15 s davor bis 30 s danach).</li>
       </ul>
       <p>Die wichtigsten Kennzahlen:</p>
       <ul>
@@ -259,11 +301,23 @@
         <li><b>Zeitversatz</b> nur nötig, wenn die Uhrzeit nicht stimmt: positiver Wert = Uhr geht nach.</li>
       </ul>
 
+      <h2 id="h-video">Video</h2>
+      <ul>
+        <li>Reiter <b>🎬 Video</b> → <b>＋ Video hinzufügen</b>: Videos vom Handy (MOV/MP4), von der GoPro (MP4) oder aus der Insta360-App (als MP4 exportiert – die 360°-Rohdateien .insv kann der Browser nicht abspielen).</li>
+        <li>Die App liest die <b>Aufnahmezeit aus der Videodatei</b> und legt das Video passend zum Track. iPhone-Videos enthalten die Zeitzone und passen meist sofort. GoPros speichern die Ortszeit – das wird automatisch um die Zeitzone korrigiert.</li>
+        <li>Beim Abspielen zeigt die Einblendung im Video Uhrzeit, Speed, VMG, Krängung, Windwinkel und Puls; das Boot fährt auf der Karte mit.</li>
+        <li><b>Karte oder Zeitleiste antippen</b> = Video springt zu diesem Moment. Grau in der Zeitleiste = dort gibt es kein Video.</li>
+        <li><b>Zeitlupe</b>: Abspielgeschwindigkeit 0,25× / 0,5× – ideal für Manöver.</li>
+        <li><b>📍 Synchronisieren</b>, falls Video und Daten nicht genau zusammenpassen: Video an einer markanten Stelle anhalten (am besten: Bug geht in der Wende durch den Wind), dieselbe Wende aus der Liste wählen oder auf Karte/Zeitleiste antippen, <b>✓ Übernehmen</b>. Mit <b>±1 s</b> und <b>±1 h</b> lässt sich nachjustieren.</li>
+        <li>Videos werden auf dem Gerät gespeichert, aber <b>nicht ins Backup</b> übernommen (zu groß). Auf einem anderen Gerät das Video dort erneut hinzufügen.</li>
+      </ul>
+
       <h2 id="h-vergleich">Vergleich</h2>
       <ul>
         <li>Sessions per Haken <b>Vergleich</b> auswählen (auf der Session-Karte oder oben im Reiter Vergleich).</li>
         <li><b>Zeitgleich</b> (mehrere Boote, gleiches Training): gemeinsame Karte, Abstand in Windrichtung über die Zeit, Manöver nebeneinander.</li>
         <li><b>Verschiedene Tage</b>: Kennzahlen im Verlauf – Speed, VMG, Wendeverlust, Puls.</li>
+        <li><b>⏱️ Speedtest</b> (bei zeitgleichen Booten): Die App sucht automatisch alle Abschnitte, in denen zwei Boote nah beieinander auf gleichem Kurs und Bug segeln (ohne Manöver, mind. 60 s), und zeigt, wie viele <b>Meter pro Minute</b> ein Boot gegenüber dem anderen gewinnt – in Windrichtung (VMG), nach vorne (Speed) und in Höhe. Dazu Speed, Windwinkel und Krängung beider Boote je Abschnitt – ideal für Trimm-Vergleiche. Zeile antippen zeigt den Abschnitt auf der Karte.</li>
         <li>Jedes Boot braucht seine eigene Vakaros-Datei.</li>
       </ul>
 

@@ -6,6 +6,8 @@ import { MapView, METRICS, GRADIENT_CSS, BOAT_COLORS } from './map.js';
 import * as charts from './charts.js';
 import { parseFitnessFile, fitnessToTrack, FITNESS_RE } from './fitness.js';
 import { analyzeBio, overlap, ZONES, estimateOffset } from './bio.js';
+import { videoMeta, hourFix } from './video.js';
+import { speedTest } from './speedtest.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -238,7 +240,8 @@ async function applySettings(patch) {
 // ---------------- Ansichten ----------------
 function updateTabs() { $$('.tabs button[data-needs="session"]').forEach((b) => (b.disabled = !state.cur)); }
 function setView(v, fresh = false) {
-  if (!state.cur && ['map', 'maneuvers', 'polar', 'fitness'].includes(v)) v = 'sessions';
+  if (!state.cur && ['map', 'maneuvers', 'polar', 'fitness', 'video'].includes(v)) v = 'sessions';
+  if (v !== 'video') pauseVideo();
   state.view = v;
   $$('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + v));
@@ -248,6 +251,7 @@ function setView(v, fresh = false) {
   if (v === 'polar') renderPolar();
   if (v === 'compare') renderCompare();
   if (v === 'fitness') renderFitness();
+  if (v === 'video') renderVideo();
 }
 
 // ---------- Sessions ----------
@@ -284,6 +288,7 @@ async function sessionAction(id, act, target) {
   if (act === 'del') {
     const s = state.sessions.find((x) => x.id === id);
     if (!confirm(`Session „${s?.name}“ wirklich löschen? Die Originaldatei wird aus der App entfernt.`)) return;
+    for (const v of s?.videos || []) db.removeVideo(v.id).catch(() => {});
     await db.remove(id); state.compare.delete(id);
     if (state.cur?.rec.id === id) { state.cur = null; $('#current-label').textContent = ''; updateTabs(); }
     return refreshSessions();
@@ -496,22 +501,32 @@ function selectManeuver(m) {
 }
 
 // Wiedergabe
-let playH = null;
-function stopPlay() { if (playH) { cancelAnimationFrame(playH); playH = null; } $('#play-btn').textContent = '▶'; }
-function togglePlay() {
-  if (playH) return stopPlay();
+let playH = null, playOpt = null;
+function stopPlay() { if (playH) { cancelAnimationFrame(playH); playH = null; } playOpt = null; $('#play-btn').textContent = '▶'; }
+function togglePlay() { if (playH) return stopPlay(); startPlay(); }
+// from/until: Indizes, factor: feste Geschwindigkeit (sonst Auswahl)
+function startPlay({ from = null, until = null, factor = null } = {}) {
+  stopPlay();
   const A = state.cur?.A; if (!A) return;
+  playOpt = { until: until ?? A.P.n - 1, factor };
+  if (from != null) setCursor(from, 'play');
   $('#play-btn').textContent = '⏸';
-  let last = performance.now();
+  let last = performance.now(), tPlay = A.P.s[state.cursor]; // eigene Abspieluhr (Sekunden), unabhängig von der Datenrate
   const tick = (now) => {
-    const f = +$('#play-speed').value, dt = (now - last) / 1000; last = now;
-    const tNow = A.P.s[state.cursor] + dt * f;
-    const i = lowerBound(A.P.s, tNow);
-    if (i >= A.P.n - 1) return stopPlay();
-    setCursor(i, 'play');
+    const f = playOpt?.factor || +$('#play-speed').value, dt = Math.max(0, Math.min(0.25, (now - last) / 1000)); last = now;
+    tPlay += dt * f;
+    let i = lowerBound(A.P.s, tPlay); if (i > 0 && A.P.s[i] > tPlay) i--;
+    if (i >= (playOpt?.until ?? A.P.n - 1)) return stopPlay();
+    if (i !== state.cursor) setCursor(i, 'play');
     playH = requestAnimationFrame(tick);
   };
   playH = requestAnimationFrame(tick);
+}
+// Manöver auf der Karte abspielen: 15 s davor bis 30 s danach, doppelte Geschwindigkeit
+function replayManeuver(m) {
+  const A = state.cur.A, s0 = A.P.s[m.idx];
+  setView('map'); selectManeuver(m);
+  startPlay({ from: lowerBound(A.P.s, s0 - 15), until: Math.min(A.P.n - 1, lowerBound(A.P.s, s0 + 30)), factor: 2 });
 }
 
 // ---------- Manöver ----------
@@ -538,6 +553,7 @@ function renderManeuvers() {
     best.length ? kpi('Bestes', fmt.time(best[0].t).slice(0, 5), '', 'c-good', `${n1(best[0].metersLost)} m`) : '',
     best.length > 1 ? kpi('Schlechtestes', fmt.time(best[best.length - 1].t).slice(0, 5), '', 'c-bad', `${n1(best[best.length - 1].metersLost)} m`) : '',
   ].join('');
+  renderTopFlop(list, best);
   $('#fp-hr-card').hidden = !A.bio.length;
   for (const [key, title, unit] of [['speed', 'Speed (kn)', ''], ['vmg', 'VMG in Kursrichtung (kn)', ''], ['heel', 'Krängung (°, + = neue Leeseite)', '°'], ['turn', 'Kursänderung (°)', '°'], ...(A.bio.length ? [['hr', `Puls ${A.bio[0].label} (bpm)`, '']] : [])]) {
     charts.destroy(fps[key]);
@@ -557,7 +573,7 @@ function renderManeuvers() {
   const sk = state.manSort || 't', dir = state.manSortDir || 1;
   const sorted = [...list].sort((a, b) => { const x = a[sk], y = b[sk]; return (typeof x === 'string' ? x.localeCompare(y) : (Number.isFinite(x) ? x : 1e9) - (Number.isFinite(y) ? y : 1e9)) * dir; });
   $('#man-table').innerHTML = `<thead><tr>${cols.map(([k, l]) => `<th data-k="${k}">${l}${k === sk ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}<th></th></tr></thead><tbody>${
-    sorted.map((m) => `<tr data-k="${A.maneuvers.indexOf(m)}" class="${m === state.selMan ? 'sel' : ''}">${cols.map(([, , f]) => `<td>${f(m)}</td>`).join('')}<td><button class="btn sm" data-map="1">Karte</button></td></tr>`).join('')}</tbody>`;
+    sorted.map((m) => `<tr data-k="${A.maneuvers.indexOf(m)}" class="${m === state.selMan ? 'sel' : ''}">${cols.map(([, , f]) => `<td>${f(m)}</td>`).join('')}<td><button class="btn sm" data-map="1">Karte</button>${videoCovering(m.t) ? ' <button class="btn sm" data-video="1">🎬</button>' : ''}</td></tr>`).join('')}</tbody>`;
 }
 
 // ---------- Polar ----------
@@ -680,6 +696,11 @@ async function renderCompare() {
       <div class="card"><h3>Tracks</h3><div id="cmp-map" class="cmp-map"></div></div>
     </div>
     ${sync ? '<div class="card" style="margin-top:12px"><h3>Ladder: Luv-Abstand zum Referenzboot (+ = weiter in Luv)</h3><div id="cmp-ladder" class="ladder"></div></div>' : ''}
+    ${sync ? `<div class="card" style="margin-top:12px" id="st-card"><h3>⏱️ Speedtest – wer ist schneller, wenn beide nebeneinander segeln?</h3>
+      <div class="st-ctl">Boot <select id="st-b">${names.map((nm, k) => `<option value="${k}" ${k === 1 ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
+        gegen Referenz <select id="st-a">${names.map((nm, k) => `<option value="${k}" ${k === 0 ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
+        <span class="muted small">max. Abstand <input id="st-dist" type="number" min="50" max="2000" step="50" value="${state.stDist || 400}"> m</span></div>
+      <div id="st-body"></div></div>` : ''}
     <div class="cmp-grid">
       <div class="card"><h3>Verlorene Meter je Wende</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.metersLost)), colors, names, 'm')}
         <h3>Wendewinkel</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.angle)), colors, names, '°')}
@@ -716,7 +737,42 @@ async function renderCompare() {
       const u0 = up(ref); xs.push(t / 1000); items.forEach((it, k) => series[k].push(up(it) - u0));
     }
     cmpCharts.push(charts.ladderChart($('#cmp-ladder'), xs, series, names, colors));
+    const run = () => renderSpeedTest(items, names, colors);
+    $('#st-a').onchange = run; $('#st-b').onchange = run; $('#st-dist').onchange = (e) => { state.stDist = +e.target.value || 400; run(); };
+    run();
   }
+}
+
+// ---------- Speedtest (Vergleich) ----------
+let stChart = null;
+function renderSpeedTest(items, names, colors) {
+  const ia = +$('#st-a').value, ib = +$('#st-b').value, body = $('#st-body');
+  charts.destroy(stChart); stChart = null;
+  if (ia === ib) { body.innerHTML = '<p class="muted">Bitte zwei verschiedene Boote wählen.</p>'; return; }
+  const r = speedTest(items[ia], items[ib], { maxDist: state.stDist || 400 });
+  const nA = esc(names[ia]), nB = esc(names[ib]);
+  if (!r || !r.segments.length) { body.innerHTML = `<p class="muted">Keine Abschnitte gefunden, in denen ${nA} und ${nB} näher als ${state.stDist || 400} m auf gleichem Kurs und Bug segeln (ohne Manöver, mind. 60 s). Abstand erhöhen?</p>`; return; }
+  const g = (v, unit = ' m/min') => Number.isFinite(v) ? `<span class="${v >= 0 ? 'gain-pos' : 'gain-neg'}">${v > 0 ? '+' : ''}${n1(v, 1)}${unit}</span>` : '–';
+  const box = (label, S) => S.n ? `<div class="kpi"><div class="k-label">${label} · ${S.n} Abschnitte · ${fmt.dur(S.dur)}</div><div class="k-val">${g(S.gainVmg, '')}<small>m/min</small></div>
+    <div class="k-sub">${nB} ${S.gainVmg >= 0 ? 'gewinnt' : 'verliert'} gegenüber ${nA} · nach vorne ${g(S.gainFwd)} · Höhe ${g(S.gainHeight)}</div></div>` : '';
+  body.innerHTML = `<div class="st-kpis">${box('Am Wind', r.up)}${box('Vor dem Wind', r.down)}</div>
+    <p class="muted small">Gewinn = wie viele Meter <b>${nB}</b> pro Minute gegenüber <b>${nA}</b> gutmacht – in Windrichtung (VMG), nach vorne (Speed) und quer zum Kurs nach Luv (Höhe). Positiv / grün = ${nB} besser. Gewertet werden nur Zeiten, in denen beide nah beieinander auf gleichem Kurs und Bug segeln, ohne Manöver.</p>
+    <div class="st-legend"><span><i style="background:#22c55e"></i>Vorsprung ${nB} in Windrichtung</span><span><i style="background:${colors[ib]}"></i>vorne (+) / hinten (−)</span><span><i style="background:#a855f7"></i>Luv (+) / Lee (−)</span><span class="muted">Meter relativ zu ${nA}, nur in Test-Abschnitten</span></div>
+    <div id="st-chart" class="ladder"></div>
+    <div class="table-card" style="margin-top:8px"><table class="data compact" id="st-table"><thead><tr><th>Zeit</th><th>Dauer</th><th>Kurs</th><th>Abstand</th><th>Speed ${nA} | ${nB}</th><th>TWA</th><th>Krängung</th><th>VMG-Gewinn</th><th>vorne</th><th>Höhe</th></tr></thead><tbody>${
+      r.segments.map((s, k) => `<tr data-s="${k}"><td>${fmt.time(s.t0).slice(0, 5)}</td><td>${Math.round(s.dur)} s</td><td><span class="pill ${s.course}">${courseName[s.course]}</span> ${s.side < 0 ? 'Stb' : 'Bb'}</td><td>${n1(s.dist, 0)} m</td>
+        <td>${n1(s.sogA, 2)} | ${n1(s.sogB, 2)}</td><td>${n1(s.twaA, 0)}° | ${n1(s.twaB, 0)}°</td><td>${n1(s.heelA, 0)}° | ${n1(s.heelB, 0)}°</td><td>${g(s.gainVmg, '')}</td><td>${g(s.gainFwd, '')}</td><td>${g(s.gainHeight, '')}</td></tr>`).join('')}</tbody></table></div>
+    <p class="muted small">Zeile antippen = Abschnitt auf der Karte zeigen. Werte in m/min.</p>`;
+  stChart = charts.ladderChart($('#st-chart'), r.xs, [r.vmg, r.fwd, r.hgt], [`${nB}: Vorsprung in Windrichtung`, 'vorne (+) / hinten (−)', 'Luv (+) / Lee (−)'], ['#22c55e', colors[ib], '#a855f7']);
+  cmpCharts.push(stChart);
+  $('#st-table').onclick = (e) => {
+    const tr = e.target.closest('tr[data-s]'); if (!tr || !cmpMap) return;
+    const s = r.segments[+tr.dataset.s];
+    $$('#st-table tr').forEach((x) => x.classList.toggle('sel', x === tr));
+    cmpMap.show([{ A: items[ia].A, colorKey: 'none', widthKey: 'none', fixedColor: colors[ia], baseWidth: 4, i0: s.iA[0], i1: s.iA[1] },
+      { A: items[ib].A, colorKey: 'none', widthKey: 'none', fixedColor: colors[ib], baseWidth: 4, i0: s.iB[0], i1: s.iB[1] }], { fit: true });
+    $('#cmp-map').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
 }
 
 // ---------------- Events ----------------
@@ -745,6 +801,14 @@ function bind() {
   $('#man-list').onclick = (e) => { const it = e.target.closest('.man-item'); if (it) selectManeuver(state.cur.A.maneuvers[+it.dataset.k]); };
   $('#legs').onclick = (e) => { const tr = e.target.closest('tr[data-i]'); if (tr) { const i = +tr.dataset.i; setCursor(i, 'map'); mapView.zoomTo(state.cur.A.track.lat[i], state.cur.A.track.lon[i], 15); } };
   $('#play-btn').onclick = togglePlay;
+  $('#man-topflop').onclick = (e) => {
+    const b = e.target.closest('button[data-tf]'); if (!b) return;
+    const m = state.cur.A.maneuvers[+b.dataset.k];
+    if (b.dataset.tf === 'map') { setView('map'); selectManeuver(m); }
+    else if (b.dataset.tf === 'play') replayManeuver(m);
+    else if (b.dataset.tf === 'video') playManeuverVideo(m);
+  };
+  bindVideo();
   $('#sync-seg').onclick = (e) => { const s = e.target.closest('button')?.dataset.s; if (s) setSync(s === '1'); };
   $('#man-filter').onclick = (e) => { if (e.target.dataset.f) { state.manFilter = e.target.dataset.f; renderManeuvers(); } };
   $('#man-rounding').onchange = (e) => { state.manRounding = e.target.checked; renderManeuvers(); };
@@ -752,7 +816,7 @@ function bind() {
     const th = e.target.closest('th[data-k]'); if (th) { const k = th.dataset.k; state.manSortDir = state.manSort === k ? -(state.manSortDir || 1) : 1; state.manSort = k; return renderManeuvers(); }
     const tr = e.target.closest('tr[data-k]'); if (!tr) return;
     const m = state.cur.A.maneuvers[+tr.dataset.k];
-    if (e.target.dataset.map) { setView('map'); selectManeuver(m); } else selectManeuver(m);
+    if (e.target.dataset.map) { setView('map'); selectManeuver(m); } else if (e.target.dataset.video) playManeuverVideo(m); else selectManeuver(m);
   };
   $('#hr-input').onchange = async (e) => {
     const files = [...e.target.files]; e.target.value = ''; const target = state.attachTarget; state.attachTarget = null;
@@ -766,6 +830,215 @@ function bind() {
   $('#compare-pick').onchange = (e) => { const id = e.target.dataset.id; if (!id) return; e.target.checked ? state.compare.add(id) : state.compare.delete(id); localStore('compare', JSON.stringify([...state.compare])); renderSessions(); renderCompare(); };
   $('#theme-btn').onclick = () => { const r = document.documentElement; const t = r.dataset.theme === 'light' ? 'dark' : 'light'; r.dataset.theme = t; localStore('theme', t); setView(state.view, false); };
   window.addEventListener('resize', () => { if (state.view === 'polar') renderPolar(); });
+}
+
+// ---------- Beste / schwächste Manöver ----------
+function manNotes(m, list, good) {
+  const md = (k) => helpers.median(list.map((x) => x[k]));
+  const out = [], f0 = (v) => n1(v, 0), f1 = (v) => n1(v, 1);
+  const chk = (k, th, badTxt, goodTxt, fmtv, unit) => {
+    const v = m[k], M = md(k); if (!Number.isFinite(v) || !Number.isFinite(M)) return;
+    const d = v - M, lim = th ?? Math.abs(M) * 0.25;
+    if (!good && d > lim && badTxt) out.push(`${badTxt} (${fmtv(v)}${unit} statt ${fmtv(M)}${unit})`);
+    if (good && d < -lim && goodTxt) out.push(`${goodTxt} (${fmtv(v)}${unit} statt ${fmtv(M)}${unit})`);
+  };
+  chk('dropPct', 8, 'starker Speed-Einbruch', 'wenig Speed verloren', f0, ' %');
+  chk('t90', null, 'langsam wieder auf Speed', 'schnell wieder auf Speed', f1, ' s');
+  if (m.type === 'tack') chk('angle', 8, 'zu weit gedreht – zu tief aus der Wende', null, f0, '°');
+  if (Number.isFinite(m.overshoot)) chk('overshoot', 4, 'Krängung überschießt', 'stabile Krängung', f0, '°');
+  if (good && Number.isFinite(m.metersLost) && m.metersLost < 0) out.push('besser als dein Ø-VMG – Gewinn durch das Manöver');
+  return out.slice(0, 3);
+}
+function renderTopFlop(list, sorted) {
+  const el = $('#man-topflop'); const n = sorted.length;
+  if (n < 2) { el.innerHTML = ''; return; }
+  const A = state.cur.A, k = Math.min(3, Math.floor(n / 2));
+  const card = (m, good) => `<div class="tf-card ${good ? 'good' : 'bad'}">
+      <div class="tf-head"><span class="dot ${m.rounding ? 'round' : m.type}"></span><b>${m.label} ${fmt.time(m.t).slice(0, 5)}</b><span class="loss ${lossClass(m.metersLost)}">${n1(m.metersLost)} m</span></div>
+      <div class="tf-sub">∠ ${n1(m.angle, 0)}° · ${n1(m.vIn)} → ${n1(m.vMin)} kn · 90 % nach ${n1(m.t90)} s${Number.isFinite(m.overshoot) ? ` · Überschießen ${n1(m.overshoot, 0)}°` : ''}</div>
+      <div class="tf-why">${manNotes(m, sorted, good).map((t) => `<div>${t}</div>`).join('') || '<div class="muted">im Rahmen deines Durchschnitts</div>'}</div>
+      <div class="tf-act"><button class="btn sm" data-tf="map" data-k="${A.maneuvers.indexOf(m)}">Karte</button><button class="btn sm" data-tf="play" data-k="${A.maneuvers.indexOf(m)}">▶ Abspielen</button>${videoCovering(m.t) ? `<button class="btn sm" data-tf="video" data-k="${A.maneuvers.indexOf(m)}">🎬 Video</button>` : ''}</div></div>`;
+  el.innerHTML = `<div><h3>🏆 Beste ${k}</h3><div class="tf-list">${sorted.slice(0, k).map((m) => card(m, true)).join('')}</div></div>
+    <div><h3>⚠️ Schwächste ${k}</h3><div class="tf-list">${sorted.slice(-k).reverse().map((m) => card(m, false)).join('')}</div></div>`;
+}
+
+// ---------- Video ----------
+let vMap = null, vtl = null, vRaf = null, vUrl = null, vCur = null, vLastTl = 0;
+const videoMem = new Map(); // nicht dauerhaft gespeicherte Videos (Speicher voll): nur bis zum Schließen der App
+const vEl = () => $('#video-el');
+const vTime = (v, sec) => v.start + (v.offsetSec || 0) * 1000 + sec * 1000;
+function videoCovering(t) { return (state.cur?.rec.videos || []).find((v) => v.duration && t >= vTime(v, 0) && t <= vTime(v, v.duration)); }
+function pauseVideo() { const e = vEl(); if (e && !e.paused) e.pause(); stopVideoLoop(); }
+
+function probeDuration(file) {
+  return new Promise((res) => {
+    const el = document.createElement('video'), url = URL.createObjectURL(file);
+    const done = (d) => { URL.revokeObjectURL(url); res(Number.isFinite(d) ? d : 0); };
+    el.preload = 'metadata'; el.onloadedmetadata = () => done(el.duration); el.onerror = () => done(0); setTimeout(() => done(0), 8000); el.src = url;
+  });
+}
+
+async function addVideos(files) {
+  const c = state.cur; if (!c || !files.length) return;
+  const rec = await db.get(c.rec.id), vids = rec.videos || [], msgs = []; let lastId = null;
+  for (const f of files) {
+    busy(true, `Lese ${f.name} …`); await nextFrame();
+    try {
+      const m = await videoMeta(f);
+      if (m.unsupported) { msgs.push(`${f.name}: ${m.unsupported}`); continue; }
+      const duration = m.duration || await probeDuration(f);
+      const S = c.A.summary, fix = hourFix(m.start, duration, S.start, S.end);
+      const v = { id: newId(), name: f.name, size: f.size, type: f.type, start: m.start, duration, offsetSec: fix, source: m.source, make: m.make, stored: true, added: Date.now() };
+      busy(true, `Speichere ${f.name} (${Math.round(f.size / 1048576)} MB) …`); await nextFrame();
+      try { await db.putVideo({ id: v.id, sessionId: rec.id, blob: f }); } catch (e) { console.warn(e); v.stored = false; videoMem.set(v.id, f); }
+      vids.push(v); lastId = v.id;
+      const ov = overlap(vTime(v, 0), vTime(v, duration), S.start, S.end);
+      msgs.push(`🎬 ${f.name}: ${ov > 0 ? `${fmt.time(vTime(v, 0)).slice(0, 5)}–${fmt.time(vTime(v, duration)).slice(0, 5)}` : 'liegt außerhalb der Session – bitte „Synchronisieren“'}${fix ? ` (Kamera-Uhr um ${offText(fix)} korrigiert)` : ''}${v.stored ? '' : ' – Speicher voll, Video nur bis zum Schließen verfügbar'}`);
+    } catch (e) { console.error(e); msgs.push(`${f.name}: ${e.message}`); }
+  }
+  busy(false);
+  await db.update(rec.id, { videos: vids }); c.rec.videos = vids; state.cache.delete(rec.id);
+  if (lastId) state.videoId = lastId;
+  refreshSessions();
+  if (msgs.length) toast(msgs.join(' · '), 8000);
+  renderVideo();
+}
+
+async function saveVideos() {
+  const c = state.cur; if (!c) return;
+  await db.update(c.rec.id, { videos: c.rec.videos }); state.cache.delete(c.rec.id);
+}
+
+async function renderVideo() {
+  const c = state.cur; if (!c) return;
+  const vids = c.rec.videos || [], A = c.A;
+  $('#video-empty').hidden = !!vids.length; $('#video-stage').hidden = !vids.length;
+  $('.video-info').hidden = !vids.length; $('#video-del').hidden = !vids.length; $('#video-sync-btn').hidden = !vids.length;
+  $('#video-select').hidden = !vids.length; $('#video-rate').hidden = !vids.length;
+  $('#video-select').innerHTML = vids.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} · ${fmt.time(vTime(v, 0)).slice(0, 5)} · ${fmt.dur(v.duration)}</option>`).join('');
+  if (!vMap) vMap = new MapView($('#video-map'), { onPick: ({ index, maneuver }) => videoPick(maneuver ? maneuver.idx : index) });
+  const fresh = vMap._A !== A; vMap._A = A;
+  vMap.show([{ A, colorKey: state.color, widthKey: 'none', baseWidth: 3 }], { fit: fresh, maneuvers: A.maneuvers });
+  vMap.invalidate();
+  if (!vtl || vtl._A !== A) {
+    charts.destroy(vtl);
+    vtl = charts.timeline($('#video-timeline'), A, {}); vtl._A = A;
+    vtl.over.addEventListener('click', () => { const i = vtl.cursor.idx; if (i != null) videoPick(Math.min(A.P.n - 1, i * vtl._step)); });
+  }
+  $('#video-sync-man').innerHTML = '<option value="">– Manöver wählen –</option>' + A.maneuvers.map((m, k) => `<option value="${k}">${m.label} ${fmt.time(m.t)}</option>`).join('');
+  if (!vids.length) { vCur = null; if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; } return; }
+  const v = vids.find((x) => x.id === state.videoId) || vids[0];
+  $('#video-select').value = v.id;
+  await loadVideo(v);
+}
+
+async function loadVideo(v) {
+  const el = vEl();
+  if (vCur?.id === v.id && vUrl) { updateVideoInfo(); applyPendingSeek(); return; }
+  stopVideoLoop(); vCur = v; state.videoId = v.id;
+  let blob = videoMem.get(v.id);
+  if (!blob && v.stored !== false) { try { blob = (await db.getVideo(v.id))?.blob; } catch (e) { console.warn(e); } }
+  if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; }
+  $('#video-missing').hidden = !!blob;
+  if (!blob) { el.removeAttribute('src'); el.load(); updateVideoInfo(); return; }
+  vUrl = URL.createObjectURL(blob); el.src = vUrl; el.playbackRate = +$('#video-rate').value || 1;
+  el.addEventListener('loadedmetadata', () => { if (!v.duration && Number.isFinite(el.duration)) { v.duration = el.duration; saveVideos(); } applyPendingSeek(); onVideoTime(); updateVideoInfo(); }, { once: true });
+  updateVideoInfo();
+}
+
+function updateVideoInfo() {
+  const v = vCur, c = state.cur; if (!v || !c) return;
+  const S = c.A.summary;
+  $('#video-sync-info').textContent = `Video ${fmt.time(vTime(v, 0))}–${fmt.time(vTime(v, v.duration || 0))} · ${v.make ? v.make + ' · ' : ''}Zeit aus: ${v.source || '–'}${v.offsetSec ? ` · Versatz ${v.offsetSec > 0 ? '+' : '−'}${offText(v.offsetSec)}` : ''}`;
+  if (vtl) charts.setTimelineRange(vtl, null, null, [[S.start / 1000, vTime(v, 0) / 1000], [vTime(v, v.duration || 0) / 1000, S.end / 1000]]);
+}
+
+function onVideoTime() {
+  const v = vCur, c = state.cur, el = vEl(); if (!v || !c || !vMap) return;
+  const T = vTime(v, el.currentTime || 0), t = c.A.track.t, A = c.A, P = A.P;
+  const hud = $('#video-hud');
+  if (T < t[0] || T > t[t.length - 1]) { hud.innerHTML = `<b>${fmt.time(T)}</b><br><span style="opacity:.8">außerhalb der Session</span>`; return; }
+  const i = Math.min(P.n - 1, lowerBound(t, T));
+  vMap.setCursor([{ lat: A.track.lat[i], lon: A.track.lon[i], hdg: P.hdg[i], color: '#ffffff' }]);
+  if (!el.paused) vMap.panTo(A.track.lat[i], A.track.lon[i]);
+  const now = performance.now(); if (now - vLastTl > 150 && !state.vSync) { vLastTl = now; charts.setTimelineCursor(vtl, i); }
+  const twa = A.twa[i];
+  hud.innerHTML = `<b>${fmt.time(T)}</b><br><span class="big">${n1(P.sog[i])}</span> kn · VMG ${n1(Math.abs(A.vmg[i]))}<br>${hasHeel(c) ? `Krängung ${n1(Math.abs(P.heel[i]), 0)}° · ` : ''}TWA ${n1(Math.abs(twa), 0)}° ${twa < 0 ? 'Stb' : 'Bb'}${A.bio.map((b) => `<br>❤️ ${esc(b.label)} ${n1(b.hr[i], 0)}`).join('')}`;
+}
+function videoLoop() { onVideoTime(); vRaf = requestAnimationFrame(videoLoop); }
+function stopVideoLoop() { if (vRaf) { cancelAnimationFrame(vRaf); vRaf = null; } }
+
+// Karte / Zeitleiste angetippt: Video springt dorthin (im Sync-Modus: Moment für den Abgleich wählen)
+function videoPick(i) {
+  const c = state.cur, v = vCur; if (!c) return;
+  const A = c.A;
+  if (state.vSync) {
+    state.vSel = i;
+    vMap.setCursor([{ lat: A.track.lat[i], lon: A.track.lon[i], hdg: A.P.hdg[i], color: '#f5b301' }]);
+    charts.setTimelineCursor(vtl, i);
+    $('#video-sync-sel').textContent = `Gewählt: ${fmt.time(A.track.t[i])} · Video steht bei ${fmt.time(vTime(v, vEl().currentTime || 0))}`;
+    return;
+  }
+  if (!v) return;
+  const sec = (A.track.t[i] - vTime(v, 0)) / 1000;
+  if (sec < 0 || sec > (v.duration || vEl().duration || 0)) { toast('Zu diesem Zeitpunkt gibt es kein Video'); return; }
+  vEl().currentTime = sec; onVideoTime();
+}
+
+let vPending = null;
+function applyPendingSeek() {
+  const v = vCur, el = vEl(); if (vPending == null || !v || el.readyState < 1) return;
+  el.currentTime = Math.max(0, (vPending - vTime(v, 0)) / 1000); vPending = null;
+  el.play().catch(() => {}); onVideoTime();
+}
+function playManeuverVideo(m) {
+  const v = videoCovering(m.t); if (!v) return toast('Kein Video zu diesem Manöver');
+  state.videoId = v.id; vPending = m.t - 8000;
+  setView('video');
+}
+
+function setVideoSync(on) {
+  state.vSync = on; state.vSel = null;
+  $('#video-syncpanel').hidden = !on; $('#video-sync-sel').textContent = '';
+  $('#video-sync-btn').classList.toggle('active', on);
+  if (on) pauseVideo(); else onVideoTime();
+}
+
+function bindVideo() {
+  const el = vEl();
+  $('#video-input').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; addVideos(f); };
+  $('#video-select').onchange = (e) => { const v = state.cur?.rec.videos?.find((x) => x.id === e.target.value); if (v) { setVideoSync(false); loadVideo(v); } };
+  $('#video-rate').onchange = (e) => { el.playbackRate = +e.target.value || 1; };
+  el.addEventListener('play', () => { stopVideoLoop(); if (state.vSync) setVideoSync(false); videoLoop(); });
+  el.addEventListener('pause', () => { stopVideoLoop(); onVideoTime(); });
+  el.addEventListener('seeked', onVideoTime);
+  el.addEventListener('timeupdate', () => { if (!vRaf) onVideoTime(); });
+  $('#video-sync-btn').onclick = () => setVideoSync(!state.vSync);
+  $('#video-sync-cancel').onclick = () => setVideoSync(false);
+  $('#video-sync-man').onchange = (e) => { const m = state.cur?.A.maneuvers[+e.target.value]; if (m) videoPick(m.idx); };
+  $('#video-sync-ok').onclick = async () => {
+    const v = vCur, c = state.cur; if (!v || !c) return;
+    if (state.vSel == null) return toast('Erst den passenden Moment auf Karte, Zeitleiste oder in der Manöver-Liste wählen');
+    const tTrack = c.A.track.t[state.vSel], tVideoRaw = v.start + (vEl().currentTime || 0) * 1000;
+    v.offsetSec = Math.round((tTrack - tVideoRaw) / 100) / 10;
+    await saveVideos(); setVideoSync(false); updateVideoInfo();
+    toast(`Video synchronisiert (Versatz ${v.offsetSec >= 0 ? '+' : '−'}${offText(Math.abs(v.offsetSec))})`);
+  };
+  $$('[data-vd]').forEach((b) => (b.onclick = async () => { const v = vCur; if (!v) return; v.offsetSec = Math.round(((v.offsetSec || 0) + +b.dataset.vd) * 10) / 10; await saveVideos(); updateVideoInfo(); onVideoTime(); }));
+  $('#video-del').onclick = async () => {
+    const v = vCur, c = state.cur; if (!v || !c) return;
+    if (!confirm(`Video „${v.name}“ aus dieser Session entfernen?`)) return;
+    pauseVideo(); await db.removeVideo(v.id).catch(() => {}); videoMem.delete(v.id);
+    c.rec.videos = (c.rec.videos || []).filter((x) => x.id !== v.id); vCur = null; state.videoId = null;
+    if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; } el.removeAttribute('src'); el.load();
+    await saveVideos(); refreshSessions(); renderVideo();
+  };
+  $('#video-relink').onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; const v = vCur, c = state.cur; if (!f || !v || !c) return;
+    busy(true, 'Speichere Video …'); await nextFrame();
+    try { await db.putVideo({ id: v.id, sessionId: c.rec.id, blob: f }); v.stored = true; } catch { v.stored = false; videoMem.set(v.id, f); }
+    busy(false); await saveVideos(); vCur = null; loadVideo(v);
+  };
 }
 
 async function init() {

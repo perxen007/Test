@@ -2,7 +2,7 @@
 // Gespeichert wird die Original-Datei; Analysen werden beim Öffnen neu berechnet,
 // damit verbesserte Algorithmen auch auf alte Sessions wirken.
 
-const DB_NAME = 'vakaros-analyse', STORE = 'sessions', VERSION = 1;
+const DB_NAME = 'vakaros-analyse', STORE = 'sessions', VIDEOS = 'videos', VERSION = 2;
 let dbp = null;
 
 function open() {
@@ -15,16 +15,18 @@ function open() {
         const os = db.createObjectStore(STORE, { keyPath: 'id' });
         os.createIndex('start', 'start');
       }
+      // Videos getrennt speichern (groß, nicht im Backup)
+      if (!db.objectStoreNames.contains(VIDEOS)) db.createObjectStore(VIDEOS, { keyPath: 'id' });
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => { const db = req.result; db.onversionchange = () => db.close(); resolve(db); };
     req.onerror = () => reject(req.error);
   });
   return dbp;
 }
 
-function tx(mode, fn) {
+function tx(mode, fn, store = STORE) {
   return open().then((db) => new Promise((resolve, reject) => {
-    const t = db.transaction(STORE, mode), os = t.objectStore(STORE);
+    const t = db.transaction(store, mode), os = t.objectStore(store);
     const r = fn(os);
     t.oncomplete = () => resolve(r && 'result' in r ? r.result : r);
     t.onerror = () => reject(t.error);
@@ -45,6 +47,10 @@ export const db = {
     Object.assign(rec, patch); await db.put(rec); return rec;
   },
   remove: (id) => tx('readwrite', (os) => os.delete(id)),
+  // Videos (Blob) – je Eintrag { id, sessionId, blob }
+  putVideo: (v) => tx('readwrite', (os) => os.put(v), VIDEOS),
+  getVideo: (id) => tx('readonly', (os) => os.get(id), VIDEOS),
+  removeVideo: (id) => tx('readwrite', (os) => os.delete(id), VIDEOS),
   async persist() {
     try { if (navigator.storage?.persist) return await navigator.storage.persist(); } catch { /* ignorieren */ }
     return false;

@@ -107,3 +107,20 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
 - Startlinie und Race-Timer aus VKX (`0x04`/`0x05`) für die Startanalyse anzeigen.
 - Polar nach Windstärke-Klassen, sobald Calypso-Daten vorliegen.
 - Später optional: mit Capacitor als native iPad/Mac-App verpacken (dafür ist ein Apple-Entwickler-Account nötig).
+
+## Video (Handy, GoPro, Insta360)
+
+- Reiter „🎬 Video“: Videos zur geöffneten Session hinzufügen. Die Aufnahmezeit wird aus der MP4/MOV-Datei gelesen
+  (`js/video.js`: Apple-Aufnahmezeit mit Zeitzone, sonst `mvhd`; GoPro-Ortszeit wird um die Gerätezeitzone korrigiert).
+- Video, Karte und Zeitleiste laufen synchron; Einblendung mit Speed, VMG, Krängung, TWA, Puls; Zeitlupe.
+- „Synchronisieren“: Video-Moment und Track-Moment (z. B. Wende) gleichsetzen; Feinabgleich ±1 s / ±1 h.
+- Videos liegen in IndexedDB (Store `videos`), nicht im Backup.
+
+## Manöver: Beste / Schwächste
+
+- Je drei beste und schwächste Manöver (verlorene Meter) mit Begründung gegenüber dem Median, Karte, Wiedergabe (2×) und Video.
+
+## Speedtest (Vergleich)
+
+- `js/speedtest.js`: Abschnitte, in denen zwei zeitgleiche Boote < 400 m auseinander auf gleichem Kurs/Bug ohne Manöver segeln (≥ 60 s).
+  Gewinn in m/min über lineare Regression der relativen Position – in Windrichtung (VMG), entlang des Kurses (vorne) und quer dazu (Höhe).
