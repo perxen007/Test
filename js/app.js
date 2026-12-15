@@ -22,7 +22,8 @@ const state = {
   cache: new Map(),
   sync: localStore('sync') === '1', // Zeitleiste an Kartenausschnitt gekoppelt
   vFuture: localStore('vfuture') !== '0', // Video: kommender Track grau
-  pselMode: localStore('pselmode') || 'sec', // Polar: Auswahl nach Abschnitten oder Schlägen
+  pselMode: localStore('pselmode') || 'sec',
+  vTlOpen: localStore('vtlopen') !== '0', // Video: Zeitleisten weiterer Boote aufgeklappt // Polar: Auswahl nach Abschnitten oder Schlägen
 };
 function localStore(k, v) { try { if (v === undefined) return localStorage.getItem('va_' + k); localStorage.setItem('va_' + k, v); } catch { return null; } }
 
@@ -739,12 +740,12 @@ async function renderCompare() {
   const tacks = items.map((it) => it.A.maneuvers.filter((m) => m.type === 'tack' && !m.rounding));
   body.innerHTML = `
     <p class="muted">${sync ? `⏱️ <b>Synchron</b>: ${items.length} Boote überlappen zeitlich (${fmt.time(t0)}–${fmt.time(t1)}). Ladder bezogen auf ${esc(names[0])}.` : items.length > 1 ? '📅 Keine zeitliche Überlappung – Vergleich der Kennzahlen (z. B. Entwicklung über mehrere Trainings).' : 'Wähle weitere Sessions zum Vergleichen.'}</p>
-    <div class="cmp-grid">
-      <div class="card table-card" style="margin:0"><h3>Kennzahlen</h3>${table}<p class="muted small">Grün = bester Wert der Reihe.</p></div>
-      <div class="card"><h3>Tracks</h3><div id="cmp-map" class="cmp-map"></div><p class="muted small" id="cmp-shade"></p></div>
+    <div class="cmp-main">
+      <div class="card"><h3>Tracks</h3><div id="cmp-map" class="cmp-map"></div><p class="muted small" id="cmp-shade"></p>
+        ${sync ? `<h3 style="margin-top:12px">Zeitleisten (zeitgleich) <span class="muted small" style="text-transform:none;letter-spacing:0">Finger/Maus auf der Zeitleiste = alle Boote auf der Karte · Ziehen = Zoom (alle gleich) · Doppelklick = alles</span></h3>
+        ${items.map((it, k) => `<div class="tl-row"><div class="tl-label"><i style="background:${colors[k]}"></i>${esc(names[k])}</div><div class="timeline" id="cmp-tl-${k}"></div></div>`).join('')}` : ''}</div>
+      <div class="card table-card cmp-kpi" style="margin:0"><h3>Kennzahlen</h3>${table}<p class="muted small">Grün = bester Wert der Reihe.</p></div>
     </div>
-    ${sync ? `<div class="card" style="margin-top:12px"><h3>Zeitleisten (zeitgleich) <span class="muted small" style="text-transform:none;letter-spacing:0">Finger/Maus auf der Zeitleiste = alle Boote auf der Karte · Ziehen = Zoom (alle gleich) · Doppelklick = alles</span></h3>
-      ${items.map((it, k) => `<div class="tl-row"><div class="tl-label"><i style="background:${colors[k]}"></i>${esc(names[k])}</div><div class="timeline" id="cmp-tl-${k}"></div></div>`).join('')}</div>` : ''}
     ${sync ? '<div class="card" style="margin-top:12px"><h3>Ladder: Luv-Abstand zum Referenzboot (+ = weiter in Luv)</h3><div id="cmp-ladder" class="ladder"></div></div>' : ''}
     ${sync ? `<div class="card" style="margin-top:12px" id="st-card"><h3>⏱️ Speedtest – wer ist schneller, wenn beide nebeneinander segeln?</h3>
       <div class="st-ctl">Boot <select id="st-b">${names.map((nm, k) => `<option value="${k}" ${k === 1 ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
@@ -1150,7 +1151,10 @@ async function renderVideoBoats() {
   vOthTl.forEach(charts.destroy); vOthTl = [];
   const box = $('#video-tl-extra');
   box.innerHTML = vOth.map((o, k) => `<div class="tl-row"><div class="tl-label"><i style="background:${o.color}"></i>${esc(o.name)}</div><div class="timeline" id="vtl-x${k}"></div></div>`).join('');
-  $('.video-tl').style.height = vOth.length ? `${170 + 170 * vOth.length}px` : '';
+  const tg = $('#video-tl-toggle'); tg.hidden = !vOth.length;
+  tg.textContent = state.vTlOpen ? `▾ Zeitleisten weiterer Boote (${vOth.length})` : `▸ Zeitleisten weiterer Boote (${vOth.length})`;
+  box.hidden = !state.vTlOpen;
+  $('.video-tl').style.height = vOth.length && state.vTlOpen ? `${170 + 170 * vOth.length}px` : '';
   vOth.forEach((o, k) => {
     const u = charts.timeline($('#vtl-x' + k), o.c.A, { showTwd: false });
     u.over.addEventListener('click', () => { if (u.cursor.left >= 0) videoPickTime(u.posToVal(u.cursor.left, 'x') * 1000); });
@@ -1215,6 +1219,7 @@ function bindVideo() {
   el.addEventListener('seeked', onVideoTime);
   el.addEventListener('timeupdate', () => { if (!vRaf) onVideoTime(); });
   $('#video-sync-btn').onclick = () => setVideoSync(!state.vSync);
+  $('#video-tl-toggle').onclick = () => { state.vTlOpen = !state.vTlOpen; localStore('vtlopen', state.vTlOpen ? '1' : '0'); renderVideoBoats(); };
   $('#video-boats').onchange = (e) => { const id = e.target.dataset.vb; if (!id) return; state.vOthers ||= new Set(); e.target.checked ? state.vOthers.add(id) : state.vOthers.delete(id); renderVideoBoats(); };
   const fb = $('#video-future'); fb.classList.toggle('active', state.vFuture);
   fb.onclick = () => { state.vFuture = !state.vFuture; localStore('vfuture', state.vFuture ? '1' : '0'); fb.classList.toggle('active', state.vFuture); vLastTrack = { i: -1, t: 0 }; onVideoTime(); };

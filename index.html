@@ -190,7 +190,7 @@
       </div>
       <div class="video-side"><div id="video-map" class="map video-map"></div></div>
     </div>
-    <div class="timeline-wrap video-tl"><div class="timeline-bar"><span class="muted small">Zeitleiste oder Karte antippen = Video springt dorthin · grau = kein Video</span></div><div id="video-timeline" class="timeline"></div><div id="video-tl-extra"></div></div>
+    <div class="timeline-wrap video-tl"><div class="timeline-bar"><span class="muted small">Zeitleiste oder Karte antippen = Video springt dorthin · grau = kein Video</span><button class="btn sm tl-toggle" id="video-tl-toggle" hidden></button></div><div id="video-timeline" class="timeline"></div><div id="video-tl-extra"></div></div>
   </section>
 
   <!-- ============ VERGLEICH ============ -->
@@ -314,7 +314,7 @@
         <li>Die App liest die <b>Aufnahmezeit aus der Videodatei</b> und legt das Video passend zum Track. iPhone-Videos enthalten die Zeitzone und passen meist sofort. GoPros speichern die Ortszeit – das wird automatisch um die Zeitzone korrigiert.</li>
         <li>Beim Abspielen zeigt die Einblendung im Video Uhrzeit, Speed, VMG, Krängung, Windwinkel und Puls; das Boot fährt auf der Karte mit. Der schon gefahrene Track ist bunt, der noch kommende grau. Mit <b>◐ Zukunft grau</b> (rechts neben dem Feinabgleich) lässt sich das abschalten – dann ist der ganze Track bunt.</li>
         <li><b>Karte oder Zeitleiste antippen</b> = Video springt zu diesem Moment. Grau in der Zeitleiste = dort gibt es kein Video.</li>
-        <li><b>Weitere Boote</b>: Gibt es zeitgleiche Sessions anderer Boote, erscheinen oben neben den Video-Knöpfen Haken „Weitere Boote“. Angehakte Boote fahren auf der Karte mit (eigene Farbe, Helligkeit = Speed), stehen mit Speed und VMG in der Einblendung, und ihre Zeitleisten liegen zeitgleich unter der eigenen.</li>
+        <li><b>Weitere Boote</b>: Gibt es zeitgleiche Sessions anderer Boote, erscheinen oben neben den Video-Knöpfen Haken „Weitere Boote“. Angehakte Boote fahren auf der Karte mit (eigene Farbe, Helligkeit = Speed), stehen mit Speed und VMG in der Einblendung, und ihre Zeitleisten liegen zeitgleich unter der eigenen. Mit <b>▾/▸ Zeitleisten weiterer Boote</b> (rechts über der Zeitleiste) klappst du sie ein und aus – eingeklappt bleibt mehr Platz fürs Video.</li>
         <li><b>Zeitlupe</b>: Abspielgeschwindigkeit 0,25× / 0,5× – ideal für Manöver.</li>
         <li><b>📍 Synchronisieren</b>, falls Video und Daten nicht genau zusammenpassen: Video an einer markanten Stelle anhalten (am besten: Bug geht in der Wende durch den Wind), dieselbe Wende aus der Liste wählen oder auf Karte/Zeitleiste antippen, <b>✓ Übernehmen</b>. Mit <b>±1 s</b> und <b>±1 h</b> lässt sich nachjustieren.</li>
         <li>Videos werden auf dem Gerät gespeichert, aber <b>nicht ins Backup</b> übernommen (zu groß). Auf einem anderen Gerät das Video dort erneut hinzufügen.</li>
@@ -327,6 +327,7 @@
         <li><b>Verschiedene Tage</b>: Kennzahlen im Verlauf – Speed, VMG, Wendeverlust, Puls.</li>
         <li><b>⏱️ Speedtest</b> (bei zeitgleichen Booten): Die App sucht automatisch alle Abschnitte, in denen zwei Boote nah beieinander auf gleichem Kurs und Bug segeln (ohne Manöver, mind. 20 s), und zeigt, wie viele <b>Meter pro Minute</b> ein Boot gegenüber dem anderen gewinnt – in Windrichtung (VMG), nach vorne (Speed) und in Höhe. Dazu Speed, Windwinkel und Krängung beider Boote je Abschnitt – ideal für Trimm-Vergleiche. Zeile antippen zeigt den Abschnitt auf der Karte.</li>
         <li><b>Tracks</b>: jedes Boot in seiner Farbe, die <b>Helligkeit zeigt den Speed</b> (dunkel = langsam, hell = schnell, gleiche Skala für alle Boote).</li>
+        <li><b>Aufbau</b>: links (2/3) die Karte mit den Zeitleisten darunter, rechts (1/3) die Kennzahlen.</li>
         <li><b>Zeitleisten</b> (zeitgleich): unter der Karte die Zeitleisten aller Boote übereinander. Finger oder Maus darauf zeigt alle Boote zum selben Zeitpunkt auf der Karte; Ziehen zoomt alle Zeitleisten gleich.</li>
         <li><b>🔄 Wendenvergleich</b>: je Boot ein Manöver wählen (auch zwei Wenden desselben Boots). Bei zeitgleichen Booten wird automatisch die passende Wende des anderen Boots gewählt. Tabelle mit Differenz (grün = rechts besser), Speed-, Krängungs- und VMG-Verlauf übereinander, „Auf Karte zeigen“.</li>
         <li>Jedes Boot braucht seine eigene Vakaros-Datei.</li>

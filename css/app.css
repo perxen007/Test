@@ -289,3 +289,10 @@ fieldset.extra legend { font-size: 12px; padding: 0 4px; }
 .video-boats label { gap: 6px; }
 .video-boats .swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 #video-tl-extra .tl-row { height: 170px; flex: none; }
+
+/* Vergleich: Karte + Zeitleisten 2/3, Kennzahlen 1/3 */
+.cmp-main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); gap: 12px; align-items: start; margin-top: 12px; }
+.cmp-main .cmp-map { height: 480px; }
+.cmp-kpi .data td, .cmp-kpi .data th { padding: 5px 6px; }
+@media (max-width: 1000px) { .cmp-main { grid-template-columns: 1fr; } .cmp-main .cmp-map { height: 380px; } }
+.tl-toggle { margin-left: auto; min-height: 30px; padding: 4px 10px; }
