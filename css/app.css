@@ -296,3 +296,5 @@ fieldset.extra legend { font-size: 12px; padding: 0 4px; }
 .cmp-kpi .data td, .cmp-kpi .data th { padding: 5px 6px; }
 @media (max-width: 1000px) { .cmp-main { grid-template-columns: 1fr; } .cmp-main .cmp-map { height: 380px; } }
 .tl-toggle { margin-left: auto; min-height: 30px; padding: 4px 10px; }
+
+.cmp-bar { padding: 8px 0 0; }

@@ -23,6 +23,8 @@ const state = {
   sync: localStore('sync') === '1', // Zeitleiste an Kartenausschnitt gekoppelt
   vFuture: localStore('vfuture') !== '0', // Video: kommender Track grau
   pselMode: localStore('pselmode') || 'sec',
+  cmpWin: localStore('cmpwin') === '1', // Vergleich: Zeitleisten an Kartenausschnitt gekoppelt
+  cmpFuture: localStore('cmpfuture') === '1', // Vergleich: Track nach dem Cursor grau
   vTlOpen: localStore('vtlopen') !== '0', // Video: Zeitleisten weiterer Boote aufgeklappt // Polar: Auswahl nach Abschnitten oder Schlägen
 };
 function localStore(k, v) { try { if (v === undefined) return localStorage.getItem('va_' + k); localStorage.setItem('va_' + k, v); } catch { return null; } }
@@ -742,6 +744,8 @@ async function renderCompare() {
     <p class="muted">${sync ? `⏱️ <b>Synchron</b>: ${items.length} Boote überlappen zeitlich (${fmt.time(t0)}–${fmt.time(t1)}). Ladder bezogen auf ${esc(names[0])}.` : items.length > 1 ? '📅 Keine zeitliche Überlappung – Vergleich der Kennzahlen (z. B. Entwicklung über mehrere Trainings).' : 'Wähle weitere Sessions zum Vergleichen.'}</p>
     <div class="cmp-main">
       <div class="card"><h3>Tracks</h3><div id="cmp-map" class="cmp-map"></div><p class="muted small" id="cmp-shade"></p>
+        ${sync ? `<div class="timeline-bar cmp-bar"><div class="seg" id="cmp-sync-seg" title="Zeitleisten an den Kartenausschnitt koppeln"><button data-s="0">Ganze Session</button><button data-s="1">🔗 Kartenausschnitt</button></div>
+          <button class="btn sm" id="cmp-future" title="Ab dem Zeitleisten-Cursor kommenden Track grau darstellen">◐ Zukunft grau</button><span class="muted small" id="cmp-sync-info"></span></div>` : ''}
         ${sync ? `<h3 style="margin-top:12px">Zeitleisten (zeitgleich) <span class="muted small" style="text-transform:none;letter-spacing:0">Finger/Maus auf der Zeitleiste = alle Boote auf der Karte · Ziehen = Zoom (alle gleich) · Doppelklick = alles</span></h3>
         ${items.map((it, k) => `<div class="tl-row"><div class="tl-label"><i style="background:${colors[k]}"></i>${esc(names[k])}</div><div class="timeline" id="cmp-tl-${k}"></div></div>`).join('')}` : ''}</div>
       <div class="card table-card cmp-kpi" style="margin:0"><h3>Kennzahlen</h3>${table}<p class="muted small">Grün = bester Wert der Reihe.</p></div>
@@ -762,6 +766,7 @@ async function renderCompare() {
     </div>`;
   // Karte (nur sinnvoll, wenn die Reviere nah beieinander liegen)
   if (cmpMap) { cmpMap.map.remove(); cmpMap = null; }
+  cmpX = null;
   const cs = items.map((it) => it.A.summary.center);
   const farKm = Math.max(...cs.map((c) => Math.hypot((c[0] - cs[0][0]) * 111, (c[1] - cs[0][1]) * 111 * Math.cos(c[0] * Math.PI / 180))));
   if (farKm > 20) { $('#cmp-map').outerHTML = `<p class="muted">Die Sessions liegen in verschiedenen Revieren (${Math.round(farKm)} km auseinander) – keine gemeinsame Karte.</p>`; }
@@ -771,18 +776,30 @@ async function renderCompare() {
   const rs = items.map((it) => rangeOf(it.A, 'speed')), shade = { range: [Math.min(...rs.map((r) => r[0])), Math.max(...rs.map((r) => r[1]))] };
   const tracks = items.map((it, k) => ({ A: it.A, colorKey: 'none', widthKey: 'none', fixedColor: colors[k], shade, baseWidth: 3, ...(sync ? { i0: lowerBound(it.track.t, t0), i1: Math.max(lowerBound(it.track.t, t1) - 1, 1) } : {}) }));
   cmpMap.show(tracks, { fit: true }); cmpMap.invalidate();
+  cmpX = { tracks, t0, t1, tls: null, win: null, T: null, highlight: false, mapQuietUntil: Date.now() + 600, busyUntil: 0 };
+  cmpMap.map.on('moveend', () => { if (!(cmpX?.mapQuietUntil > Date.now())) cmpSyncFromMap(); });
   $('#cmp-shade').textContent = `Helligkeit = Speed: dunkel = langsam (${n1(shade.range[0])} kn), hell = schnell (${n1(shade.range[1])} kn) – gleiche Skala für alle Boote.`;
   }
   // Zeitleisten aller Boote übereinander, zeitgleich gekoppelt
   if (sync) {
-    const tls = items.map((it, k) => charts.timeline($('#cmp-tl-' + k), it.A, { showTwd: false }));
+    const tls = items.map((it, k) => charts.timeline($('#cmp-tl-' + k), it.A, { showTwd: false, onRange: cmpFromTimeline }));
     cmpCharts.push(...tls);
+    if (cmpX) cmpX.tls = tls;
     charts.linkTimelines(tls, (x) => {
       if (!cmpMap) return;
       const T = x * 1000;
+      if (cmpX) { cmpX.T = T; if (state.cmpFuture) cmpDrawSoon(); }
       cmpMap.setCursor(items.map((it, k) => { const t = it.track.t; if (T < t[0] || T > t[t.length - 1]) return null; const i = Math.min(t.length - 1, lowerBound(t, T)); return { lat: it.track.lat[i], lon: it.track.lon[i], hdg: it.A.P.hdg[i], color: colors[k] }; }).filter(Boolean));
     });
+    tls.forEach((u) => (u._quietUntil = Date.now() + 250));
     charts.setTimelineRange(tls[0], t0 / 1000, t1 / 1000);
+    // Schalter Kartenausschnitt / Zukunft grau
+    $$('#cmp-sync-seg button').forEach((b) => b.classList.toggle('active', (b.dataset.s === '1') === state.cmpWin));
+    $('#cmp-sync-seg').onclick = (e) => { const s = e.target.closest('button')?.dataset.s; if (s) setCmpWin(s === '1'); };
+    const fb = $('#cmp-future'); fb.classList.toggle('active', state.cmpFuture);
+    fb.onclick = () => { state.cmpFuture = !state.cmpFuture; localStore('cmpfuture', state.cmpFuture ? '1' : '0'); fb.classList.toggle('active', state.cmpFuture); if (cmpX) cmpX.highlight = false; cmpDraw(); cmpInfo(); };
+    cmpInfo();
+    if (state.cmpWin) setTimeout(cmpSyncFromMap, 700);
   }
   renderManCompare(items, names, colors, sync);
   // Steckbrief
@@ -808,6 +825,79 @@ async function renderCompare() {
     $('#st-a').onchange = run; $('#st-b').onchange = run; $('#st-dist').onchange = (e) => { state.stDist = +e.target.value || 400; run(); };
     run();
   }
+}
+
+// ---------- Vergleich: Kartenausschnitt ↔ Zeitleisten, Zukunft grau ----------
+let cmpX = null, cmpRaf = null;
+const idxAt = (A, T) => Math.max(0, Math.min(A.P.n - 1, lowerBound(A.track.t, T)));
+function cmpDraw() {
+  const X = cmpX; if (!X || !cmpMap || X.highlight) return;
+  if (X.restore) { X.restore = false; cmpMap.show(X.tracks, {}); } // nach Hervorhebung wieder alle Tracks
+  const faint = [], gray = [], col = [];
+  for (const b of X.tracks) {
+    const A = b.A; let i0 = b.i0 ?? 0, i1 = b.i1 ?? A.P.n - 1;
+    if (X.win) { faint.push({ ...b, alpha: 0.18 }); i0 = Math.max(i0, idxAt(A, X.win[0])); i1 = Math.min(i1, idxAt(A, X.win[1])); if (i1 <= i0) continue; }
+    if (state.cmpFuture && X.T != null) {
+      const k = Math.max(i0, Math.min(i1, idxAt(A, X.T)));
+      gray.push({ ...b, colorKey: 'none', fixedColor: '#b4bdca', shade: null, alpha: 0.7, i0: k, i1 }); col.push({ ...b, i0, i1: k });
+    } else col.push({ ...b, i0, i1 });
+  }
+  cmpMap.setTrackList([...faint, ...gray, ...col]);
+}
+function cmpDrawSoon() { if (!cmpRaf) cmpRaf = requestAnimationFrame(() => { cmpRaf = null; cmpDraw(); }); }
+function cmpInfo(txt) {
+  const el = $('#cmp-sync-info'); if (!el) return;
+  const X = cmpX;
+  el.textContent = txt || (state.cmpWin ? (X?.win ? `${fmt.time(X.win[0]).slice(0, 5)}–${fmt.time(X.win[1]).slice(0, 5)} im Ausschnitt` : 'ganzer Track sichtbar – Karte zoomen oder Zeitleiste aufziehen')
+    : (state.cmpFuture ? 'Cursor auf der Zeitleiste bewegen – danach kommender Track grau' : ''));
+}
+// Karte → Zeitleisten: Zeitraum, in dem ein Boot im sichtbaren Ausschnitt ist; Zeiten ohne Boot im Ausschnitt grau
+function cmpSyncFromMap() {
+  const X = cmpX; if (!X || !state.cmpWin || !cmpMap || X.highlight || !X.tls) return;
+  const bb = cmpMap.map.getBounds(), secs = [];
+  for (const tr of X.tracks) {
+    const A = tr.A, st = Math.max(1, Math.round(1 / A.P.dt));
+    for (let i = tr.i0 ?? 0; i <= (tr.i1 ?? A.P.n - 1); i += st) if (bb.contains([A.track.lat[i], A.track.lon[i]])) secs.push(Math.round(A.track.t[i] / 1000));
+  }
+  X.tls.forEach((u) => (u._quietUntil = Date.now() + 250));
+  if (!secs.length) { X.win = [0, 0]; X.tls.forEach((u) => (u._shade = null)); charts.setTimelineRange(X.tls[0], X.t0 / 1000, X.t1 / 1000); cmpDraw(); return cmpInfo('Kein Track im Kartenausschnitt'); }
+  secs.sort((a, b) => a - b);
+  const gaps = []; for (let k = 1; k < secs.length; k++) if (secs[k] - secs[k - 1] > 3) gaps.push([secs[k - 1], secs[k]]);
+  const first = secs[0], last = secs[secs.length - 1], pad = Math.max(5, (last - first) * 0.02);
+  const whole = first <= X.t0 / 1000 + 3 && last >= X.t1 / 1000 - 3;
+  X.tls.forEach((u) => (u._shade = gaps));
+  charts.setTimelineRange(X.tls[0], first - pad, last + pad, gaps);
+  X.win = whole ? null : [first * 1000, last * 1000];
+  cmpDraw(); cmpInfo();
+}
+// Zeitleiste aufgezogen → Karte zeigt diesen Zeitraum aller Boote
+function cmpFromTimeline(min, max) {
+  const X = cmpX; if (!X || !state.cmpWin || !cmpMap || Date.now() < X.busyUntil) return;
+  X.busyUntil = Date.now() + 60; X.highlight = false; X.restore = true;
+  const whole = min * 1000 <= X.t0 + 2000 && max * 1000 >= X.t1 - 2000;
+  X.win = whole ? null : [min * 1000, max * 1000];
+  X.tls.forEach((u) => (u._shade = null));
+  const b = L.latLngBounds([]);
+  for (const tr of X.tracks) {
+    const A = tr.A, i0 = Math.max(tr.i0 ?? 0, idxAt(A, min * 1000)), i1 = Math.min(tr.i1 ?? A.P.n - 1, idxAt(A, max * 1000)), st = Math.max(1, Math.floor((i1 - i0) / 300));
+    for (let i = i0; i <= i1; i += st) b.extend([A.track.lat[i], A.track.lon[i]]);
+  }
+  X.mapQuietUntil = Date.now() + 500;
+  if (b.isValid()) cmpMap.map.fitBounds(b, { padding: [30, 30], maxZoom: 18, animate: false });
+  cmpDraw(); cmpInfo();
+}
+function setCmpWin(on) {
+  state.cmpWin = on; localStore('cmpwin', on ? '1' : '0');
+  $$('#cmp-sync-seg button').forEach((b) => b.classList.toggle('active', (b.dataset.s === '1') === on));
+  const X = cmpX; if (!X) return;
+  if (X.highlight) { X.highlight = false; X.restore = true; }
+  if (on) { cmpDraw(); cmpSyncFromMap(); }
+  else {
+    X.win = null; X.tls?.forEach((u) => { u._shade = null; u._quietUntil = Date.now() + 250; });
+    if (X.tls) charts.setTimelineRange(X.tls[0], X.t0 / 1000, X.t1 / 1000);
+    X.mapQuietUntil = Date.now() + 500; cmpMap?.show(X.tracks, { fit: true }); X.restore = false; cmpDraw();
+  }
+  cmpInfo();
 }
 
 // ---------- Wendenvergleich: je Boot ein Manöver wählen ----------
@@ -856,6 +946,7 @@ function renderManCompare(items, names, colors, sync) {
   $('#mc-map').onclick = () => {
     if (!cmpMap) return toast('Keine gemeinsame Karte (verschiedene Reviere)');
     const seg = (it, m, col) => { const s = it.A.P.s; return { A: it.A, colorKey: 'none', widthKey: 'none', fixedColor: col, baseWidth: 4, i0: lowerBound(s, m.s - 15), i1: Math.min(it.A.P.n - 1, lowerBound(s, m.s + 30)) }; };
+    if (cmpX) { cmpX.highlight = true; cmpInfo('Manöver hervorgehoben – „Ganze Session“ zeigt wieder alle Tracks'); }
     cmpMap.show([seg(items[mc.a], mA, cA), seg(items[mc.b], mB, cB)], { fit: true });
     $('#cmp-map').scrollIntoView({ behavior: 'smooth', block: 'center' });
   };
@@ -887,6 +978,7 @@ function renderSpeedTest(items, names, colors) {
     const tr = e.target.closest('tr[data-s]'); if (!tr || !cmpMap) return;
     const s = r.segments[+tr.dataset.s];
     $$('#st-table tr').forEach((x) => x.classList.toggle('sel', x === tr));
+    if (cmpX) { cmpX.highlight = true; cmpInfo('Speedtest-Abschnitt hervorgehoben – „Ganze Session“ zeigt wieder alle Tracks'); }
     cmpMap.show([{ A: items[ia].A, colorKey: 'none', widthKey: 'none', fixedColor: colors[ia], baseWidth: 4, i0: s.iA[0], i1: s.iA[1] },
       { A: items[ib].A, colorKey: 'none', widthKey: 'none', fixedColor: colors[ib], baseWidth: 4, i0: s.iB[0], i1: s.iB[1] }], { fit: true });
     $('#cmp-map').scrollIntoView({ behavior: 'smooth', block: 'center' });
