@@ -92,3 +92,45 @@ export function analyzeBio(A, sources) {
 
 // Zeitliche Überlappung (ms) zweier Intervalle
 export const overlap = (a0, a1, b0, b1) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+
+// ---------- Zeitversatz Uhr ↔ Vakaros über GPS-Positionen schätzen ----------
+// Beide Geräte sind auf demselben Boot: beim richtigen Versatz liegen die Positionen (fast) übereinander.
+// Ergebnis offsetSec im Sinne von align(): Uhrzeit = Bootszeit − offsetSec. null = kein GPS / keine Aussage.
+const RAD = Math.PI / 180, R_EARTH = 6371000;
+function perSecond(t, lat, lon, maxGap) {
+  const s0 = Math.ceil(t[0] / 1000), n = Math.max(0, Math.floor(t[t.length - 1] / 1000) - s0 + 1);
+  const LA = new Float64Array(n).fill(NaN), LO = new Float64Array(n).fill(NaN);
+  let j = 0;
+  for (let i = 0; i < n; i++) {
+    const T = (s0 + i) * 1000;
+    while (j < t.length - 2 && t[j + 1] < T) j++;
+    const a = t[j], b = t[j + 1];
+    if (b === undefined || T < a || T > b || b - a > maxGap || !Number.isFinite(lat[j]) || !Number.isFinite(lat[j + 1])) continue;
+    const w = (T - a) / ((b - a) || 1);
+    LA[i] = lat[j] + (lat[j + 1] - lat[j]) * w; LO[i] = lon[j] + (lon[j + 1] - lon[j]) * w;
+  }
+  return { s0, LA, LO };
+}
+export function estimateOffset(track, f) {
+  if (!f.lat || !f.t?.length || !Array.from(f.lat).some(Number.isFinite)) return null;
+  const B = perSecond(track.t, track.lat, track.lon, 5000), W = perSecond(f.t, f.lat, f.lon, 30000);
+  const lat0 = B.LA.find(Number.isFinite); if (lat0 === undefined) return null;
+  const ky = R_EARTH * RAD, kx = Math.cos(lat0 * RAD) * ky;
+  const dist = (off, step) => {
+    const d = [];
+    for (let i = 0; i < B.LA.length; i += step) {
+      if (Number.isNaN(B.LA[i])) continue;
+      const j = i + B.s0 - off - W.s0;
+      if (j < 0 || j >= W.LA.length || Number.isNaN(W.LA[j])) continue;
+      d.push(Math.hypot((B.LA[i] - W.LA[j]) * ky, (B.LO[i] - W.LO[j]) * kx));
+    }
+    return d.length >= 120 / step ? median(d) : Infinity;
+  };
+  let c = 0, cd = Infinity;
+  for (let h = -28; h <= 28; h++) { const v = dist(h * 1800, 10); if (v < cd) { cd = v; c = h * 1800; } } // ganze/halbe Stunden (Zeitzone)
+  let best = c, bd = Infinity;
+  for (let o = c - 300; o <= c + 300; o++) { const v = dist(o, 3); if (v < bd) { bd = v; best = o; } }
+  const d0 = dist(0, 3);
+  if (!(bd < 30) || (best !== 0 && !(bd < 0.5 * d0))) return { offsetSec: 0, dist: d0, sure: false };
+  return { offsetSec: Math.abs(best) <= 1 ? 0 : best, dist: bd, dist0: d0, sure: true };
+}

@@ -5,7 +5,7 @@ import { db, exportBackup, importBackup } from './db.js';
 import { MapView, METRICS, GRADIENT_CSS, BOAT_COLORS } from './map.js';
 import * as charts from './charts.js';
 import { parseFitnessFile, fitnessToTrack, FITNESS_RE } from './fitness.js';
-import { analyzeBio, overlap, ZONES } from './bio.js';
+import { analyzeBio, overlap, ZONES, estimateOffset } from './bio.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -82,7 +82,7 @@ const fitSig = (f) => { let s = 0; for (let i = 0; i < Math.min(600, f.t.length)
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
 
 async function importFiles(files) {
-  const fit = [], vak = [];
+  const fit = [], vak = [], mergedMsgs = []; let mergedInto = null;
   for (const f of files) ((FITNESS_RE.test(f.name) || await isHrCsv(f)) ? fit : vak).push(f);
   let ok = 0;
   for (const f of vak) {
@@ -104,17 +104,59 @@ async function importFiles(files) {
       if (state.sessions.some((s) => s.fileName === f.name && s.start === rec.start)) { toast(`${f.name} ist bereits importiert`); continue; }
       await db.put(rec); ok++;
       if (track.meta.warning) toast(track.meta.warning, 6000);
+      for (const s of state.sessions.filter((x) => x.fileType === 'fit')) {
+        if (overlap(s.summary?.start ?? s.start, s.summary?.end ?? s.start, rec.summary.start, rec.summary.end) < 60000) {
+          // evtl. Zeitzonen-Fehler der Uhr: über GPS-Positionen prüfen
+          if (Math.abs((s.summary?.start ?? s.start) - rec.summary.start) > 15 * 3600000) continue;
+          try { const w = await db.get(s.id); if (!estimateOffset(track, await parseFitnessFile(w.fileName, w.raw))?.sure) continue; } catch { continue; }
+        }
+        try { mergedMsgs.push(await mergeWatchSession(s.id, rec.id)); mergedInto = rec.id; } catch (e) { console.error(e); }
+      }
     } catch (e) { console.error(e); toast(`Fehler bei ${f.name}: ${e.message}`, 6000); }
   }
   if (vak.length) await refreshSessions();
-  const msgs = [];
+  const msgs = [...mergedMsgs];
   for (const f of fit) { busy(true, `Lese ${f.name} …`); await nextFrame(); try { msgs.push(await attachFitness(f, null)); ok++; } catch (e) { console.error(e); msgs.push(`${f.name}: ${e.message}`); } }
   busy(false);
   await refreshSessions();
   if (msgs.length) toast(msgs.join(' · '), 7000); else if (ok) toast(`${ok} Datei(en) importiert`);
   if (ok) db.persist();
   if (ok === 1 && vak.length === 1 && !fit.length) openSession(state.sessions.find((s) => s.fileName === vak[0].name)?.id);
+  if (mergedInto) return openSession(mergedInto);
   if (state.cur && fit.length) { const id = state.cur.rec.id; state.cur = await loadSession(id); state.cache.clear(); setView(state.view, false); }
+}
+
+// Versatz Uhr ↔ Vakaros-Session über GPS-Positionen (nur wenn die Uhr GPS hat)
+async function gpsOffset(rec, f) {
+  if (!f.hasGps) return null;
+  try { return estimateOffset(parseFile(rec.fileName, rec.raw), f); } catch (e) { console.error(e); return null; }
+}
+const offText = (s) => { const a = Math.abs(s), h = Math.floor(a / 3600), m = Math.floor((a % 3600) / 60), x = Math.round(a % 60); return [h && h + ' h', m && m + ' min', (x || a < 60) && x + ' s'].filter(Boolean).join(' '); };
+
+// Zeitzonen-Fehler erkennen: Startzeiten liegen fast genau ganze Stunden auseinander → Versatz in s (watch_t = boat_t - off)
+function hourOffset(boatStart, watchStart, boatEnd, watchEnd) {
+  if (overlap(watchStart, watchEnd, boatStart, boatEnd) >= 60000) return 0;
+  const d = (boatStart - watchStart) / 3600000, k = Math.round(d);
+  return k && Math.abs(k) <= 14 && Math.abs(d - k) < 0.25 && overlap(watchStart + k * 3600000, watchEnd + k * 3600000, boatStart, boatEnd) >= 60000 ? k * 3600 : 0;
+}
+
+// Eine eigenständige Uhr-Session als Puls-/Garmin-Quelle in eine Vakaros-Session übernehmen (Uhr-Session wird entfernt)
+async function mergeWatchSession(watchId, targetId) {
+  const w = await db.get(watchId), rec = await db.get(targetId);
+  const f = await parseFitnessFile(w.fileName, w.raw);
+  if (!f.hasHr) return `${w.fileName}: enthält keinen Puls – nicht angehängt`;
+  const extras = rec.extras || [], sig = fitSig(f);
+  if (!extras.some((e) => e.sig === sig)) {
+    const self = (w.extras || []).find((e) => e.self) || {};
+    const est = await gpsOffset(rec, f);
+    const off = self.offsetSec || (est?.sure ? est.offsetSec : hourOffset(rec.summary.start, f.start, rec.summary.end, f.end));
+    extras.push({ id: newId(), sig, label: self.label && !/^Person \d+$/.test(self.label) ? self.label : `Person ${extras.length + 1}`, fileName: w.fileName, raw: w.raw,
+      device: f.device, hasStrap: !!f.hasStrap, offsetSec: off, hfmax: self.hfmax ?? null, start: f.start, end: f.end });
+    await db.update(rec.id, { extras });
+  }
+  await db.remove(watchId); state.compare.delete(watchId); state.cache.delete(watchId); state.cache.delete(targetId);
+  if (state.cur?.rec.id === watchId || state.cur?.rec.id === targetId) { state.cur = null; $('#current-label').textContent = ''; updateTabs(); }
+  return `❤️ ${f.device} → „${rec.name}“ zusammengeführt`;
 }
 
 // Garmin-/Puls-Datei einer Session zuordnen (zeitgleich) oder als eigene Session anlegen (nur Uhr-GPS)
@@ -128,15 +170,26 @@ async function attachFitness(file, targetId) {
     const ov = overlap(f.start, f.end, s.summary?.start ?? s.start, s.summary?.end ?? s.start);
     if (ov > best) { best = ov; target = s; }
   }
+  let est = null;
+  if (!target || !(targetId || best >= 60000)) {
+    // keine Überschneidung: Uhrzeit evtl. in falscher Zeitzone → Sessions bis ±15 h über GPS-Positionen prüfen
+    if (f.hasGps) for (const s of state.sessions) {
+      if (FITNESS_RE.test(s.fileName) || s.fileType === 'fit' || !s.summary || Math.abs(s.summary.start - f.start) > 15 * 3600000) continue;
+      const e = await gpsOffset(await db.get(s.id), f);
+      if (e?.sure && (!est || e.dist < est.dist)) { est = e; target = s; best = Infinity; }
+    }
+  }
   if (target && (targetId || best >= 60000)) {
     const rec = await db.get(target.id); const extras = rec.extras || [];
+    if (!est) est = await gpsOffset(rec, f);
+    const off = est?.sure ? est.offsetSec : 0;
     // gleiche Aktivität (z. B. .fit und Garmin-ZIP derselben Aufzeichnung) nicht doppelt anhängen
     const sig = fitSig(f);
     if (extras.some((e) => e.sig === sig)) return `${file.name}: diese Aufzeichnung ist bereits an „${rec.name}“`;
-    extras.push({ id: newId(), sig, label: `Person ${extras.length + 1}`, fileName: file.name, raw, device: f.device, hasStrap: !!f.hasStrap, offsetSec: 0, hfmax: null, start: f.start, end: f.end });
+    extras.push({ id: newId(), sig, label: `Person ${extras.length + 1}`, fileName: file.name, raw, device: f.device, hasStrap: !!f.hasStrap, offsetSec: off, hfmax: null, start: f.start, end: f.end });
     await db.update(rec.id, { extras });
-    const ov = overlap(f.start, f.end, rec.summary.start, rec.summary.end);
-    return `❤️ ${f.device} → „${rec.name}“${f.hasHr ? '' : ' (ohne Puls!)'}${ov < 60000 ? ' – Zeiten überlappen kaum, Zeitversatz prüfen' : ''}`;
+    const ov = overlap(f.start + off * 1000, f.end + off * 1000, rec.summary.start, rec.summary.end);
+    return `❤️ ${f.device} → „${rec.name}“${f.hasHr ? '' : ' (ohne Puls!)'}${off ? ` – Uhrzeit wich um ${offText(off)} ab, per GPS automatisch ausgeglichen` : ''}${ov < 60000 ? ' – Zeiten überlappen kaum, Zeitversatz prüfen' : ''}`;
   }
   if (state.sessions.some((s) => FITNESS_RE.test(s.fileName) && Math.abs(s.start - f.start) < 5000)) return `${file.name}: diese Aufzeichnung ist bereits importiert`;
   if (!f.hasGps) throw new Error(`keine zeitgleiche Session (${fmt.date(f.start)} ${fmt.time(f.start).slice(0, 5)}) – an einer Session über „❤️ Puls“ direkt anhängen`);
@@ -147,7 +200,9 @@ async function attachFitness(file, targetId) {
     fileName: file.name, fileType: 'fit', raw, settings: {}, created: Date.now(), start: A.summary.start, summary: summaryForStore(A), thumb: thumbOf(track), points: track.t.length,
     extras: f.hasHr ? [{ id: newId(), label: 'Person 1', self: true, fileName: file.name, device: f.device, hasStrap: !!f.hasStrap, offsetSec: 0, hfmax: null, start: f.start, end: f.end }] : [],
   });
-  return `${file.name}: keine Vakaros-Session zur selben Zeit – als eigene Session aus dem Uhr-GPS angelegt (ohne Krängung)`;
+  const near = state.sessions.filter((s) => !FITNESS_RE.test(s.fileName) && s.summary).map((s) => ({ s, d: Math.min(Math.abs(s.summary.start - f.end), Math.abs(f.start - s.summary.end)) })).sort((a, b) => a.d - b.d)[0];
+  const hint = near && near.d < 24 * 3600000 ? ` Nächste Vakaros-Session „${near.s.name}“ liegt ${near.d < 3600000 ? Math.round(near.d / 60000) + ' min' : (near.d / 3600000).toFixed(1).replace('.', ',') + ' h'} daneben – falls zusammengehörig: Uhr-Session „Bearbeiten“ → „Mit Vakaros-Session verbinden“.` : '';
+  return `${file.name}: keine Vakaros-Session zur selben Zeit – als eigene Session aus dem Uhr-GPS angelegt (ohne Krängung).${hint}`;
 }
 
 async function refreshSessions() { state.sessions = await db.list(); renderSessions(); renderComparePick(); }
@@ -240,9 +295,14 @@ async function sessionAction(id, act, target) {
         <legend>❤️ ${esc(e.device)} <span class="muted small">${esc(e.fileName)}</span></legend>
         <label>Person / Rolle<input data-f="label" value="${esc(e.label)}" placeholder="z. B. Steuermann, Vorschoter"></label>
         <div class="extra-row"><label>HFmax (bpm)<input data-f="hfmax" type="number" min="120" max="230" value="${e.hfmax ?? ''}" placeholder="aus Daten"></label>
-        <label>Zeitversatz (s)<input data-f="offsetSec" type="number" step="1" value="${e.offsetSec || 0}" title="Positiv = Uhr geht vor"></label>
+        <label>Zeitversatz (s)<input data-f="offsetSec" type="number" step="1" value="${e.offsetSec || 0}" title="Positiv = Uhr geht nach"></label>
         <label class="check"><input data-f="remove" type="checkbox"> entfernen</label></div></fieldset>`).join('')}
         <p class="muted small">HFmax bestimmt die Pulszonen (ohne Angabe: höchster gemessener Wert). Zeitversatz nur nötig, wenn die Uhrzeit der Uhr abweicht.</p>` : '';
+    const boats = rec.fileType === 'fit' ? state.sessions.filter((s) => !FITNESS_RE.test(s.fileName) && s.summary)
+      .map((s) => ({ s, d: Math.abs(s.summary.start - rec.start) })).sort((a, b) => a.d - b.d) : [];
+    if (boats.length) $('#extras-edit').insertAdjacentHTML('beforeend', `<label>🔗 Mit Vakaros-Session verbinden<select data-f="merge"><option value="">– nein, eigene Session behalten –</option>
+      ${boats.map(({ s }) => `<option value="${esc(s.id)}">${esc(s.name)} · ${fmt.date(s.summary.start)} ${fmt.time(s.summary.start).slice(0, 5)}–${fmt.time(s.summary.end).slice(0, 5)}</option>`).join('')}</select></label>
+      <p class="muted small">Puls und Uhr-Daten werden an die gewählte Vakaros-Session angehängt, die Uhr-Session verschwindet aus der Liste. Weicht die Uhrzeit um ganze Stunden ab (Zeitzone), wird das automatisch ausgeglichen.</p>`);
     dlg.returnValue = ''; dlg.showModal();
     dlg.onclose = async () => {
       if (dlg.returnValue !== 'ok') return;
@@ -256,6 +316,11 @@ async function sessionAction(id, act, target) {
       }
       await db.update(id, patch);
       state.cache.delete(id);
+      const mergeTo = $('#extras-edit [data-f="merge"]')?.value;
+      if (mergeTo) {
+        try { toast(await mergeWatchSession(id, mergeTo), 5000); } catch (e) { console.error(e); toast('Fehler: ' + e.message, 6000); }
+        await refreshSessions(); return openSession(mergeTo, state.view === 'sessions' ? 'map' : state.view);
+      }
       if (state.cur?.rec.id === id) { state.cur = await loadSession(id); setView(state.view, false); }
       refreshSessions();
     };

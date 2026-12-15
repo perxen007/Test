@@ -33,6 +33,11 @@ Es wird **kein Apple-Entwickler-Account** benötigt, und es gibt keinen Server: 
 - **Garmin-Uhr / Brustgurt** (`.fit`, `.zip` aus Garmin Connect „Original exportieren“, `.tcx`, `.gpx`, Puls-CSV):
   - Wird beim Import **automatisch der zeitgleichen Session zugeordnet**; mehrere Personen pro Session möglich
     (z. B. Steuermann + Vorschoter). Name/Rolle, HFmax und Zeitversatz unter „Bearbeiten“.
+  - Zuordnung über die Uhrzeit, egal in welcher Reihenfolge importiert wird: Eine zuerst importierte Uhr-Session
+    wird beim späteren Vakaros-Import automatisch übernommen.
+  - Hat die Uhr GPS, wird der Zeitversatz über die Positionen geprüft (beide Geräte liegen auf demselben Boot
+    übereinander). Falsche Zeitzone oder verstellte Uhr werden so automatisch ausgeglichen.
+  - Manuell: Uhr-Session „Bearbeiten“ → „Mit Vakaros-Session verbinden“.
   - Ohne passende Vakaros-Session wird aus dem Uhr-GPS eine eigene Session (ohne Krängung).
     Die Uhrpunkte werden auf 1 Hz interpoliert. Bei „Intelligenter Aufzeichnung“ (Punkte nur alle 3–8 s)
     erscheint ein Hinweis – besser „Aufzeichnung: jede Sekunde“ einstellen.
