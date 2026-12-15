@@ -384,7 +384,7 @@ function syncFromTimeline(min, max) {
   mapView.setWindow(whole ? null : [i0, i1]);
   updateSyncInfo(whole ? 'ganze Session' : `${fmt.time(t[i0]).slice(0, 5)}–${fmt.time(t[i1]).slice(0, 5)} auf der Karte`);
 }
-function updateSyncInfo(txt) { const el = $('#sync-info'); if (el) el.textContent = state.sync ? txt || '' : 'Ziehen = Zoom · Doppelklick = alles · Karte antippen = Zeitpunkt'; }
+function updateSyncInfo(txt) { const el = $('#sync-info'); if (el) el.textContent = state.sync ? txt || '' : 'Aufziehen (iPad: Doppeltipp + wischen oder 2 Finger) = Zoom · Doppelklick/-tipp = alles · Karte antippen = Zeitpunkt'; }
 function setSync(on) {
   state.sync = on; localStore('sync', on ? '1' : '0');
   $$('#sync-seg button').forEach((b) => b.classList.toggle('active', (b.dataset.s === '1') === on));
@@ -802,7 +802,7 @@ async function renderCompare() {
       <div class="card"><h3>Tracks</h3><div id="cmp-map" class="cmp-map"></div><p class="muted small" id="cmp-shade"></p>
         ${sync ? `<div class="timeline-bar cmp-bar"><div class="seg" id="cmp-sync-seg" title="Zeitleisten an den Kartenausschnitt koppeln"><button data-s="0">Ganze Session</button><button data-s="1">🔗 Kartenausschnitt</button></div>
           <button class="btn sm" id="cmp-future" title="Ab dem Zeitleisten-Cursor kommenden Track grau darstellen">◐ Zukunft grau</button><span class="muted small" id="cmp-sync-info"></span></div>` : ''}
-        ${sync ? `<h3 style="margin-top:12px">Zeitleisten (zeitgleich) <span class="muted small" style="text-transform:none;letter-spacing:0">Finger/Maus auf der Zeitleiste = alle Boote auf der Karte · Ziehen = Zoom (alle gleich) · Doppelklick = alles</span></h3>
+        ${sync ? `<h3 style="margin-top:12px">Zeitleisten (zeitgleich) <span class="muted small" style="text-transform:none;letter-spacing:0">Finger/Maus auf der Zeitleiste = alle Boote auf der Karte · Aufziehen (iPad: Doppeltipp + wischen oder 2 Finger) = Zoom (alle gleich) · Doppelklick/-tipp = alles</span></h3>
         ${items.map((it, k) => `<div class="tl-row"><div class="tl-label"><i style="background:${colors[k]}"></i>${esc(names[k])}</div><div class="timeline" id="cmp-tl-${k}"></div></div>`).join('')}` : ''}</div>
       <div class="card table-card cmp-kpi" style="margin:0"><h3>Kennzahlen</h3>${table}<p class="muted small">Grün = bester Wert der Reihe.</p></div>
     </div>

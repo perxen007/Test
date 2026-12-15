@@ -93,7 +93,7 @@
             <div class="seg" id="sync-seg" title="Zeitleiste an den Kartenausschnitt koppeln">
               <button data-s="0">Ganze Session</button><button data-s="1">🔗 Kartenausschnitt</button>
             </div>
-            <span class="muted small sync-info" id="sync-info">Ziehen = Zoom · Doppelklick = alles · Karte antippen = Zeitpunkt</span>
+            <span class="muted small sync-info" id="sync-info">Aufziehen (iPad: Doppeltipp + wischen oder 2 Finger) = Zoom · Doppelklick/-tipp = alles · Karte antippen = Zeitpunkt</span>
             <span id="cursor-info" class="cursor-info"></span>
           </div>
           <div id="timeline" class="timeline"></div>
@@ -136,7 +136,7 @@
           <div class="psel-side"><div class="row" id="psel-quick"><button class="btn sm" data-q="all">Ganze Session</button><button class="btn sm" data-q="up">Alle Kreuze</button><button class="btn sm" data-q="down">Alle Vorwind</button>
               <span class="seg small-seg" id="psel-mode"><button data-m="sec">Abschnitte</button><button data-m="leg">Schläge</button></span></div>
             <div id="psel-list" class="psel-list"></div><div id="psel-info" class="muted small"></div></div></div>
-        <div class="psel-tl-bar"><button class="btn sm" id="psel-tl-toggle">▸ Zeitleiste – eigenen Abschnitt wählen</button><span class="muted small" id="psel-tl-hint">In der Zeitleiste einen Bereich aufziehen = eigener Abschnitt (z. B. eine selbst gewählte Kreuz). Mehrere möglich, ✕ am Abschnitt entfernt ihn.</span></div>
+        <div class="psel-tl-bar"><button class="btn sm" id="psel-tl-toggle">▸ Zeitleiste – eigenen Abschnitt wählen</button><span class="muted small" id="psel-tl-hint">In der Zeitleiste einen Bereich aufziehen (iPad: Doppeltipp + wischen oder 2 Finger) = eigener Abschnitt (z. B. eine selbst gewählte Kreuz). Mehrere möglich, ✕ am Abschnitt entfernt ihn.</span></div>
         <div id="psel-tl-wrap" class="psel-tl" hidden><div id="psel-tl" class="timeline"></div></div></div>
       <div class="polar-grid">
         <div class="card"><h3>Aktueller Polar <span class="muted small">(Speed über Windwinkel · Farbe = Krängung · Linie = 90. Perzentil · grün = Ziel-VMG)</span></h3><canvas id="polar-canvas" class="polar-canvas"></canvas></div>
@@ -259,7 +259,8 @@
         <li><b>Punkte</b> auf dem Track: gelb = Wende, rot = Halse, grau = Rundung. Antippen zeigt das Manöver.</li>
         <li><b>Ladder-Linien</b> – Linien quer zum Wind; zeigen, wer in Windrichtung vorne ist.</li>
         <li><b>Karte antippen</b> – springt zum nächsten Track-Punkt; Werte stehen über der Zeitleiste.</li>
-        <li><b>Zeitleiste</b> unten: Speed, VMG, Krängung, Windrichtung (und Puls). Bereich mit dem Finger / der Maus <b>aufziehen = Zoom</b>, <b>Doppelklick = alles</b>.</li>
+        <li><b>Zeitleiste</b> unten: Speed, VMG, Krängung, Windrichtung (und Puls). Bereich mit der Maus <b>aufziehen = Zoom</b>, <b>Doppelklick = alles</b>.</li>
+        <li><b>Zeitleisten am iPad</b> (gilt für alle Zeitleisten):<ul><li><b>1 Finger wischen</b> = Cursor bewegen, Boot auf der Karte folgt.</li><li><b>Doppeltipp, beim zweiten Tipp liegen lassen und wischen</b> = Bereich auswählen.</li><li><b>Zwei Finger auflegen</b> = der Bereich zwischen den Fingern wird ausgewählt, mit Spreizen anpassen, Loslassen übernimmt.</li><li><b>Doppeltipp</b> (ohne Wischen) = wieder alles zeigen.</li><li>Während des Aufziehens ist der Bereich hell markiert und der Rest abgedunkelt, oben stehen Uhrzeit und Dauer.</li></ul></li>
         <li><b>▶ Wiedergabe</b> – fährt den Track in 5- bis 60-facher Geschwindigkeit ab.</li>
         <li><b>Ganze Session / 🔗 Kartenausschnitt</b> – im Modus Kartenausschnitt zeigt die Zeitleiste nur die Zeit, in der das Boot im sichtbaren Kartenausschnitt ist (Zeiten außerhalb grau). Umgekehrt zoomt die Karte auf einen in der Zeitleiste aufgezogenen Bereich, der übrige Track wird blass.</li>
         <li><b>⟨</b> am Rand klappt die Seitenleiste ein, damit die Karte größer wird.</li>

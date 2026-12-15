@@ -15,12 +15,55 @@ function autoResize(u, el, withLegend = false) {
 }
 export function destroy(u) { if (u) { u._ro?.disconnect(); u.destroy(); } }
 
-// Touch-Unterstützung (iPad): Finger bewegt den Cursor
+// Beschriftung des gerade aufgezogenen Bereichs (Maus & Touch): Uhrzeit von–bis und Dauer
+const durTxt = (s) => s < 90 ? Math.round(s) + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1).replace('.', ',') + ' h';
+function selLabel(u) {
+  let lab = u._selLab;
+  if (!lab) { lab = u._selLab = document.createElement('div'); lab.className = 'u-sel-label'; u.over.appendChild(lab); }
+  const { left, width } = u.select;
+  if (!(width > 2)) { lab.hidden = true; return; }
+  const a = u.posToVal(left, 'x'), b = u.posToVal(left + width, 'x');
+  lab.hidden = false; lab.textContent = `${hhmmss(a).slice(0, 5)}–${hhmmss(b).slice(0, 5)} · ${durTxt(b - a)}`;
+  const w = lab.offsetWidth, W = u.over.clientWidth;
+  lab.style.left = Math.max(0, Math.min(W - w, left + width / 2 - w / 2)) + 'px';
+}
+// Touch-Bedienung (iPad):
+//  • 1 Finger wischen: Cursor bewegen
+//  • Doppeltipp, beim 2. Tipp liegen lassen und wischen: Bereich auswählen (wie Aufziehen mit der Maus)
+//  • 2 Finger auflegen: Bereich zwischen den Fingern auswählen, beim Loslassen übernehmen
+//  • Doppeltipp ohne Wischen: wieder alles zeigen (wie Doppelklick)
 function touchCursor(u, onMove) {
-  const over = u.over;
-  const h = (e) => { const t = e.touches[0]; if (!t) return; const r = over.getBoundingClientRect(); const left = t.clientX - r.left; u.setCursor({ left, top: 10 }); onMove && onMove(u.posToVal(left, 'x')); e.preventDefault(); };
-  over.addEventListener('touchstart', h, { passive: false });
-  over.addEventListener('touchmove', h, { passive: false });
+  const over = u.over, canSel = !!u.cursor.drag?.x;
+  let mode = null, x0 = 0, xs = 0, ts = 0, moved = false, lastTap = 0, lastX = -999;
+  const rel = (t) => { const r = over.getBoundingClientRect(); return Math.max(0, Math.min(r.width, t.clientX - r.left)); };
+  const cur = (x) => { u.setCursor({ left: x, top: 10 }); onMove && onMove(u.posToVal(x, 'x')); };
+  const sel = (a, b) => { u.setSelect({ left: Math.min(a, b), width: Math.abs(b - a), top: 0, height: over.clientHeight }, false); selLabel(u); };
+  const clear = () => { u.setSelect({ left: 0, width: 0, top: 0, height: 0 }, false); selLabel(u); };
+  const commit = () => { const { left, width } = u.select; clear(); if (width > 8) u.setScale('x', { min: u.posToVal(left, 'x'), max: u.posToVal(left + width, 'x') }); };
+  const resetZoom = () => { const d = u.data[0]; u.setScale('x', { min: d[0], max: d[d.length - 1] }); };
+  over.addEventListener('touchstart', (e) => {
+    e.preventDefault(); const T = e.touches;
+    if (canSel && T.length >= 2) { mode = 'two'; sel(rel(T[0]), rel(T[1])); return; }
+    if (T.length !== 1) return;
+    const x = rel(T[0]), now = Date.now(); moved = false; xs = x; ts = now;
+    if (canSel && now - lastTap < 350 && Math.abs(x - lastX) < 40) { mode = 'sel'; x0 = x; sel(x, x); }
+    else { mode = 'cur'; cur(x); }
+  }, { passive: false });
+  over.addEventListener('touchmove', (e) => {
+    e.preventDefault(); const T = e.touches;
+    if (mode === 'two') { if (T.length >= 2) sel(rel(T[0]), rel(T[1])); return; }
+    if (!T[0]) return; const x = rel(T[0]);
+    if (Math.abs(x - xs) > 8) moved = true;
+    if (mode === 'sel') sel(x0, x); else if (mode === 'cur') cur(x);
+  }, { passive: false });
+  const end = (e) => {
+    if (mode === 'two') { if (!e.touches.length) { mode = null; lastTap = 0; commit(); } return; }
+    if (mode === 'sel') { mode = null; lastTap = 0; if (moved && u.select.width > 8) commit(); else { clear(); resetZoom(); } return; }
+    if (mode === 'cur') { mode = null; if (!moved && Date.now() - ts < 300) { lastTap = Date.now(); lastX = xs; } else lastTap = 0; }
+  };
+  over.addEventListener('touchend', end); over.addEventListener('touchcancel', (e) => { if (mode === 'sel' || mode === 'two') clear(); mode = null; });
+  // Maus: Beschriftung beim Aufziehen
+  if (canSel) { over.addEventListener('mousemove', (e) => { if (e.buttons & 1) selLabel(u); }); document.addEventListener('mouseup', () => setTimeout(() => u._selLab && selLabel(u), 0)); }
 }
 
 // ---------- Zeitstrahl ----------
