@@ -131,6 +131,11 @@
   <section id="view-polar" class="view">
     <div class="page">
       <div class="page-head"><h1>Polar &amp; Krängung</h1><span class="muted" id="polar-sub"></span></div>
+      <div class="card psel-card"><h3>Abschnitte <span class="muted small">Karte oder Liste antippen – Polar, Krängung und Tabelle zeigen nur die gewählten Abschnitte</span></h3>
+        <div class="psel"><div id="polar-map" class="polar-map"></div>
+          <div class="psel-side"><div class="row" id="psel-quick"><button class="btn sm" data-q="all">Ganze Session</button><button class="btn sm" data-q="up">Alle Kreuze</button><button class="btn sm" data-q="down">Alle Vorwind</button>
+              <span class="seg small-seg" id="psel-mode"><button data-m="sec">Abschnitte</button><button data-m="leg">Schläge</button></span></div>
+            <div id="psel-list" class="psel-list"></div><div id="psel-info" class="muted small"></div></div></div></div>
       <div class="polar-grid">
         <div class="card"><h3>Aktueller Polar <span class="muted small">(Speed über Windwinkel · Farbe = Krängung · Linie = 90. Perzentil · grün = Ziel-VMG)</span></h3><canvas id="polar-canvas" class="polar-canvas"></canvas></div>
         <div class="card"><h3>Krängung ↔ Speed <span class="seg small-seg" id="scatter-seg"><button data-c="up" class="active">Am Wind</button><button data-c="down">Vorwind</button></span></h3><canvas id="scatter-canvas" class="scatter-canvas"></canvas>
@@ -242,7 +247,7 @@
         <li><b>Vergleich</b> – Haken setzen, um die Session im Reiter ⚖️ Vergleich zu zeigen.</li>
         <li><b>🗑</b> – Session löschen (mit Rückfrage).</li>
         <li><b>Suchen</b> – nach Name, Boot, Revier oder Tag filtern.</li>
-        <li><b>⤓ Backup sichern / ⤒ Backup laden</b> – alle Sessions inkl. Originaldateien als eine Datei sichern bzw. wiederherstellen. So überträgst du Daten zwischen Mac und iPad.</li>
+        <li><b>⤓ Backup sichern / ⤒ Backup laden</b> – alle Sessions inkl. Originaldateien als eine Datei sichern bzw. wiederherstellen. Auf iPad und Mac (Safari) öffnet „Backup sichern“ das <b>Teilen-Menü</b>: „In Dateien sichern“ legt das Backup direkt in iCloud Drive ab, per <b>AirDrop</b> geht es sofort aufs andere Gerät. Dort „Backup laden“ und die Datei wählen.</li>
       </ul>
 
       <h2 id="h-karte">Karte</h2>
@@ -290,6 +295,7 @@
         <li><b>Aktueller Polar</b> – dein Speed über dem Windwinkel aus dieser Session; Farbe = Krängung, Linie = 90. Perzentil (dein gutes Niveau), grün = Ziel-VMG (bester Winkel am Wind und vor dem Wind).</li>
         <li><b>Krängung ↔ Speed</b> – bei welcher Krängung du am schnellsten bist, getrennt nach Bug (grün = Steuerbord, rot = Backbord).</li>
         <li><b>Kurse &amp; Bugseiten</b> – Speed, VMG und Krängung je Kurs und Bug in Zahlen.</li>
+        <li><b>Abschnitte</b> – die Session ist automatisch in Kreuzen, Vorwind- und Raumschenkel zerlegt. Auf der Karte einen Abschnitt antippen (oder in der Liste) wählt ihn aus, nochmal antippen hebt die Auswahl auf. Mehrere lassen sich kombinieren, z. B. „Kreuz 2“ + „Vorwind 2“. Polar, Krängung und Tabelle zeigen dann nur diese Abschnitte – praktisch bei langen Sessions oder um eine gute mit einer schwachen Kreuz zu vergleichen. „Ganze Session“ setzt zurück. Ist eine Kreuz sehr lang, auf <b>Schläge</b> umschalten: dann wählst du einzelne Schläge zwischen zwei Wenden/Halsen.</li>
       </ul>
 
       <h2 id="h-puls">Belastung (Puls)</h2>
@@ -355,6 +361,14 @@
 
 </main>
 
+<dialog id="share-dlg">
+  <form method="dialog" class="dlg">
+    <h3>Backup bereit</h3>
+    <p id="share-info" class="muted"></p>
+    <p class="small">„Teilen“ öffnet das Teilen-Menü: <b>In Dateien sichern</b> (z. B. iCloud Drive), per <b>AirDrop</b> an Mac/iPad schicken oder per Mail versenden. Auf dem anderen Gerät dann „⤒ Backup laden“.</p>
+    <div class="dlg-actions"><button type="button" class="btn primary" id="share-go">📤 Teilen …</button><button type="button" class="btn" id="share-dl">⤓ Herunterladen</button><button class="btn" value="close">Schließen</button></div>
+  </form>
+</dialog>
 <dialog id="edit-dlg">
   <form method="dialog" class="dlg">
     <h3>Session bearbeiten</h3>

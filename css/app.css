@@ -269,3 +269,12 @@ fieldset.extra legend { font-size: 12px; padding: 0 4px; }
 .st-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; margin: 6px 0; }
 .st-legend i { display: inline-block; width: 14px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
 .btn.active { background: var(--accent-soft); border-color: var(--accent); }
+
+/* Polar: Abschnittswahl */
+.psel { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(220px, 1fr); gap: 12px; }
+@media (max-width: 760px) { .psel { grid-template-columns: 1fr; } }
+.polar-map { height: 300px; border-radius: 8px; overflow: hidden; }
+.psel-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 8px; max-height: 230px; overflow: auto; }
+.psel-list .btn { gap: 6px; }
+.psel-list .pill { pointer-events: none; }
+.dlg-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }

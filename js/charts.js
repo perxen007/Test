@@ -143,7 +143,8 @@ export function fingerprint(el, mans, key, { title, unit, selected, colors, medi
 }
 
 // ---------- Polar (Canvas): Speed über TWA, links Steuerbord, rechts Backbord ----------
-export function polar(canvas, A, { colorBy = 'heel' } = {}) {
+export function polar(canvas, A, { colorBy = 'heel', polar: PL = null } = {}) {
+  if (PL) A = { ...A, polar: PL }; // Teilauswahl (Abschnitte)
   const dpr = window.devicePixelRatio || 1, r0 = canvas.getBoundingClientRect();
   const W = r0.width, H = r0.height; canvas.width = W * dpr; canvas.height = H * dpr;
   const ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
@@ -177,14 +178,14 @@ export function polar(canvas, A, { colorBy = 'heel' } = {}) {
 }
 
 // ---------- Streudiagramm Krängung vs. Speed/VMG (Am Wind, je Bug) ----------
-export function heelScatter(canvas, A, { y = 'speed', course = 'up' } = {}) {
+export function heelScatter(canvas, A, { y = 'speed', course = 'up', mask = null } = {}) {
   const dpr = window.devicePixelRatio || 1, r0 = canvas.getBoundingClientRect();
   const W = r0.width, H = r0.height; canvas.width = W * dpr; canvas.height = H * dpr;
   const ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
   const P = A.P, m = { l: 44, r: 12, t: 12, b: 30 };
   const pts = [];
   for (let i = 0; i < P.n; i += 2) {
-    if (!P.moving[i]) continue; const at = Math.abs(A.twa[i]);
+    if (!P.moving[i] || (mask && !mask[i])) continue; const at = Math.abs(A.twa[i]);
     if (course === 'up' ? at > A.settings.upwindMax : at < A.settings.downwindMin) continue;
     pts.push([P.heel[i], y === 'speed' ? P.sog[i] : Math.abs(A.vmg[i]), A.twa[i] < 0]);
   }

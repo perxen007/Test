@@ -292,14 +292,14 @@ function vmgFromPositions(P, twdArr) {
   return out;
 }
 
-function courseStats(P, twa, twdArr, mans, st) {
+function courseStats(P, twa, twdArr, mans, st, mask = null) {
   const nearMan = new Uint8Array(P.n);
   for (const m of mans) { const [a, b] = range(P.s, m.s - 10, m.s + 20); for (let i = a; i < b; i++) nearMan[i] = 1; }
   const groups = {};
   const key = (c, sd) => `${c}_${sd}`;
   const vmgArr = vmgFromPositions(P, twdArr);
   for (let i = 0; i < P.n; i++) {
-    if (!P.moving[i] || nearMan[i]) continue;
+    if (!P.moving[i] || nearMan[i] || (mask && !mask[i])) continue;
     const at = Math.abs(twa[i]); const c = at < st.upwindMax ? 'up' : at > st.downwindMin ? 'down' : 'reach';
     const sd = twa[i] < 0 ? 'stb' : 'bb';
     for (const kk of [key(c, sd), key(c, 'all')]) { (groups[kk] ||= { sog: [], vmg: [], twa: [], heel: [] }); const g = groups[kk]; g.sog.push(P.sog[i]); g.vmg.push(c === 'down' ? -vmgArr[i] : vmgArr[i]); g.twa.push(at); g.heel.push(P.heel[i]); }
@@ -310,13 +310,38 @@ function courseStats(P, twa, twdArr, mans, st) {
   return { stats, nearMan, vmgArr };
 }
 
-function buildPolar(P, twa, nearMan, tws) {
+// Zielwerte des "aktuellen Polars": Ø-Niveau und Bestwerte (oberste 20 % VMG) der stabilen Phasen
+const mkTarget = (g) => g && g.n > 30 ? { vmgAvg: g.vmg, vmg: g.vmgP90, twa: g.twaBest, speed: g.speedBest } : null;
+
+// Abschnitte der Session: aufeinanderfolgende Schläge gleicher Kursart = eine Kreuz, ein Vorwind- oder Raumschenkel
+export function sections(A) {
+  const out = [], cnt = { up: 0, down: 0, reach: 0 }, names = { up: 'Kreuz', down: 'Vorwind', reach: 'Raum' };
+  for (const l of A.legs) {
+    const last = out[out.length - 1];
+    if (last && last.course === l.course) { last.i1 = l.i1; last.s1 = l.s1; last.legs++; continue; }
+    out.push({ course: l.course, i0: l.i0, i1: l.i1, s0: l.s0, s1: l.s1, legs: 1 });
+  }
+  // sehr kurze Raumstücke (z. B. an der Tonne) nicht als eigenen Abschnitt zeigen
+  const list = out.filter((s) => s.s1 - s.s0 >= (s.course === 'reach' ? 90 : 45));
+  for (const s of list) { s.no = ++cnt[s.course]; s.name = `${names[s.course]} ${s.no}`; s.dur = s.s1 - s.s0; }
+  return list;
+}
+
+// Polar & Kursstatistik nur für ausgewählte Indizes (mask[i] = 1)
+export function subsetStats(A, mask) {
+  const { stats, nearMan } = courseStats(A.P, A.twa, A.twd, A.maneuvers, A.settings, mask);
+  const polar = buildPolar(A.P, A.twa, nearMan, A.sensor && A.sensor.tws, mask);
+  polar.targetUp = mkTarget(stats.up_all); polar.targetDown = mkTarget(stats.down_all);
+  return { stats, polar };
+}
+
+function buildPolar(P, twa, nearMan, tws, mask = null) {
   const bins = [];
   for (let a = 0; a < 180; a += 5) bins.push({ twa: a + 2.5, v: [] });
   const pts = [];
   const step = Math.max(1, Math.round(1 / P.dt));
   for (let i = 0; i < P.n; i++) {
-    if (!P.moving[i] || nearMan[i]) continue;
+    if (!P.moving[i] || nearMan[i] || (mask && !mask[i])) continue;
     const at = Math.abs(twa[i]); const b = Math.min(35, Math.floor(at / 5)); bins[b].v.push(P.sog[i]);
     if (i % step === 0) pts.push([twa[i], P.sog[i], P.heel[i], tws ? tws[i] : null]);
   }
@@ -386,8 +411,7 @@ export function analyze(track, settings = {}) {
   const polar = buildPolar(P, twa, nearMan, sensor && sensor.tws);
 
   // Zielwerte des "aktuellen Polars": Ø-Niveau und Bestwerte (oberste 20 % VMG) der stabilen Phasen
-  const mk = (g) => g && g.n > 30 ? { vmgAvg: g.vmg, vmg: g.vmgP90, twa: g.twaBest, speed: g.speedBest } : null;
-  polar.targetUp = mk(stats.up_all); polar.targetDown = mk(stats.down_all);
+  polar.targetUp = mkTarget(stats.up_all); polar.targetDown = mkTarget(stats.down_all);
   // verlorene Meter: Soll-VMG × Fenster − tatsächlicher Raumgewinn
   //  metersLost      gegen Ø-VMG der Session auf diesem Kurs (Standardwert)
   //  metersLostPolar gegen Ziel-VMG (Bestwerte, oberste 20 %)

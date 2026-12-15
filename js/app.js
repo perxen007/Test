@@ -1,6 +1,6 @@
 // Vakaros Analyse – App-Steuerung (Ansichten, Import, Sessions, Synchronisation Karte ↔ Zeitstrahl)
 import { parseFile } from './parsers.js';
-import { analyze, fmt, wrap, lowerBound, helpers, DEFAULTS } from './analysis.js';
+import { analyze, fmt, wrap, lowerBound, helpers, DEFAULTS, sections, subsetStats } from './analysis.js';
 import { db, exportBackup, importBackup } from './db.js';
 import { MapView, METRICS, GRADIENT_CSS, BOAT_COLORS } from './map.js';
 import * as charts from './charts.js';
@@ -22,6 +22,7 @@ const state = {
   cache: new Map(),
   sync: localStore('sync') === '1', // Zeitleiste an Kartenausschnitt gekoppelt
   vFuture: localStore('vfuture') !== '0', // Video: kommender Track grau
+  pselMode: localStore('pselmode') || 'sec', // Polar: Auswahl nach Abschnitten oder Schlägen
 };
 function localStore(k, v) { try { if (v === undefined) return localStorage.getItem('va_' + k); localStorage.setItem('va_' + k, v); } catch { return null; } }
 
@@ -580,17 +581,61 @@ function renderManeuvers() {
 }
 
 // ---------- Polar ----------
+// Abschnitte (Kreuz / Vorwind / Raum) der aktuellen Session; Auswahl gilt, solange die Session offen ist
+// Einheit: 'sec' = Kreuz/Vorwind/Raum, 'leg' = einzelne Schläge (feiner, für lange Abschnitte)
+function polarSections(c) {
+  const mode = state.pselMode || 'sec';
+  if (c.secsA !== c.A || c.secsMode !== mode) {
+    const names = { up: 'Am Wind', down: 'Vorwind', reach: 'Raum' };
+    c.secs = mode === 'leg' ? c.A.legs.map((l, k) => ({ ...l, name: `${k + 1} ${names[l.course]} ${l.side === 'stb' ? 'Stb' : 'Bb'}` })) : sections(c.A);
+    c.secsA = c.A; c.secsMode = mode; c.psel = new Set();
+  }
+  return c.secs;
+}
+function polarMask(c) {
+  if (!c.psel.size) return null;
+  const m = new Uint8Array(c.A.P.n);
+  for (const k of c.psel) m.fill(1, c.secs[k].i0, c.secs[k].i1);
+  return m;
+}
+let pMap = null;
+function renderPolarSel(c) {
+  const secs = c.secs, sel = c.psel;
+  $('#psel-list').innerHTML = secs.map((s, k) => `<button class="btn sm ${sel.has(k) ? 'active' : ''}" data-s="${k}"><span class="pill ${s.course}">${s.name}</span>${fmt.time(c.A.P.t0 + s.s0 * 1000).slice(0, 5)} · ${s.dur < 90 ? Math.round(s.dur) + ' s' : fmt.dur(s.dur)}</button>`).join('') || '<span class="muted">Keine Abschnitte erkannt</span>';
+  const tot = [...sel].reduce((a, k) => a + secs[k].dur, 0);
+  $('#psel-info').textContent = sel.size ? `${sel.size} Abschnitt(e) gewählt · ${fmt.dur(tot)}` : 'Ganze Session – Abschnitt auf der Karte antippen, um ihn auszuwählen';
+  $$('#psel-quick button[data-q]').forEach((b) => b.classList.toggle('active', b.dataset.q === 'all' && !sel.size));
+  $$('#psel-mode button').forEach((b) => b.classList.toggle('active', b.dataset.m === (state.pselMode || 'sec')));
+  if (!pMap) pMap = new MapView($('#polar-map'), { onPick: ({ index }) => polarPick(index) });
+  const fresh = pMap._A !== c.A; pMap._A = c.A;
+  const base = { A: c.A, colorKey: 'speed', widthKey: 'none', baseWidth: 3 };
+  pMap.show(sel.size ? [{ ...base, colorKey: 'none', fixedColor: '#b4bdca', alpha: 0.55 }, ...[...sel].map((k) => ({ ...base, baseWidth: 4, i0: secs[k].i0, i1: Math.min(secs[k].i1, c.A.P.n - 1) }))] : [base], { fit: fresh }); // ohne Manöver-Punkte: Antippen trifft den Track
+  pMap.invalidate();
+}
+function polarPick(i) {
+  const c = state.cur; if (!c?.secs) return;
+  const k = c.secs.findIndex((s) => i >= s.i0 && i < s.i1);
+  if (k < 0) return toast('Hier liegt kein Abschnitt (Manöver/Tonne) – etwas daneben antippen');
+  c.psel.has(k) ? c.psel.delete(k) : c.psel.add(k);
+  renderPolar();
+}
 function renderPolar() {
-  const A = state.cur.A, S = A.summary;
-  $('#polar-sub').textContent = `${state.cur.rec.name} · Wind ${n1(S.twd, 0)}° (${S.windSource})${Number.isFinite(S.tws) ? ' · ' + n1(S.tws) + ' kn' : ''}`;
+  const c = state.cur, A = c.A, S = A.summary, secs = polarSections(c), mask = polarMask(c);
+  const sub = mask ? subsetStats(A, mask) : { stats: A.stats, polar: A.polar };
+  const chosen = [...c.psel].sort((a, b) => a - b).map((k) => secs[k]);
+  const kinds = new Set(chosen.map((s) => s.course));
+  if (chosen.length && !kinds.has(state.scatterCourse) && (kinds.has('up') || kinds.has('down'))) state.scatterCourse = kinds.has('up') ? 'up' : 'down';
+  $('#polar-sub').textContent = `${c.rec.name} · ${chosen.length ? chosen.map((s) => s.name).join(' + ') : 'ganze Session'} · Wind ${n1(S.twd, 0)}° (${S.windSource})${Number.isFinite(S.tws) ? ' · ' + n1(S.tws) + ' kn' : ''}`;
+  renderPolarSel(c);
   requestAnimationFrame(() => {
-    charts.polar($('#polar-canvas'), A, { colorBy: 'heel' });
-    charts.heelScatter($('#scatter-canvas'), A, { course: state.scatterCourse });
+    charts.polar($('#polar-canvas'), A, { colorBy: 'heel', polar: sub.polar });
+    charts.heelScatter($('#scatter-canvas'), A, { course: state.scatterCourse, mask });
   });
+  const stats = sub.stats;
   $$('#scatter-seg button').forEach((b) => b.classList.toggle('active', b.dataset.c === state.scatterCourse));
   const rows = [['up_stb', 'Am Wind', 'Stb'], ['up_bb', 'Am Wind', 'Bb'], ['reach_stb', 'Raum', 'Stb'], ['reach_bb', 'Raum', 'Bb'], ['down_stb', 'Vorwind', 'Stb'], ['down_bb', 'Vorwind', 'Bb']];
   $('#course-table').innerHTML = `<thead><tr><th>Kurs</th><th>Bug</th><th>Zeit</th><th>Ø Speed</th><th>Speed P90</th><th>Ø VMG</th><th>TWA</th><th>Ø Krängung</th><th>Krängung ±</th><th>Speed ±</th></tr></thead><tbody>${
-    rows.filter(([k]) => A.stats[k]).map(([k, c, s]) => { const g = A.stats[k]; return `<tr><td>${c}</td><td>${s}</td><td>${fmt.dur(g.time)}</td><td class="c-speed">${n1(g.speed, 2)} kn</td><td>${n1(g.speedP90)} kn</td><td class="c-vmg">${c === 'Raum' ? '–' : n1(g.vmg, 2) + ' kn'}</td><td>${n1(g.twa, 0)}°</td><td class="c-heel">${n1(g.heel)}°</td><td>${n1(g.heelStd)}°</td><td>${n1(g.speedStd, 2)} kn</td></tr>`; }).join('')}</tbody>`;
+    rows.filter(([k]) => stats[k]).map(([k, c, s]) => { const g = stats[k]; return `<tr><td>${c}</td><td>${s}</td><td>${fmt.dur(g.time)}</td><td class="c-speed">${n1(g.speed, 2)} kn</td><td>${n1(g.speedP90)} kn</td><td class="c-vmg">${c === 'Raum' ? '–' : n1(g.vmg, 2) + ' kn'}</td><td>${n1(g.twa, 0)}°</td><td class="c-heel">${n1(g.heel)}°</td><td>${n1(g.heelStd)}°</td><td>${n1(g.speedStd, 2)} kn</td></tr>`; }).join('')}</tbody>`;
 }
 
 // ---------- Belastung (Garmin / Brustgurt) ----------
@@ -793,10 +838,24 @@ function bind() {
     if (act) { if (act !== 'cmp' || e.target.tagName === 'INPUT') sessionAction(card.dataset.id, act, e.target); return; }
     openSession(card.dataset.id);
   };
+  // Backup: auf iPad/Mac über das Teilen-Menü (Dateien/iCloud Drive, AirDrop), sonst Download
+  const download = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
   $('#backup-btn').onclick = async () => {
-    const blob = await exportBackup(); const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = `vakaros-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000); toast('Backup erstellt – am besten in iCloud Drive sichern');
+    busy(true, 'Backup wird erstellt …'); let blob;
+    try { blob = await exportBackup(); } catch (e) { busy(false); return toast('Backup fehlgeschlagen: ' + e.message, 6000); }
+    busy(false);
+    const name = `vakaros-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    let file = null; try { file = new File([blob], name, { type: 'application/json' }); } catch { file = null; }
+    if (!file || !navigator.canShare?.({ files: [file] })) { download(blob, name); return toast('Backup erstellt – am besten in iCloud Drive sichern'); }
+    // Teilen muss direkt aus einem Antippen kommen → eigener Dialog mit „Teilen“-Knopf
+    const dlg = $('#share-dlg');
+    $('#share-info').textContent = `${name} · ${(blob.size / 1048576).toFixed(1).replace('.', ',')} MB · ${state.sessions.length} Sessions`;
+    $('#share-go').onclick = async () => {
+      try { await navigator.share({ files: [file], title: 'Vakaros-Analyse Backup' }); dlg.close(); toast('Backup geteilt'); }
+      catch (e) { if (e.name !== 'AbortError') { console.warn(e); toast('Teilen nicht möglich – bitte „Herunterladen“'); } }
+    };
+    $('#share-dl').onclick = () => { download(blob, name); dlg.close(); toast('Backup heruntergeladen'); };
+    dlg.showModal();
   };
   $('#backup-input').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { const n = await importBackup(await f.text()); toast(`${n} Sessions wiederhergestellt`); refreshSessions(); } catch (err) { toast(err.message); } e.target.value = ''; };
   $('#side-toggle').onclick = () => { $('#side').classList.toggle('collapsed'); mapView?.invalidate(); };
@@ -829,6 +888,15 @@ function bind() {
   };
   $('#fit-attach').onclick = () => { state.attachTarget = state.cur?.rec.id; $('#hr-input').click(); };
   $('#fit-body').onclick = (e) => { const tr = e.target.closest('tr[data-i]'); if (tr) { setView('map'); setCursor(+tr.dataset.i, 'map'); mapView.zoomTo(state.cur.A.track.lat[+tr.dataset.i], state.cur.A.track.lon[+tr.dataset.i], 15); } };
+  $('#psel-list').onclick = (e) => { const b = e.target.closest('button[data-s]'); const c = state.cur; if (!b || !c?.secs) return; const k = +b.dataset.s; c.psel.has(k) ? c.psel.delete(k) : c.psel.add(k); renderPolar(); };
+  $('#psel-quick').onclick = (e) => {
+    const md = e.target.closest('button[data-m]')?.dataset.m;
+    if (md) { state.pselMode = md; localStore('pselmode', md); return renderPolar(); }
+    const q = e.target.closest('button[data-q]')?.dataset.q, c = state.cur; if (!q || !c?.secs) return;
+    c.psel = new Set(q === 'all' ? [] : c.secs.map((s, k) => (s.course === q ? k : -1)).filter((k) => k >= 0));
+    if (q !== 'all' && !c.psel.size) toast(q === 'up' ? 'Keine Kreuz erkannt' : 'Kein Vorwind erkannt');
+    renderPolar();
+  };
   $('#scatter-seg').onclick = (e) => { if (e.target.dataset.c) { state.scatterCourse = e.target.dataset.c; renderPolar(); } };
   $('#compare-pick').onchange = (e) => { const id = e.target.dataset.id; if (!id) return; e.target.checked ? state.compare.add(id) : state.compare.delete(id); localStore('compare', JSON.stringify([...state.compare])); renderSessions(); renderCompare(); };
   $('#theme-btn').onclick = () => { const r = document.documentElement; const t = r.dataset.theme === 'light' ? 'dark' : 'light'; r.dataset.theme = t; localStore('theme', t); setView(state.view, false); };

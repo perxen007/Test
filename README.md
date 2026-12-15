@@ -9,7 +9,7 @@ Es wird **kein Apple-Entwickler-Account** benötigt, und es gibt keinen Server: 
 - **Import**: `.vkx` (Originaldatei vom Atlas, Format v1.4) und `.csv` (Export aus Vakaros Connect).
   Mac: per Drag & Drop oder Dateiauswahl. iPad: über die Dateien-App bzw. iCloud Drive.
 - **Archiv**: Sessions werden lokal gespeichert (IndexedDB, mit Originaldatei) und lassen sich mit Name, Boot, Revier,
-  Tags und Notizen versehen. Ein **Backup** sichert alles als JSON-Datei, z. B. nach iCloud Drive, und überträgt es auf ein anderes Gerät.
+  Tags und Notizen versehen. Ein **Backup** sichert alles als JSON-Datei; auf iPad/Mac über das Teilen-Menü direkt in die Dateien-App (iCloud Drive) oder per AirDrop aufs andere Gerät.
 - **Wind**:
   - **Auto-Kalibrierung**: Eine Basisrichtung kommt aus der Kursverteilung beider Bugs und der Krängungsrichtung.
     Verfeinert wird sie über die Winkelhalbierende vor und nach jeder Wende bzw. Halse, so folgt sie Winddrehern über die Zeit.
@@ -31,6 +31,7 @@ Es wird **kein Apple-Entwickler-Account** benötigt, und es gibt keinen Server: 
   - **Steckbrief**: alle Manöver ausgerichtet auf „Bug durch den Wind“, mit Median-Kurve.
 - **Polar & Krängung**:
   - Aktueller Polar: Speed über Windwinkel, 90.-Perzentil-Kurve, Ziel-VMG und Ziel-Windwinkel.
+  - Abschnitte (Kreuz 1, Vorwind 1, …) auf einer Karte oder in der Liste wählen und kombinieren; Polar, Krängung und Tabelle beziehen sich dann nur darauf.
   - Streudiagramm Krängung ↔ Speed je Bug, Tabelle nach Kurs und Bugseite.
   - Vorschlag für den Krängungs-Nullpunkt, falls der Sensor schief montiert ist.
 - **Garmin-Uhr / Brustgurt** (`.fit`, `.zip` aus Garmin Connect „Original exportieren“, `.tcx`, `.gpx`, Puls-CSV):
