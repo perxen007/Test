@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#0b1220">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="Vakaros">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -27,6 +27,7 @@
     <button data-view="polar" data-needs="session">🎯 <span>Polar &amp; Krängung</span></button>
     <button data-view="fitness" data-needs="session">❤️ <span>Belastung</span></button>
     <button data-view="compare">⚖️ <span>Vergleich</span></button>
+    <button data-view="help" title="Anleitung">❓ <span>Anleitung</span></button>
   </nav>
   <div class="top-right">
     <span id="current-label" class="current-label"></span>
@@ -154,6 +155,150 @@
       <div id="compare-body"></div>
     </div>
   </section>
+  <!-- ============ ANLEITUNG ============ -->
+  <section id="view-help" class="view">
+    <div class="page help">
+      <h1>Anleitung</h1>
+      <p class="lead">Vakaros Analyse wertet die Daten deines Vakaros Atlas aus – auf Wunsch zusammen mit Puls und GPS deiner Garmin-Uhr.
+        Alles läuft im Browser, deine Dateien verlassen das Gerät nicht.</p>
+
+      <nav class="help-toc" aria-label="Inhalt">
+        <a href="#h-start">Schnellstart</a><a href="#h-import">Dateien importieren</a><a href="#h-sessions">Sessions</a>
+        <a href="#h-karte">Karte</a><a href="#h-wind">Wind</a><a href="#h-manoever">Manöver</a><a href="#h-polar">Polar &amp; Krängung</a>
+        <a href="#h-puls">Belastung (Puls)</a><a href="#h-vergleich">Vergleich</a><a href="#h-geraete">Mac &amp; iPad</a>
+        <a href="#h-begriffe">Begriffe</a><a href="#h-probleme">Probleme lösen</a>
+      </nav>
+
+      <h2 id="h-start">Schnellstart</h2>
+      <ol class="steps">
+        <li><b>Datei holen:</b> Session aus der Vakaros-Connect-App als <b>.vkx</b> (Originaldatei) oder <b>.csv</b> exportieren und z. B. in iCloud Drive / der Dateien-App ablegen.</li>
+        <li><b>Importieren:</b> Reiter <b>📁 Sessions</b> → <b>＋ Dateien importieren</b>. Am Mac kannst du Dateien auch einfach ins Fenster ziehen.</li>
+        <li><b>Ansehen:</b> Auf der Session-Karte <b>Öffnen</b> tippen. Du landest auf der <b>🗺️ Karte</b>, die anderen Reiter zeigen Manöver, Polar, Puls und Vergleich.</li>
+      </ol>
+      <p>Die .vkx-Datei ist am genauesten (inkl. Krängung, Trimm und ggf. Calypso-Wind). Mehrere Dateien auf einmal sind möglich – auch Vakaros- und Garmin-Dateien gemischt.</p>
+
+      <h2 id="h-import">Dateien importieren</h2>
+      <h3>Vakaros</h3>
+      <ul>
+        <li><b>.vkx</b> – Originaldatei des Atlas. Enthält Position, Speed, Kurs, Krängung, Trimm und – falls gekoppelt – Calypso-Winddaten.</li>
+        <li><b>.csv</b> – Export aus Vakaros Connect. Funktioniert genauso, enthält aber je nach Export weniger Daten.</li>
+      </ul>
+      <h3>Garmin-Uhr / Brustgurt</h3>
+      <ul>
+        <li>Am einfachsten über die Webseite <b>connect.garmin.com</b> (auch in Safari auf dem iPad): Aktivität öffnen → Zahnrad ⚙ → <b>„Original exportieren“</b> (ZIP mit .fit-Datei) oder „Als GPX exportieren“.</li>
+        <li>Erkannt werden <b>.fit</b>, <b>.zip</b>, <b>.tcx</b>, <b>.gpx</b> und Puls-CSV.</li>
+        <li>Die Datei wird <b>automatisch der Vakaros-Session zur selben Zeit</b> zugeordnet – egal, was zuerst importiert wird.</li>
+        <li>Weicht die Uhrzeit der Uhr ab (z. B. falsche Zeitzone), gleicht die App das automatisch aus, sofern die Uhr GPS aufgezeichnet hat.</li>
+        <li>Gibt es keine passende Vakaros-Session, wird aus dem Uhr-GPS eine eigene Session (ohne Krängung). Später kannst du sie über <b>Bearbeiten → „Mit Vakaros-Session verbinden“</b> anhängen.</li>
+        <li>Mehrere Personen (z. B. Steuermann und Vorschoter) können je eine Datei an dieselbe Session hängen.</li>
+      </ul>
+      <p class="tip">💡 Stelle an der Garmin-Uhr <b>Datenaufzeichnung: „Jede Sekunde“</b> ein (statt „Intelligent“). Sonst speichert die Uhr nur alle 3–8 s einen Punkt und Manöver werden ungenau.</p>
+
+      <h2 id="h-sessions">Sessions verwalten</h2>
+      <ul>
+        <li><b>Öffnen</b> – Session analysieren.</li>
+        <li><b>Bearbeiten</b> – Name, Boot/Segler, Revier, Tags und Notizen. Bei Puls-Dateien außerdem Person/Rolle, <b>HFmax</b> und Zeitversatz.</li>
+        <li><b>❤️ Puls</b> – Garmin-/Pulsdatei gezielt an genau diese Session hängen.</li>
+        <li><b>Vergleich</b> – Haken setzen, um die Session im Reiter ⚖️ Vergleich zu zeigen.</li>
+        <li><b>🗑</b> – Session löschen (mit Rückfrage).</li>
+        <li><b>Suchen</b> – nach Name, Boot, Revier oder Tag filtern.</li>
+        <li><b>⤓ Backup sichern / ⤒ Backup laden</b> – alle Sessions inkl. Originaldateien als eine Datei sichern bzw. wiederherstellen. So überträgst du Daten zwischen Mac und iPad.</li>
+      </ul>
+
+      <h2 id="h-karte">Karte</h2>
+      <ul>
+        <li><b>Farbe</b> des Tracks: Speed, VMG, VMG % Ziel, Krängung, Windwinkel oder Puls. <b>Breite</b>: konstant, Krängung, Speed oder Puls. So siehst du zwei Größen gleichzeitig, z. B. Farbe = Speed und Breite = Krängung.</li>
+        <li><b>Punkte</b> auf dem Track: gelb = Wende, rot = Halse, grau = Rundung. Antippen zeigt das Manöver.</li>
+        <li><b>Ladder-Linien</b> – Linien quer zum Wind; zeigen, wer in Windrichtung vorne ist.</li>
+        <li><b>Karte antippen</b> – springt zum nächsten Track-Punkt; Werte stehen über der Zeitleiste.</li>
+        <li><b>Zeitleiste</b> unten: Speed, VMG, Krängung, Windrichtung (und Puls). Bereich mit dem Finger / der Maus <b>aufziehen = Zoom</b>, <b>Doppelklick = alles</b>.</li>
+        <li><b>▶ Wiedergabe</b> – fährt den Track in 5- bis 60-facher Geschwindigkeit ab.</li>
+        <li><b>Ganze Session / 🔗 Kartenausschnitt</b> – im Modus Kartenausschnitt zeigt die Zeitleiste nur die Zeit, in der das Boot im sichtbaren Kartenausschnitt ist (Zeiten außerhalb grau). Umgekehrt zoomt die Karte auf einen in der Zeitleiste aufgezogenen Bereich, der übrige Track wird blass.</li>
+        <li><b>⟨</b> am Rand klappt die Seitenleiste ein, damit die Karte größer wird.</li>
+      </ul>
+
+      <h2 id="h-wind">Wind &amp; Kalibrierung</h2>
+      <p>Für VMG, Windwinkel und Manöver braucht die App die wahre Windrichtung (TWD). Im Seitenmenü der Karte unter <b>Wind &amp; Kalibrierung</b>:</p>
+      <ul>
+        <li><b>Auto-Kalibrierung</b> (Standard) – schätzt den Wind aus deinen Kursen und der Krängung und verfeinert ihn an jedem Manöver (Mitte zwischen den Kursen vor und nach der Wende). Folgt so auch Winddrehern.</li>
+        <li><b>Manuell</b> – Windrichtung selbst eintragen, z. B. vom Startschiff.</li>
+        <li><b>Calypso</b> – nutzt den gemessenen Wind, wenn ein Calypso-Windmesser am Atlas gekoppelt war.</li>
+        <li><b>Ohne Krängung</b> (nur Uhr-Daten) ist die Schätzung unsicherer. Die App bietet dann Alternativen zum Antippen an – wähle die, die zu deiner Erinnerung passt.</li>
+        <li><b>Windstärke</b> – manuell eintragen, damit Sessions später vergleichbar sind.</li>
+        <li><b>Krängungs-Nullpunkt</b> – gleicht einen schief montierten Atlas aus. Der Vorschlag ist das Mittel der Am-Wind-Krängung beider Bugs.</li>
+        <li><b>Verlust-Fenster</b> – Zeitraum vor/nach dem Manöver, über den die verlorenen Meter berechnet werden (Standard −10 s … +20 s).</li>
+      </ul>
+
+      <h2 id="h-manoever">Manöver</h2>
+      <ul>
+        <li>Oben wählen: <b>Wenden</b>, <b>Halsen</b> oder <b>Alle</b>; optional inkl. Rundungen.</li>
+        <li><b>Kurven</b> für Speed, VMG, Krängung, Drehung (und Puls): alle Manöver übereinandergelegt, <b>0 s = Bug durch den Wind</b>. Dünn = einzelne Manöver, dick = Median, weiß = ausgewählt.</li>
+        <li><b>Tabelle</b> – Spaltenkopf antippen sortiert, Zeile antippen wählt das Manöver aus.</li>
+      </ul>
+      <p>Die wichtigsten Kennzahlen:</p>
+      <ul>
+        <li><b>Verlorene Meter</b> – wie viel Raum in Windrichtung du im Verlust-Fenster gegenüber deinem Soll-VMG verlierst. Kleiner ist besser, negativ = besser als dein Durchschnitt.</li>
+        <li><b>Wendewinkel</b> – Kursänderung von Am-Wind-Kurs zu Am-Wind-Kurs.</li>
+        <li><b>Speed-Minimum</b> und <b>t90</b> – tiefster Speed und Zeit, bis wieder 90 % des Speeds vor dem Manöver erreicht sind.</li>
+        <li><b>Überschießen</b> – wie weit die Krängung nach der Wende über den stabilen Wert hinausgeht.</li>
+      </ul>
+
+      <h2 id="h-polar">Polar &amp; Krängung</h2>
+      <ul>
+        <li><b>Aktueller Polar</b> – dein Speed über dem Windwinkel aus dieser Session; Farbe = Krängung, Linie = 90. Perzentil (dein gutes Niveau), grün = Ziel-VMG (bester Winkel am Wind und vor dem Wind).</li>
+        <li><b>Krängung ↔ Speed</b> – bei welcher Krängung du am schnellsten bist, getrennt nach Bug (grün = Steuerbord, rot = Backbord).</li>
+        <li><b>Kurse &amp; Bugseiten</b> – Speed, VMG und Krängung je Kurs und Bug in Zahlen.</li>
+      </ul>
+
+      <h2 id="h-puls">Belastung (Puls)</h2>
+      <ul>
+        <li>Erscheint, sobald eine Garmin-/Pulsdatei an der Session hängt.</li>
+        <li><b>Ø Puls, am Wind / vor dem Wind, Anstieg je Wende/Halse</b>, Pulszonen Z1–Z5, <b>TRIMP</b> (Trainingsbelastung) und <b>Ermüdung</b> (Puls am Wind im letzten vs. ersten Drittel).</li>
+        <li>Die Zonen hängen von der <b>HFmax</b> ab. Ohne Angabe nimmt die App den höchsten gemessenen Wert – trage deinen echten Wert unter <b>Bearbeiten</b> ein.</li>
+        <li>Mit Brustgurt kommt der Puls automatisch vom Gurt (genauer als am Handgelenk).</li>
+        <li><b>Zeitversatz</b> nur nötig, wenn die Uhrzeit nicht stimmt: positiver Wert = Uhr geht nach.</li>
+      </ul>
+
+      <h2 id="h-vergleich">Vergleich</h2>
+      <ul>
+        <li>Sessions per Haken <b>Vergleich</b> auswählen (auf der Session-Karte oder oben im Reiter Vergleich).</li>
+        <li><b>Zeitgleich</b> (mehrere Boote, gleiches Training): gemeinsame Karte, Abstand in Windrichtung über die Zeit, Manöver nebeneinander.</li>
+        <li><b>Verschiedene Tage</b>: Kennzahlen im Verlauf – Speed, VMG, Wendeverlust, Puls.</li>
+        <li>Jedes Boot braucht seine eigene Vakaros-Datei.</li>
+      </ul>
+
+      <h2 id="h-geraete">Mac &amp; iPad</h2>
+      <ul>
+        <li><b>Als App installieren:</b> iPad – in Safari Teilen-Symbol → „Zum Home-Bildschirm“. Mac – in Safari „Ablage“ → „Zum Dock hinzufügen“. Danach läuft die App im Vollbild und auch offline.</li>
+        <li><b>Daten pro Gerät:</b> Jedes Gerät speichert seine Sessions selbst. Zum Übertragen: Backup sichern → per AirDrop/iCloud aufs andere Gerät → Backup laden.</li>
+        <li><b>☀︎</b> oben rechts schaltet zwischen dunkel und hell (hell ist draußen in der Sonne besser lesbar).</li>
+        <li><b>Updates</b> kommen automatisch. Falls eine Neuerung fehlt: App schließen und neu öffnen (eventuell zweimal).</li>
+      </ul>
+
+      <h2 id="h-begriffe">Begriffe</h2>
+      <dl class="gloss">
+        <dt>SOG</dt><dd>Speed über Grund (GPS), in Knoten.</dd>
+        <dt>TWD</dt><dd>Wahre Windrichtung – woher der Wind kommt.</dd>
+        <dt>TWA</dt><dd>Wahrer Windwinkel zum Boot. 0° = genau gegen den Wind, 180° = platt vor dem Wind.</dd>
+        <dt>VMG</dt><dd>Velocity Made Good – Geschwindigkeit in Windrichtung (am Wind) bzw. mit dem Wind (vor dem Wind). Das, was auf einem Up-and-Down-Kurs zählt.</dd>
+        <dt>Ziel-VMG</dt><dd>Dein gutes Niveau aus dieser Session (die besten 20 %). „VMG % Ziel“ zeigt, wie nah du jeweils dran bist.</dd>
+        <dt>Krängung</dt><dd>Seitliche Neigung des Boots. Negativ = Steuerbordbug, positiv = Backbordbug.</dd>
+        <dt>HFmax</dt><dd>Maximale Herzfrequenz – Grundlage der Pulszonen.</dd>
+        <dt>TRIMP</dt><dd>Trainingsbelastung aus Dauer und Pulshöhe.</dd>
+      </dl>
+
+      <h2 id="h-probleme">Probleme lösen</h2>
+      <ul>
+        <li><b>Garmin-Datei landet als eigene Session:</b> Es gab keine zeitgleiche Vakaros-Session. Vakaros-Datei importieren (die Uhr-Session wird dann übernommen) oder Uhr-Session → Bearbeiten → „Mit Vakaros-Session verbinden“.</li>
+        <li><b>Windrichtung offensichtlich falsch:</b> Unter Wind &amp; Kalibrierung eine Alternative wählen oder den Wind manuell eintragen.</li>
+        <li><b>Keine Manöver erkannt:</b> Bei Uhr-Daten die Aufzeichnung auf „Jede Sekunde“ stellen.</li>
+        <li><b>Krängung dauerhaft schief:</b> Vorschlag beim Krängungs-Nullpunkt übernehmen.</li>
+        <li><b>Karte ohne Seekarte:</b> Die Kartenkacheln brauchen Internet; bereits angesehene Gebiete bleiben offline verfügbar.</li>
+      </ul>
+      <p class="muted small" style="margin-top:28px">Alle Daten bleiben lokal auf diesem Gerät. Kartendaten © OpenStreetMap-Mitwirkende.</p>
+    </div>
+  </section>
+
 </main>
 
 <dialog id="edit-dlg">
