@@ -863,7 +863,7 @@ function renderTopFlop(list, sorted) {
 }
 
 // ---------- Video ----------
-let vMap = null, vtl = null, vRaf = null, vUrl = null, vCur = null, vLastTl = 0;
+let vMap = null, vtl = null, vRaf = null, vUrl = null, vCur = null, vLastTl = 0, vBase = null, vLastTrack = { i: -1, t: 0 };
 const videoMem = new Map(); // nicht dauerhaft gespeicherte Videos (Speicher voll): nur bis zum Schließen der App
 const vEl = () => $('#video-el');
 const vTime = (v, sec) => v.start + (v.offsetSec || 0) * 1000 + sec * 1000;
@@ -918,7 +918,9 @@ async function renderVideo() {
   $('#video-select').innerHTML = vids.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} · ${fmt.time(vTime(v, 0)).slice(0, 5)} · ${fmt.dur(v.duration)}</option>`).join('');
   if (!vMap) vMap = new MapView($('#video-map'), { onPick: ({ index, maneuver }) => videoPick(maneuver ? maneuver.idx : index) });
   const fresh = vMap._A !== A; vMap._A = A;
-  vMap.show([{ A, colorKey: state.color, widthKey: 'none', baseWidth: 3 }], { fit: fresh, maneuvers: A.maneuvers });
+  vBase = { A, colorKey: state.color, widthKey: 'none', baseWidth: 3 };
+  vMap.show([vBase], { fit: fresh, maneuvers: A.maneuvers }); // berechnet vBase.colorRange
+  vLastTrack = { i: -1, t: 0 };
   vMap.invalidate();
   if (!vtl || vtl._A !== A) {
     charts.destroy(vtl);
@@ -957,13 +959,26 @@ function onVideoTime() {
   const v = vCur, c = state.cur, el = vEl(); if (!v || !c || !vMap) return;
   const T = vTime(v, el.currentTime || 0), t = c.A.track.t, A = c.A, P = A.P;
   const hud = $('#video-hud');
-  if (T < t[0] || T > t[t.length - 1]) { hud.innerHTML = `<b>${fmt.time(T)}</b><br><span style="opacity:.8">außerhalb der Session</span>`; return; }
+  if (T < t[0] || T > t[t.length - 1]) { videoTrackUntil(T < t[0] ? 0 : P.n - 1, true); hud.innerHTML = `<b>${fmt.time(T)}</b><br><span style="opacity:.8">außerhalb der Session</span>`; return; }
   const i = Math.min(P.n - 1, lowerBound(t, T));
+  videoTrackUntil(i, el.paused);
   vMap.setCursor([{ lat: A.track.lat[i], lon: A.track.lon[i], hdg: P.hdg[i], color: '#ffffff' }]);
   if (!el.paused) vMap.panTo(A.track.lat[i], A.track.lon[i]);
   const now = performance.now(); if (now - vLastTl > 150 && !state.vSync) { vLastTl = now; charts.setTimelineCursor(vtl, i); }
   const twa = A.twa[i];
   hud.innerHTML = `<b>${fmt.time(T)}</b><br><span class="big">${n1(P.sog[i])}</span> kn · VMG ${n1(Math.abs(A.vmg[i]))}<br>${hasHeel(c) ? `Krängung ${n1(Math.abs(P.heel[i]), 0)}° · ` : ''}TWA ${n1(Math.abs(twa), 0)}° ${twa < 0 ? 'Stb' : 'Bb'}${A.bio.map((b) => `<br>❤️ ${esc(b.label)} ${n1(b.hr[i], 0)}`).join('')}`;
+}
+// Track bis zum Video-Zeitpunkt bunt, die Zukunft blass grau (beim Abspielen max. ~8× pro Sekunde neu zeichnen)
+function videoTrackUntil(i, now = false) {
+  if (!vMap || !vBase) return;
+  const t = performance.now();
+  if (i === vLastTrack.i || (!now && t - vLastTrack.t < 120)) return;
+  vLastTrack = { i, t };
+  const n = vBase.A.P.n;
+  vMap.setTrackList([
+    { ...vBase, colorKey: 'none', fixedColor: '#9aa5b5', alpha: 0.3, baseWidth: 2.5, i0: Math.min(i, n - 1), i1: n - 1 },
+    { ...vBase, i0: 0, i1: i },
+  ]);
 }
 function videoLoop() { onVideoTime(); vRaf = requestAnimationFrame(videoLoop); }
 function stopVideoLoop() { if (vRaf) { cancelAnimationFrame(vRaf); vRaf = null; } }

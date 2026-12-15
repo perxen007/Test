@@ -123,6 +123,8 @@ export class MapView {
     const ts = this.tracks || [], w = this.window;
     this.track.setTracks(w && ts.length === 1 ? [{ ...ts[0], alpha: 0.18 }, { ...ts[0], i0: w[0], i1: w[1] }] : ts);
   }
+  // nur die Track-Linien neu setzen (schnell, Marker bleiben) – z. B. beim Video-Abspielen
+  setTrackList(tracks) { this.tracks = tracks; this._drawTracks(); }
   // Index-Bereich auf die Karte zoomen
   fitRange(A, i0, i1) {
     const b = L.latLngBounds([]), st = Math.max(1, Math.floor((i1 - i0) / 400));
