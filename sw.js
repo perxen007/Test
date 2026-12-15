@@ -1,5 +1,5 @@
 // Service Worker: App offline verfügbar machen, Kartenkacheln beim Ansehen zwischenspeichern.
-const VERSION = 'va-v10';
+const VERSION = 'va-v11';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/analysis.js', 'js/parsers.js', 'js/db.js', 'js/map.js', 'js/charts.js', 'js/fitness.js', 'js/bio.js', 'js/video.js', 'js/speedtest.js',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/uplot/uPlot.iife.min.js', 'vendor/uplot/uPlot.min.css',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png'];
@@ -26,6 +26,14 @@ self.addEventListener('fetch', (e) => {
   }
   if (url.origin === location.origin) {
     // App: Netz zuerst (immer aktuelle Version), offline aus dem Cache
-    e.respondWith(fetch(e.request).then((res) => { const cp = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, cp)); return res; }).catch(() => caches.match(e.request, { ignoreSearch: true })));
+    // Netz zuerst, aber bei schwachem Netz nach 3 s die gespeicherte Version nehmen; Fehlerseiten nicht speichern
+    const cached = () => caches.match(e.request, { ignoreSearch: true });
+    const net = fetch(e.request).then((res) => { if (res.ok) { const cp = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, cp)); } return res; });
+    e.respondWith(new Promise((resolve) => {
+      let done = false; const finish = (r) => { if (!done && r) { done = true; resolve(r); } };
+      const timer = setTimeout(() => cached().then(finish), 3000);
+      net.then((res) => { clearTimeout(timer); if (res.ok) return finish(res); return cached().then((hit) => finish(hit || res)); })
+        .catch(() => { clearTimeout(timer); cached().then((hit) => finish(hit || Response.error())); });
+    }));
   }
 });

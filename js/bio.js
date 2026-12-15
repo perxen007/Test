@@ -40,8 +40,8 @@ export function analyzeBio(A, sources) {
   const P = A.P, out = [];
   sources.forEach((src, k) => {
     const H = align(P, src.f, src.offsetSec);
-    let nValid = 0, maxH = 0; const vals = [];
-    for (let i = 0; i < P.n; i++) if (Number.isFinite(H[i])) { nValid++; vals.push(H[i]); if (H[i] > maxH) maxH = H[i]; }
+    let nValid = 0, maxH = 0, minH = Infinity; const vals = [];
+    for (let i = 0; i < P.n; i++) if (Number.isFinite(H[i])) { nValid++; vals.push(H[i]); if (H[i] > maxH) maxH = H[i]; if (H[i] < minH) minH = H[i]; }
     const base = { id: src.id, label: src.label, device: src.f.device, color: PERSON_COLORS[k % PERSON_COLORS.length], hr: H, coverage: nValid / P.n };
     if (nValid < 30) { out.push({ ...base, empty: true }); return; }
     const hfmax = src.hfmax || Math.round(maxH), hfmaxEstimated = !src.hfmax;
@@ -61,13 +61,13 @@ export function analyzeBio(A, sources) {
       const at = Math.abs(A.twa[i]), c = at < A.settings.upwindMax ? 'up' : at > A.settings.downwindMin ? 'down' : 'reach', sd = A.twa[i] < 0 ? 'stb' : 'bb';
       for (const key of [`${c}_${sd}`, `${c}_all`]) (groups[key] ||= []).push(H[i]);
     }
-    const course = {}; for (const [key, v] of Object.entries(groups)) course[key] = { hr: mean(v), max: Math.max(...v), n: v.length };
+    const course = {}; for (const [key, v] of Object.entries(groups)) course[key] = { hr: mean(v), max: v.reduce((a, x) => (x > a ? x : a), -Infinity), n: v.length }; // ohne Spread: Safari begrenzt die Argumentanzahl
     // Manöver: Puls vorher, Spitze danach, Anstieg + Kurve
     const mans = A.maneuvers.map((m) => {
       const win = (a, b) => { const i0 = lowerBound(P.s, m.s + a), i1 = lowerBound(P.s, m.s + b); const v = []; for (let i = i0; i < i1; i++) if (Number.isFinite(H[i])) v.push(H[i]); return v; };
       const pre = win(-15, -3), post = win(0, 30);
       const curve = []; for (let t = -15; t <= 30; t += 0.5) { const i = Math.min(P.n - 1, lowerBound(P.s, m.s + t)); curve.push(Number.isFinite(H[i]) && Math.abs(P.s[i] - m.s - t) < 1.5 ? H[i] : null); }
-      const hrPre = pre.length ? mean(pre) : NaN, hrPeak = post.length ? Math.max(...post) : NaN;
+      const hrPre = pre.length ? mean(pre) : NaN, hrPeak = post.length ? post.reduce((a, x) => (x > a ? x : a), -Infinity) : NaN;
       return { hrPre, hrPeak, dHr: hrPeak - hrPre, curve };
     });
     // Schläge
@@ -80,7 +80,7 @@ export function analyzeBio(A, sources) {
     const third = Math.floor(upIdx.length / 3);
     const drift = third > 30 ? mean(upIdx.slice(-third).map((i) => H[i])) - mean(upIdx.slice(0, third).map((i) => H[i])) : NaN;
     out.push({
-      ...base, avg: mean(vals), max: maxH, min: Math.min(...vals), hfmax, hfmaxEstimated, zones, trimp, trimpPerHour: durH ? trimp / durH : NaN,
+      ...base, avg: mean(vals), max: maxH, min: minH, hfmax, hfmaxEstimated, zones, trimp, trimpPerHour: durH ? trimp / durH : NaN,
       highShare: (zones[3] + zones[4]) / (zones.reduce((a, b) => a + b, 0) || 1),
       course, mans, legs, pts, drift, rmssd: rmssd(src.f.rr), hasStrap: !!src.f.hasStrap,
       tackDhr: median(mans.filter((_, j) => A.maneuvers[j].type === 'tack' && !A.maneuvers[j].rounding).map((x) => x.dHr)),

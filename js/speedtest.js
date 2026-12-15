@@ -65,18 +65,20 @@ export function speedTest(a, b, { maxDist = 400, minDur = 60, manWin = [-12, 25]
   const out = [];
   for (const g of segs) {
     const dur = (S[g.k1].T - S[g.k0].T) / 1000; if (dur < minDur) continue;
-    const part = S.slice(g.k0, g.k1 + 1).filter((s) => s.A && s.B);
+    const ks = []; for (let k = g.k0; k <= g.k1; k++) if (S[k].A && S[k].B) ks.push(k);
+    const part = ks.map((k) => S[k]);
     const W = circMean(part.flatMap((s) => [s.A.twd, s.B.twd])) * RAD;
     const C = circMean(part.flatMap((s) => [s.A.cog, s.B.cog])) * RAD;
     const up = [Math.sin(W), Math.cos(W)], fw = [Math.sin(C), Math.cos(C)];
     let n = [fw[1], -fw[0]]; if (n[0] * up[0] + n[1] * up[1] < 0) n = [-n[0], -n[1]]; // senkrecht zum Kurs, zur Luvseite
     const sgn = g.course === 'down' ? -1 : 1; // vor dem Wind zählt Raum nach Lee
     const tt = [], F = [], H = [], U = [];
-    for (const s of part) {
+    for (const k of ks) {
+      const s = S[k];
       const rx = s.B.x - s.A.x, ry = s.B.y - s.A.y;
       const f = rx * fw[0] + ry * fw[1], h = rx * n[0] + ry * n[1], u = sgn * (rx * up[0] + ry * up[1]);
       tt.push((s.T - part[0].T) / 1000); F.push(f); H.push(h); U.push(u);
-      const k = S.indexOf(s); fwd[k] = f; hgt[k] = h; vmg[k] = u;
+      fwd[k] = f; hgt[k] = h; vmg[k] = u;
     }
     const per = (ys) => slope(tt, ys) * 60;
     out.push({

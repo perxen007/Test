@@ -158,6 +158,8 @@ async function mergeWatchSession(watchId, targetId) {
       device: f.device, hasStrap: !!f.hasStrap, offsetSec: off, hfmax: self.hfmax ?? null, start: f.start, end: f.end });
     await db.update(rec.id, { extras });
   }
+  // Videos der Uhr-Session mitnehmen (sonst verschwinden sie und bleiben unsichtbar im Speicher)
+  if ((w.videos || []).length) await db.update(rec.id, { videos: [...((await db.get(rec.id)).videos || []), ...w.videos] });
   await db.remove(watchId); state.compare.delete(watchId); state.cache.delete(watchId); state.cache.delete(targetId);
   if (state.cur?.rec.id === watchId || state.cur?.rec.id === targetId) { state.cur = null; $('#current-label').textContent = ''; updateTabs(); }
   return `❤️ ${f.device} → „${rec.name}“ zusammengeführt`;
@@ -945,7 +947,8 @@ async function loadVideo(v) {
   $('#video-missing').hidden = !!blob;
   if (!blob) { el.removeAttribute('src'); el.load(); updateVideoInfo(); return; }
   vUrl = URL.createObjectURL(blob); el.src = vUrl; el.playbackRate = +$('#video-rate').value || 1;
-  el.addEventListener('loadedmetadata', () => { if (!v.duration && Number.isFinite(el.duration)) { v.duration = el.duration; saveVideos(); } applyPendingSeek(); onVideoTime(); updateVideoInfo(); }, { once: true });
+  el.addEventListener('loadedmetadata', () => { if (vCur !== v) return; // inzwischen anderes Video gewählt
+    if (!v.duration && Number.isFinite(el.duration)) { v.duration = el.duration; saveVideos(); } applyPendingSeek(); onVideoTime(); updateVideoInfo(); }, { once: true });
   updateVideoInfo();
 }
 

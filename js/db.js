@@ -18,7 +18,7 @@ function open() {
       // Videos getrennt speichern (groß, nicht im Backup)
       if (!db.objectStoreNames.contains(VIDEOS)) db.createObjectStore(VIDEOS, { keyPath: 'id' });
     };
-    req.onsuccess = () => { const db = req.result; db.onversionchange = () => db.close(); resolve(db); };
+    req.onsuccess = () => { const db = req.result; db.onversionchange = () => { db.close(); dbp = null; /* nächster Zugriff öffnet neu */ }; resolve(db); };
     req.onerror = () => reject(req.error);
   });
   return dbp;
