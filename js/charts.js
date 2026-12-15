@@ -21,10 +21,11 @@ function touchCursor(u, onMove) {
 
 // ---------- Zeitstrahl ----------
 const hhmm = (sec) => new Date(sec * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-const timeAxis = () => axis({ values: (u, splits) => splits.map(hhmm) });
+const hhmmss = (sec) => new Date(sec * 1000).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const timeAxis = () => axis({ values: (u, splits) => { const short = splits.length > 1 && splits[1] - splits[0] < 60; return splits.map(short ? hhmmss : hhmm); } });
 const xSeries = { value: (u, v) => v == null ? '–' : new Date(v * 1000).toLocaleTimeString('de-DE') };
 
-export function timeline(el, A, { onCursor, showTwd = true } = {}) {
+export function timeline(el, A, { onCursor, onRange, showTwd = true } = {}) {
   const P = A.P, step = Math.max(1, Math.round(1 / P.dt)); // 1 Hz reicht für die Übersicht
   const xs = [], sp = [], vm = [], he = [], tw = [];
   for (let i = 0; i < P.n; i += step) { xs.push((P.t0 + P.s[i] * 1000) / 1000); sp.push(P.sog[i]); vm.push(Math.abs(A.vmg[i])); he.push(P.heel[i]); tw.push(A.twd[i]); }
@@ -45,11 +46,30 @@ export function timeline(el, A, { onCursor, showTwd = true } = {}) {
     axes: [timeAxis(), axis({ label: 'kn', size: 40 }), axis({ scale: 'deg', side: 1, grid: { show: false }, size: 40, values: (u, v) => v.map((x) => x + '°') })],
     cursor: { drag: { x: true, y: false }, points: { size: 6 } },
     legend: { live: true },
-    hooks: { setCursor: [(u) => { const i = u.cursor.idx; if (i != null && onCursor) onCursor(Math.min(P.n - 1, i * step)); }] },
+    hooks: {
+      setCursor: [(u) => { const i = u.cursor.idx; if (i != null && onCursor) onCursor(Math.min(P.n - 1, i * step)); }],
+      setScale: [(u, key) => { if (key === 'x' && onRange && !(u._quietUntil > Date.now())) onRange(u.scales.x.min, u.scales.x.max); }],
+      draw: [(u) => { // Zeiten, in denen das Boot außerhalb des Kartenausschnitts ist, grau abdecken
+        if (!u._shade?.length) return;
+        const ctx = u.ctx; ctx.save(); ctx.fillStyle = css('--panel') + 'cc';
+        for (const [a, b] of u._shade) {
+          const x0 = Math.max(u.bbox.left, u.valToPos(a, 'x', true)), x1 = Math.min(u.bbox.left + u.bbox.width, u.valToPos(b, 'x', true));
+          if (x1 > x0) ctx.fillRect(x0, u.bbox.top, x1 - x0, u.bbox.height);
+        }
+        ctx.restore();
+      }],
+    },
   };
   const u = new uPlot(opts, data, el);
   u._step = step; autoResize(u, el); touchCursor(u);
   return u;
+}
+// Zeitbereich setzen, ohne onRange auszulösen (für die Kopplung Karte → Zeitleiste)
+export function setTimelineRange(u, min, max, shade = null) {
+  if (!u) return;
+  u._shade = shade; u._quietUntil = Date.now() + 250;
+  if (min == null) { min = u.data[0][0]; max = u.data[0][u.data[0].length - 1]; }
+  u.setScale('x', { min, max });
 }
 export function setTimelineCursor(u, idx) { if (!u) return; const i = Math.round(idx / u._step); const x = u.data[0][i]; if (x == null) return; u.setCursor({ left: u.valToPos(x, 'x'), top: 20 }); }
 

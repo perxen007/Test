@@ -200,3 +200,6 @@ fieldset.extra legend { font-size: 12px; padding: 0 4px; }
 .wind-alt { margin-top: 8px; padding: 8px; border-radius: 8px; background: var(--card2); font-size: 12px; }
 .wind-alt.warn { background: rgba(245,179,1,.14); }
 .dlg select { min-height: 44px; font-size: 16px; }
+.timeline-bar { flex-wrap: wrap; row-gap: 4px; }
+.timeline-bar .seg button { min-height: 36px; }
+@media (max-width: 1100px) { .sync-info { display: none; } }

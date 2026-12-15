@@ -20,6 +20,9 @@ Es wird **kein Apple-Entwickler-Account** benötigt, und es gibt keinen Server: 
   - Ladder-Linien quer zum Wind, Manöver-Marker, Windanzeige.
   - Zeitstrahl mit Speed, VMG, Krängung und Windrichtung, Wiedergabe in 5–60-facher Geschwindigkeit.
   - Karte und Zeitstrahl sind verknüpft: Ein Tipp auf die Karte springt zum Zeitpunkt.
+  - Button „🔗 Kartenausschnitt“: Der Zeitstrahl zeigt nur den Zeitraum des sichtbaren Kartenausschnitts
+    (Zeiten außerhalb grau). Umgekehrt zoomt die Karte auf einen im Zeitstrahl aufgezogenen Bereich,
+    der übrige Track wird blass. „Ganze Session“ schaltet zurück; Doppelklick im Zeitstrahl = alles.
 - **Manöver**: Erkennung über den Wechsel der Bugseite (Wahrer Windwinkel), getrennt nach Wende, Halse und Rundung bzw. Raum-Manöver.
   - **Verlorene Meter** = Soll-VMG × Zeitfenster − tatsächlicher Raumgewinn in Windrichtung. Berechnet wird gegen drei Referenzen:
     die Ø-VMG der Session, die Ziel-VMG (Bestwerte) und die VMG direkt vorher/nachher.

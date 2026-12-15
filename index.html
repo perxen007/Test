@@ -88,7 +88,10 @@
           <div class="timeline-bar">
             <button id="play-btn" class="icon-btn" title="Wiedergabe">▶</button>
             <select id="play-speed" title="Wiedergabe-Geschwindigkeit"><option value="5">5×</option><option value="10" selected>10×</option><option value="30">30×</option><option value="60">60×</option></select>
-            <span class="muted small">Ziehen = Zoom · Doppelklick = alles · Karte antippen = Zeitpunkt</span>
+            <div class="seg" id="sync-seg" title="Zeitleiste an den Kartenausschnitt koppeln">
+              <button data-s="0">Ganze Session</button><button data-s="1">🔗 Kartenausschnitt</button>
+            </div>
+            <span class="muted small sync-info" id="sync-info">Ziehen = Zoom · Doppelklick = alles · Karte antippen = Zeitpunkt</span>
             <span id="cursor-info" class="cursor-info"></span>
           </div>
           <div id="timeline" class="timeline"></div>

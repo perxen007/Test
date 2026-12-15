@@ -18,6 +18,7 @@ const state = {
   manFilter: 'tack', manRounding: false, scatterCourse: 'up', bioX: 'heel', attachTarget: null,
   compare: new Set(JSON.parse(localStore('compare') || '[]')),
   cache: new Map(),
+  sync: localStore('sync') === '1', // Zeitleiste an Kartenausschnitt gekoppelt
 };
 function localStore(k, v) { try { if (v === undefined) return localStorage.getItem('va_' + k); localStorage.setItem('va_' + k, v); } catch { return null; } }
 
@@ -332,6 +333,50 @@ let mapView = null, tl = null;
 function ensureMap() {
   if (mapView) return;
   mapView = new MapView($('#map'), { onPick: ({ index, maneuver }) => { if (maneuver) selectManeuver(maneuver); else setCursor(index, 'map'); } });
+  mapView.map.on('moveend', () => { if (!(mapQuietUntil > Date.now())) syncFromMap(); });
+}
+
+// ---------- Kopplung Karte ↔ Zeitleiste ----------
+let mapQuietUntil = 0;
+// Karte → Zeitleiste: Zeitraum, in dem das Boot im sichtbaren Ausschnitt ist; Zeiten außerhalb grau
+function syncFromMap() {
+  const c = state.cur; if (!state.sync || !c || !tl || !mapView || state.view !== 'map') return;
+  const A = c.A, n = A.P.n, b = mapView.map.getBounds(), st = Math.max(1, Math.round(1 / A.P.dt));
+  const lat = A.track.lat, lon = A.track.lon, t = A.track.t;
+  let first = -1, last = -1, out = null; const shade = [];
+  for (let i = 0; i < n; i += st) {
+    if (b.contains([lat[i], lon[i]])) {
+      if (first < 0) first = i;
+      if (out != null) { shade.push([t[out] / 1000, t[i] / 1000]); out = null; }
+      last = i;
+    } else if (first >= 0 && out == null) out = i;
+  }
+  if (first < 0) { charts.setTimelineRange(tl, null, null, null); mapView.setWindow([0, 0]); updateSyncInfo('Kein Track im Kartenausschnitt'); return; }
+  const pad = Math.max(5, (t[last] - t[first]) / 1000 * 0.02);
+  charts.setTimelineRange(tl, t[first] / 1000 - pad, t[last] / 1000 + pad, shade.filter(([a, z]) => z - a >= 3));
+  const whole = first <= st && last >= n - 1 - st;
+  mapView.setWindow(whole ? null : [first, last]);
+  updateSyncInfo(whole ? 'ganzer Track sichtbar' : `${fmt.time(t[first]).slice(0, 5)}–${fmt.time(t[last]).slice(0, 5)} im Ausschnitt`);
+}
+// Zeitleiste → Karte: aufgezogenen Zeitbereich auf der Karte zeigen
+function syncFromTimeline(min, max) {
+  const c = state.cur; if (!state.sync || !c || !mapView) return;
+  const A = c.A, t = A.track.t, n = A.P.n;
+  let i0 = lowerBound(t, min * 1000), i1 = lowerBound(t, max * 1000) - 1;
+  i0 = Math.max(0, Math.min(n - 1, i0)); i1 = Math.max(i0, Math.min(n - 1, i1));
+  const whole = i0 <= 1 && i1 >= n - 2;
+  tl._shade = null;
+  mapQuietUntil = Date.now() + 400;
+  mapView.fitRange(A, whole ? 0 : i0, whole ? n - 1 : i1);
+  mapView.setWindow(whole ? null : [i0, i1]);
+  updateSyncInfo(whole ? 'ganze Session' : `${fmt.time(t[i0]).slice(0, 5)}–${fmt.time(t[i1]).slice(0, 5)} auf der Karte`);
+}
+function updateSyncInfo(txt) { const el = $('#sync-info'); if (el) el.textContent = state.sync ? txt || '' : 'Ziehen = Zoom · Doppelklick = alles · Karte antippen = Zeitpunkt'; }
+function setSync(on) {
+  state.sync = on; localStore('sync', on ? '1' : '0');
+  $$('#sync-seg button').forEach((b) => b.classList.toggle('active', (b.dataset.s === '1') === on));
+  if (on) syncFromMap();
+  else { mapView?.setWindow(null); charts.setTimelineRange(tl, null, null, null); updateSyncInfo(); }
 }
 
 function renderAnalysis(fresh) {
@@ -373,10 +418,12 @@ function renderAnalysis(fresh) {
   renderLegs();
   if (fresh || !tl || tl._A !== A) {
     charts.destroy(tl);
-    tl = charts.timeline($('#timeline'), A, { onCursor: (i) => setCursor(i, 'timeline') });
+    tl = charts.timeline($('#timeline'), A, { onCursor: (i) => setCursor(i, 'timeline'), onRange: syncFromTimeline });
     tl._A = A;
   }
   setCursor(state.cursor, 'init');
+  $$('#sync-seg button').forEach((b) => b.classList.toggle('active', (b.dataset.s === '1') === state.sync));
+  if (state.sync) setTimeout(syncFromMap, 120); else { mapView.setWindow(null); updateSyncInfo(); }
 }
 
 function renderWindPanel() {
@@ -698,6 +745,7 @@ function bind() {
   $('#man-list').onclick = (e) => { const it = e.target.closest('.man-item'); if (it) selectManeuver(state.cur.A.maneuvers[+it.dataset.k]); };
   $('#legs').onclick = (e) => { const tr = e.target.closest('tr[data-i]'); if (tr) { const i = +tr.dataset.i; setCursor(i, 'map'); mapView.zoomTo(state.cur.A.track.lat[i], state.cur.A.track.lon[i], 15); } };
   $('#play-btn').onclick = togglePlay;
+  $('#sync-seg').onclick = (e) => { const s = e.target.closest('button')?.dataset.s; if (s) setSync(s === '1'); };
   $('#man-filter').onclick = (e) => { if (e.target.dataset.f) { state.manFilter = e.target.dataset.f; renderManeuvers(); } };
   $('#man-rounding').onchange = (e) => { state.manRounding = e.target.checked; renderManeuvers(); };
   $('#man-table').onclick = (e) => {

@@ -96,7 +96,8 @@ export class MapView {
 
   show(tracks, { fit = false, maneuvers = null, ladder = false, selected = null } = {}) {
     this.tracks = tracks;
-    this.track.setTracks(tracks);
+    for (const T of tracks) if (!T.colorRange && T.colorKey && T.colorKey !== 'none') T.colorRange = rangeOf(T.A, T.colorKey);
+    this._drawTracks();
     this.markers.clearLayers(); this.ladder.clearLayers();
     const A = tracks[0]?.A;
     if (!A) return;
@@ -114,6 +115,20 @@ export class MapView {
     }
     if (ladder) this.drawLadder(A);
     this.setWind(A.summary.twd, A.summary.tws);
+  }
+
+  // Zeitfenster [i0, i1]: dieser Abschnitt kräftig, der Rest des Tracks blass (null = alles normal)
+  setWindow(w) { this.window = w; this._drawTracks(); }
+  _drawTracks() {
+    const ts = this.tracks || [], w = this.window;
+    this.track.setTracks(w && ts.length === 1 ? [{ ...ts[0], alpha: 0.18 }, { ...ts[0], i0: w[0], i1: w[1] }] : ts);
+  }
+  // Index-Bereich auf die Karte zoomen
+  fitRange(A, i0, i1) {
+    const b = L.latLngBounds([]), st = Math.max(1, Math.floor((i1 - i0) / 400));
+    for (let i = i0; i <= i1; i += st) b.extend([A.track.lat[i], A.track.lon[i]]);
+    b.extend([A.track.lat[i1], A.track.lon[i1]]);
+    if (b.isValid()) this.map.fitBounds(b, { padding: [30, 30], maxZoom: 18, animate: false });
   }
 
   drawLadder(A) {
