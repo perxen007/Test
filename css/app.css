@@ -177,7 +177,7 @@ dialog::backdrop { background: rgba(0,0,0,.5); }
 .dlg { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .dlg h3 { margin: 0 0 4px; }
 .dlg label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-.dlg input, .dlg textarea { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px; color: var(--fg); font-size: 14px; }
+.dlg input, .dlg textarea, .dlg select { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px; color: var(--fg); font-size: 14px; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(120px); background: var(--card2); border: 1px solid var(--line); padding: 10px 16px; border-radius: 10px; transition: transform .25s; z-index: 2000; max-width: 90vw; }
 .toast.show { transform: translateX(-50%) translateY(0); }
@@ -199,3 +199,4 @@ fieldset.extra legend { font-size: 12px; padding: 0 4px; }
 #extras-edit h3 { margin: 6px 0; }
 .wind-alt { margin-top: 8px; padding: 8px; border-radius: 8px; background: var(--card2); font-size: 12px; }
 .wind-alt.warn { background: rgba(245,179,1,.14); }
+.dlg select { min-height: 44px; font-size: 16px; }
