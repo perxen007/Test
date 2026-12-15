@@ -32,6 +32,7 @@ Es wird **kein Apple-Entwickler-Account** benötigt, und es gibt keinen Server: 
 - **Polar & Krängung**:
   - Aktueller Polar: Speed über Windwinkel, 90.-Perzentil-Kurve, Ziel-VMG und Ziel-Windwinkel.
   - Abschnitte (Kreuz 1, Vorwind 1, …) auf einer Karte oder in der Liste wählen und kombinieren; Polar, Krängung und Tabelle beziehen sich dann nur darauf.
+  - Aufklappbare Zeitleiste unter der Karte: einen Bereich aufziehen = eigener Abschnitt (z. B. selbst definierte Kreuz oder Downwind), kombinierbar mit den automatischen.
   - Streudiagramm Krängung ↔ Speed je Bug, Tabelle nach Kurs und Bugseite.
   - Vorschlag für den Krängungs-Nullpunkt, falls der Sensor schief montiert ist.
 - **Garmin-Uhr / Brustgurt** (`.fit`, `.zip` aus Garmin Connect „Original exportieren“, `.tcx`, `.gpx`, Puls-CSV):

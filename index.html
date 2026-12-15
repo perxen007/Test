@@ -135,7 +135,9 @@
         <div class="psel"><div id="polar-map" class="polar-map"></div>
           <div class="psel-side"><div class="row" id="psel-quick"><button class="btn sm" data-q="all">Ganze Session</button><button class="btn sm" data-q="up">Alle Kreuze</button><button class="btn sm" data-q="down">Alle Vorwind</button>
               <span class="seg small-seg" id="psel-mode"><button data-m="sec">Abschnitte</button><button data-m="leg">Schläge</button></span></div>
-            <div id="psel-list" class="psel-list"></div><div id="psel-info" class="muted small"></div></div></div></div>
+            <div id="psel-list" class="psel-list"></div><div id="psel-info" class="muted small"></div></div></div>
+        <div class="psel-tl-bar"><button class="btn sm" id="psel-tl-toggle">▸ Zeitleiste – eigenen Abschnitt wählen</button><span class="muted small" id="psel-tl-hint">In der Zeitleiste einen Bereich aufziehen = eigener Abschnitt (z. B. eine selbst gewählte Kreuz). Mehrere möglich, ✕ am Abschnitt entfernt ihn.</span></div>
+        <div id="psel-tl-wrap" class="psel-tl" hidden><div id="psel-tl" class="timeline"></div></div></div>
       <div class="polar-grid">
         <div class="card"><h3>Aktueller Polar <span class="muted small">(Speed über Windwinkel · Farbe = Krängung · Linie = 90. Perzentil · grün = Ziel-VMG)</span></h3><canvas id="polar-canvas" class="polar-canvas"></canvas></div>
         <div class="card"><h3>Krängung ↔ Speed <span class="seg small-seg" id="scatter-seg"><button data-c="up" class="active">Am Wind</button><button data-c="down">Vorwind</button></span></h3><canvas id="scatter-canvas" class="scatter-canvas"></canvas>
@@ -296,7 +298,7 @@
         <li><b>Aktueller Polar</b> – dein Speed über dem Windwinkel aus dieser Session; Farbe = Krängung, Linie = 90. Perzentil (dein gutes Niveau), grün = Ziel-VMG (bester Winkel am Wind und vor dem Wind).</li>
         <li><b>Krängung ↔ Speed</b> – bei welcher Krängung du am schnellsten bist, getrennt nach Bug (grün = Steuerbord, rot = Backbord).</li>
         <li><b>Kurse &amp; Bugseiten</b> – Speed, VMG und Krängung je Kurs und Bug in Zahlen.</li>
-        <li><b>Abschnitte</b> – die Session ist automatisch in Kreuzen, Vorwind- und Raumschenkel zerlegt. Auf der Karte einen Abschnitt antippen (oder in der Liste) wählt ihn aus, nochmal antippen hebt die Auswahl auf. Mehrere lassen sich kombinieren, z. B. „Kreuz 2“ + „Vorwind 2“. Polar, Krängung und Tabelle zeigen dann nur diese Abschnitte – praktisch bei langen Sessions oder um eine gute mit einer schwachen Kreuz zu vergleichen. „Ganze Session“ setzt zurück. Ist eine Kreuz sehr lang, auf <b>Schläge</b> umschalten: dann wählst du einzelne Schläge zwischen zwei Wenden/Halsen.</li>
+        <li><b>Abschnitte</b> – die Session ist automatisch in Kreuzen, Vorwind- und Raumschenkel zerlegt. Auf der Karte einen Abschnitt antippen (oder in der Liste) wählt ihn aus, nochmal antippen hebt die Auswahl auf. Mehrere lassen sich kombinieren, z. B. „Kreuz 2“ + „Vorwind 2“. Polar, Krängung und Tabelle zeigen dann nur diese Abschnitte – praktisch bei langen Sessions oder um eine gute mit einer schwachen Kreuz zu vergleichen. „Ganze Session“ setzt zurück. <b>▸ Zeitleiste</b> klappt unter der Karte eine Zeitleiste auf: dort einen Bereich mit Finger oder Maus aufziehen = <b>eigener Abschnitt</b> (✂, z. B. eine selbst definierte Kreuz oder ein Downwind von Tonne zu Tonne). Mehrere eigene Abschnitte lassen sich mit den automatischen kombinieren; ✕ am Abschnitt entfernt ihn, nicht gewählte Zeiten sind in der Zeitleiste grau. Ist eine Kreuz sehr lang, auf <b>Schläge</b> umschalten: dann wählst du einzelne Schläge zwischen zwei Wenden/Halsen.</li>
       </ul>
 
       <h2 id="h-puls">Belastung (Puls)</h2>

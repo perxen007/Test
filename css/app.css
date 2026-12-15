@@ -303,3 +303,8 @@ fieldset.extra legend { font-size: 12px; padding: 0 4px; }
 .person-head .btn { text-transform: none; letter-spacing: 0; }
 .fit-unused { margin-bottom: 12px; }
 .fit-unused-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+
+/* Polar: aufklappbare Zeitleiste für eigene Abschnitte */
+.psel-tl-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+.psel-tl { height: 230px; display: flex; flex-direction: column; margin-top: 6px; }
+.pill.custom { background: rgba(34,197,94,.2); color: #6ee7a0; }

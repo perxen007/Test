@@ -25,7 +25,8 @@ const state = {
   pselMode: localStore('pselmode') || 'sec',
   cmpWin: localStore('cmpwin') === '1', // Vergleich: Zeitleisten an Kartenausschnitt gekoppelt
   cmpFuture: localStore('cmpfuture') === '1', // Vergleich: Track nach dem Cursor grau
-  vTlOpen: localStore('vtlopen') !== '0', // Video: Zeitleisten weiterer Boote aufgeklappt // Polar: Auswahl nach Abschnitten oder Schlägen
+  vTlOpen: localStore('vtlopen') !== '0',
+  pTlOpen: localStore('ptlopen') === '1', // Polar: Zeitleiste für eigene Abschnitte aufgeklappt // Video: Zeitleisten weiterer Boote aufgeklappt // Polar: Auswahl nach Abschnitten oder Schlägen
 };
 function localStore(k, v) { try { if (v === undefined) return localStorage.getItem('va_' + k); localStorage.setItem('va_' + k, v); } catch { return null; } }
 
@@ -591,28 +592,64 @@ function polarSections(c) {
   if (c.secsA !== c.A || c.secsMode !== mode) {
     const names = { up: 'Am Wind', down: 'Vorwind', reach: 'Raum' };
     c.secs = mode === 'leg' ? c.A.legs.map((l, k) => ({ ...l, name: `${k + 1} ${names[l.course]} ${l.side === 'stb' ? 'Stb' : 'Bb'}` })) : sections(c.A);
+    if (c.secsA !== c.A) c.pcust = []; // eigene Abschnitte (Zeitleiste) bleiben beim Umschalten Abschnitte/Schläge
     c.secsA = c.A; c.secsMode = mode; c.psel = new Set();
   }
+  c.pcust ||= [];
   return c.secs;
 }
+// alle gewählten Bereiche: automatische Abschnitte + eigene (aus der Zeitleiste)
+const polarChosen = (c) => [...[...c.psel].sort((a, b) => a - b).map((k) => c.secs[k]), ...c.pcust];
 function polarMask(c) {
-  if (!c.psel.size) return null;
+  const ch = polarChosen(c); if (!ch.length) return null;
   const m = new Uint8Array(c.A.P.n);
-  for (const k of c.psel) m.fill(1, c.secs[k].i0, c.secs[k].i1);
+  for (const s of ch) m.fill(1, s.i0, s.i1);
   return m;
+}
+// eigener Abschnitt aus der Zeitleiste (Sekunden)
+function polarAddCustom(min, max) {
+  const c = state.cur; if (!c || state.view !== 'polar') return;
+  const A = c.A, t = A.track.t, T0 = t[0] / 1000, T1 = t[t.length - 1] / 1000;
+  if (max - min < 20 || (min <= T0 + 2 && max >= T1 - 2)) return; // Doppelklick = alles / zu kurz
+  const i0 = Math.max(0, lowerBound(t, min * 1000)), i1 = Math.min(A.P.n - 1, lowerBound(t, max * 1000));
+  let up = 0, down = 0; for (let i = i0; i < i1; i++) { if (!A.P.moving[i]) continue; const a = Math.abs(A.twa[i]); if (a < A.settings.upwindMax) up++; else if (a > A.settings.downwindMin) down++; }
+  const course = up > 2 * down ? 'up' : down > 2 * up ? 'down' : 'reach';
+  const s0 = A.P.s[i0], s1 = A.P.s[i1];
+  c.pcust.push({ custom: true, course, i0, i1, s0, s1, dur: s1 - s0, name: `✂ ${{ up: 'Kreuz', down: 'Vorwind', reach: 'Abschnitt' }[course]} ${fmt.time(t[i0]).slice(0, 5)}–${fmt.time(t[i1]).slice(0, 5)}` });
+  setTimeout(() => renderPolar(), 0); // Zoom der Zeitleiste danach zurücksetzen
+}
+let ptl = null;
+function renderPolarTimeline(c) {
+  const open = state.pTlOpen;
+  $('#psel-tl-wrap').hidden = !open; $('#psel-tl-hint').hidden = !open;
+  $('#psel-tl-toggle').textContent = open ? '▾ Zeitleiste – eigenen Abschnitt wählen' : '▸ Zeitleiste – eigenen Abschnitt wählen';
+  if (!open) return;
+  const A = c.A;
+  if (!ptl || ptl._A !== A) {
+    charts.destroy(ptl);
+    ptl = charts.timeline($('#psel-tl'), A, { onRange: polarAddCustom, onCursor: (i) => pMap?.setCursor([{ lat: A.track.lat[i], lon: A.track.lon[i], hdg: A.P.hdg[i], color: '#ffffff' }]) });
+    ptl._A = A;
+  }
+  // nicht gewählte Zeiten grau
+  const ch = polarChosen(c).map((s) => [A.P.t0 / 1000 + s.s0, A.P.t0 / 1000 + s.s1]).sort((a, b) => a[0] - b[0]);
+  const T0 = A.track.t[0] / 1000, T1 = A.track.t[A.track.t.length - 1] / 1000, gaps = [];
+  if (ch.length) { let cur = T0; for (const [a, b] of ch) { if (a > cur) gaps.push([cur, a]); cur = Math.max(cur, b); } if (cur < T1) gaps.push([cur, T1]); }
+  charts.setTimelineRange(ptl, null, null, gaps);
 }
 let pMap = null;
 function renderPolarSel(c) {
   const secs = c.secs, sel = c.psel;
   $('#psel-list').innerHTML = secs.map((s, k) => `<button class="btn sm ${sel.has(k) ? 'active' : ''}" data-s="${k}"><span class="pill ${s.course}">${s.name}</span>${fmt.time(c.A.P.t0 + s.s0 * 1000).slice(0, 5)} · ${s.dur < 90 ? Math.round(s.dur) + ' s' : fmt.dur(s.dur)}</button>`).join('') || '<span class="muted">Keine Abschnitte erkannt</span>';
-  const tot = [...sel].reduce((a, k) => a + secs[k].dur, 0);
-  $('#psel-info').textContent = sel.size ? `${sel.size} Abschnitt(e) gewählt · ${fmt.dur(tot)}` : 'Ganze Session – Abschnitt auf der Karte antippen, um ihn auszuwählen';
-  $$('#psel-quick button[data-q]').forEach((b) => b.classList.toggle('active', b.dataset.q === 'all' && !sel.size));
+  $('#psel-list').insertAdjacentHTML('beforeend', c.pcust.map((s, k) => `<button class="btn sm active" data-cu="${k}" title="Eigenen Abschnitt entfernen"><span class="pill custom">${s.name}</span> ${s.dur < 90 ? Math.round(s.dur) + ' s' : fmt.dur(s.dur)} ✕</button>`).join(''));
+  const ch = polarChosen(c), tot = ch.reduce((a, s) => a + s.dur, 0);
+  $('#psel-info').textContent = ch.length ? `${ch.length} Abschnitt(e) gewählt · ${fmt.dur(tot)}` : 'Ganze Session – Abschnitt auf der Karte antippen oder in der Zeitleiste aufziehen';
+  $$('#psel-quick button[data-q]').forEach((b) => b.classList.toggle('active', b.dataset.q === 'all' && !ch.length));
   $$('#psel-mode button').forEach((b) => b.classList.toggle('active', b.dataset.m === (state.pselMode || 'sec')));
   if (!pMap) pMap = new MapView($('#polar-map'), { onPick: ({ index }) => polarPick(index) });
   const fresh = pMap._A !== c.A; pMap._A = c.A;
   const base = { A: c.A, colorKey: 'speed', widthKey: 'none', baseWidth: 3 };
-  pMap.show(sel.size ? [{ ...base, colorKey: 'none', fixedColor: '#b4bdca', alpha: 0.55 }, ...[...sel].map((k) => ({ ...base, baseWidth: 4, i0: secs[k].i0, i1: Math.min(secs[k].i1, c.A.P.n - 1) }))] : [base], { fit: fresh }); // ohne Manöver-Punkte: Antippen trifft den Track
+  const chosen = polarChosen(c);
+  pMap.show(chosen.length ? [{ ...base, colorKey: 'none', fixedColor: '#b4bdca', alpha: 0.55 }, ...chosen.map((s) => ({ ...base, baseWidth: 4, i0: s.i0, i1: Math.min(s.i1, c.A.P.n - 1) }))] : [base], { fit: fresh }); // ohne Manöver-Punkte: Antippen trifft den Track
   pMap.invalidate();
 }
 function polarPick(i) {
@@ -625,11 +662,12 @@ function polarPick(i) {
 function renderPolar() {
   const c = state.cur, A = c.A, S = A.summary, secs = polarSections(c), mask = polarMask(c);
   const sub = mask ? subsetStats(A, mask) : { stats: A.stats, polar: A.polar };
-  const chosen = [...c.psel].sort((a, b) => a - b).map((k) => secs[k]);
+  const chosen = polarChosen(c);
   const kinds = new Set(chosen.map((s) => s.course));
   if (chosen.length && !kinds.has(state.scatterCourse) && (kinds.has('up') || kinds.has('down'))) state.scatterCourse = kinds.has('up') ? 'up' : 'down';
   $('#polar-sub').textContent = `${c.rec.name} · ${chosen.length ? chosen.map((s) => s.name).join(' + ') : 'ganze Session'} · Wind ${n1(S.twd, 0)}° (${S.windSource})${Number.isFinite(S.tws) ? ' · ' + n1(S.tws) + ' kn' : ''}`;
   renderPolarSel(c);
+  renderPolarTimeline(c);
   requestAnimationFrame(() => {
     charts.polar($('#polar-canvas'), A, { colorBy: 'heel', polar: sub.polar });
     charts.heelScatter($('#scatter-canvas'), A, { course: state.scatterCourse, mask });
@@ -1068,12 +1106,14 @@ function bind() {
   };
   $('#fit-attach').onclick = () => { state.attachTarget = state.cur?.rec.id; $('#hr-input').click(); };
   $('#fit-body').onclick = (e) => { const rm = e.target.closest('[data-rm]'); if (rm) return removeExtra(rm.dataset.rm); const tr = e.target.closest('tr[data-i]'); if (tr) { setView('map'); setCursor(+tr.dataset.i, 'map'); mapView.zoomTo(state.cur.A.track.lat[+tr.dataset.i], state.cur.A.track.lon[+tr.dataset.i], 15); } };
-  $('#psel-list').onclick = (e) => { const b = e.target.closest('button[data-s]'); const c = state.cur; if (!b || !c?.secs) return; const k = +b.dataset.s; c.psel.has(k) ? c.psel.delete(k) : c.psel.add(k); renderPolar(); };
+  $('#psel-tl-toggle').onclick = () => { state.pTlOpen = !state.pTlOpen; localStore('ptlopen', state.pTlOpen ? '1' : '0'); if (state.cur) renderPolar(); };
+  $('#psel-list').onclick = (e) => { const cu = e.target.closest('button[data-cu]'); if (cu && state.cur) { state.cur.pcust.splice(+cu.dataset.cu, 1); return renderPolar(); } const b = e.target.closest('button[data-s]'); const c = state.cur; if (!b || !c?.secs) return; const k = +b.dataset.s; c.psel.has(k) ? c.psel.delete(k) : c.psel.add(k); renderPolar(); };
   $('#psel-quick').onclick = (e) => {
     const md = e.target.closest('button[data-m]')?.dataset.m;
     if (md) { state.pselMode = md; localStore('pselmode', md); return renderPolar(); }
     const q = e.target.closest('button[data-q]')?.dataset.q, c = state.cur; if (!q || !c?.secs) return;
     c.psel = new Set(q === 'all' ? [] : c.secs.map((s, k) => (s.course === q ? k : -1)).filter((k) => k >= 0));
+    if (q === 'all') c.pcust = [];
     if (q !== 'all' && !c.psel.size) toast(q === 'up' ? 'Keine Kreuz erkannt' : 'Kein Vorwind erkannt');
     renderPolar();
   };
