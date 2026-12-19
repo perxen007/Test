@@ -14,7 +14,7 @@ export function colorAt(f) {
   return 'rgb(220,40,40)';
 }
 export const GRADIENT_CSS = `linear-gradient(90deg, ${STOPS.map(([f, c]) => `rgb(${c}) ${f * 100}%`).join(',')})`;
-export const BOAT_COLORS = ['#3b82f6', '#f97316', '#22c55e', '#e11d48', '#a855f7', '#eab308'];
+export const BOAT_COLORS = ['#3b82f6', '#f97316', '#22c55e', '#e11d48', '#a855f7', '#eab308', '#06b6d4', '#ec4899'];
 
 // Werte je Darstellungsmodus
 export const METRICS = {

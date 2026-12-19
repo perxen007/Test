@@ -20,6 +20,7 @@
 <body>
 <header class="topbar">
   <div class="brand"><img src="icons/icon.svg" alt="" width="22" height="22"> <span>Vakaros Analyse</span></div>
+  <button id="home-btn" class="btn home-btn s-only" title="Zur Übersicht"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Übersicht</button>
   <nav class="tabs" role="tablist">
     <button data-view="sessions" class="active">📁 <span>Sessions</span></button>
     <button data-view="map" data-needs="session">🗺️ <span>Karte</span></button>
@@ -32,11 +33,17 @@
   </nav>
   <div class="top-right">
     <span id="current-label" class="current-label"></span>
+    <div class="seg mode-seg" id="mode-seg" role="group" aria-label="Modus" title="Einfach: Übersicht mit Kacheln, nur das Wichtigste · Experte: alle Funktionen"><button data-mode="simple">Einfach</button><button data-mode="expert">Experte</button></div>
     <button id="theme-btn" class="icon-btn" title="Hell/Dunkel (hoher Kontrast für draußen)">☀︎</button>
   </div>
 </header>
 
 <main>
+  <!-- ============ ÜBERSICHT (einfacher Modus) ============ -->
+  <section id="view-home" class="view">
+    <div class="page home" id="home-body"></div>
+  </section>
+
   <!-- ============ SESSIONS ============ -->
   <section id="view-sessions" class="view active">
     <div class="sessions-head">
@@ -65,15 +72,20 @@
       <aside class="side" id="side">
         <button class="side-toggle" id="side-toggle" title="Seitenleiste ein-/ausblenden">⟨</button>
         <div class="side-inner">
+          <details class="whatis s-only" data-w="map" open><summary>Was sehe ich hier?</summary>
+            <p>Dein Kurs auf dem Wasser. <b>Rot = schnell, blau = langsam.</b> Gelbe Punkte sind Wenden, rote Halsen.
+              Tippe auf die Strecke, um zu sehen, was an der Stelle los war. Unten die Zeitleiste: mit dem Finger wischen zeigt den Zeitpunkt auf der Karte, ▶ spielt die Fahrt ab.</p></details>
           <h3>Performance</h3>
           <div id="kpis" class="kpi-grid"></div>
 
           <h3>Darstellung</h3>
-          <div class="ctl-row"><span class="ctl-label">Farbe</span><div class="seg" id="color-seg"></div></div>
-          <div class="ctl-row"><span class="ctl-label">Breite</span><div class="seg" id="width-seg"></div></div>
+          <div class="ctl-row x-only"><span class="ctl-label">Farbe</span><div class="seg" id="color-seg"></div></div>
+          <div class="ctl-row x-only"><span class="ctl-label">Breite</span><div class="seg" id="width-seg"></div></div>
           <div class="legend"><div class="legend-bar" id="legend-bar"></div><div class="legend-lab"><span id="legend-lo"></span><span id="legend-title"></span><span id="legend-hi"></span></div></div>
-          <label class="check"><input type="checkbox" id="ladder-chk"> Ladder-Linien (quer zum Wind)</label>
+          <label class="check x-only"><input type="checkbox" id="ladder-chk"> Ladder-Linien (quer zum Wind)</label>
+          <p class="muted small s-only">Mehr Darstellungen (VMG, Krängung, Ladder-Linien, Wind, Schläge) im <b>Expertenmodus</b>.</p>
 
+          <div class="x-only">
           <h3>Wind &amp; Kalibrierung</h3>
           <div id="wind-panel" class="wind-panel"></div>
 
@@ -82,6 +94,7 @@
 
           <h3>Schläge</h3>
           <div id="legs" class="legs"></div>
+          </div>
         </div>
       </aside>
       <div class="map-col">
@@ -90,10 +103,10 @@
           <div class="timeline-bar">
             <button id="play-btn" class="icon-btn" title="Wiedergabe">▶</button>
             <select id="play-speed" title="Wiedergabe-Geschwindigkeit"><option value="5">5×</option><option value="10" selected>10×</option><option value="30">30×</option><option value="60">60×</option></select>
-            <div class="seg" id="sync-seg" title="Zeitleiste an den Kartenausschnitt koppeln">
+            <div class="seg x-only" id="sync-seg" title="Zeitleiste an den Kartenausschnitt koppeln">
               <button data-s="0">Ganze Session</button><button data-s="1">🔗 Kartenausschnitt</button>
             </div>
-            <span class="muted small sync-info" id="sync-info">Aufziehen (iPad: Doppeltipp + wischen oder 2 Finger) = Zoom · Doppelklick/-tipp = alles · Karte antippen = Zeitpunkt</span>
+            <span class="muted small sync-info x-only" id="sync-info">Aufziehen (iPad: Doppeltipp + wischen oder 2 Finger) = Zoom · Doppelklick/-tipp = alles · Karte antippen = Zeitpunkt</span>
             <span id="cursor-info" class="cursor-info"></span>
           </div>
           <div id="timeline" class="timeline"></div>
@@ -110,13 +123,16 @@
         <div class="seg" id="man-filter">
           <button data-f="tack" class="active">Wenden</button><button data-f="gybe">Halsen</button><button data-f="all">Alle</button>
         </div>
-        <label class="check"><input type="checkbox" id="man-rounding"> inkl. Rundungen &amp; Raum-Manöver</label>
+        <label class="check x-only"><input type="checkbox" id="man-rounding"> inkl. Rundungen &amp; Raum-Manöver</label>
       </div>
+      <details class="whatis s-only" data-w="man" open><summary>Was sehe ich hier?</summary>
+        <p>Jede Wende und Halse, automatisch erkannt. <b>Verlorene Meter</b> = wie viel Weg zum Wind (bzw. vor dem Wind) du im Manöver gegenüber normalem Segeln verlierst – weniger ist besser.
+          Oben deine besten und schlechtesten Manöver, darunter alle in der Liste.</p></details>
       <div id="man-summary" class="kpi-grid wide"></div>
       <div id="man-topflop" class="topflop"></div>
-      <p class="muted small">Alle Manöver ausgerichtet auf <b>0 s = Bug durch den Wind</b>. Dünne Linien = einzelne Manöver, dick = Median, weiß = ausgewählt.
+      <p class="muted small x-only">Alle Manöver ausgerichtet auf <b>0 s = Bug durch den Wind</b>. Dünne Linien = einzelne Manöver, dick = Median, weiß = ausgewählt.
         <b>Verlorene Meter</b> = Soll-VMG × Zeitfenster (−<span class="lp"></span> s … +<span class="lq"></span> s) − tatsächlicher Raumgewinn in/gegen Windrichtung.</p>
-      <div class="fp-grid">
+      <div class="fp-grid x-only">
         <div class="card"><div class="fp" id="fp-speed"></div></div>
         <div class="card"><div class="fp" id="fp-vmg"></div></div>
         <div class="card"><div class="fp" id="fp-heel"></div></div>
@@ -131,13 +147,16 @@
   <section id="view-polar" class="view">
     <div class="page">
       <div class="page-head"><h1>Polar &amp; Krängung</h1><span class="muted" id="polar-sub"></span></div>
+      <details class="whatis s-only" data-w="polar" open><summary>Was sehe ich hier?</summary>
+        <p>Der <b>Polar</b> zeigt, wie schnell du bei welchem Winkel zum Wind warst – oben ist der Wind. Der grüne Punkt ist der Winkel, mit dem du am schnellsten nach Luv (bzw. Lee) kommst.
+          <b>Krängung ↔ Speed</b>: bei welcher Schräglage warst du am schnellsten? Mit „Alle Kreuze“ oder „Alle Vorwind“ siehst du nur diese Kurse.</p></details>
       <div class="card psel-card"><h3>Abschnitte <span class="muted small">Karte oder Liste antippen – Polar, Krängung und Tabelle zeigen nur die gewählten Abschnitte</span></h3>
         <div class="psel"><div id="polar-map" class="polar-map"></div>
           <div class="psel-side"><div class="row" id="psel-quick"><button class="btn sm" data-q="all">Ganze Session</button><button class="btn sm" data-q="up">Alle Kreuze</button><button class="btn sm" data-q="down">Alle Vorwind</button>
-              <span class="seg small-seg" id="psel-mode"><button data-m="sec">Abschnitte</button><button data-m="leg">Schläge</button></span></div>
+              <span class="seg small-seg x-only" id="psel-mode"><button data-m="sec">Abschnitte</button><button data-m="leg">Schläge</button></span></div>
             <div id="psel-list" class="psel-list"></div><div id="psel-info" class="muted small"></div></div></div>
-        <div class="psel-tl-bar"><button class="btn sm" id="psel-tl-toggle">▸ Zeitleiste – eigenen Abschnitt wählen</button><span class="muted small" id="psel-tl-hint">In der Zeitleiste einen Bereich aufziehen (iPad: Doppeltipp + wischen oder 2 Finger) = eigener Abschnitt (z. B. eine selbst gewählte Kreuz). Mehrere möglich, ✕ am Abschnitt entfernt ihn.</span></div>
-        <div id="psel-tl-wrap" class="psel-tl" hidden><div id="psel-tl" class="timeline"></div></div></div>
+        <div class="psel-tl-bar x-only"><button class="btn sm" id="psel-tl-toggle">▸ Zeitleiste – eigenen Abschnitt wählen</button><span class="muted small" id="psel-tl-hint">In der Zeitleiste einen Bereich aufziehen (iPad: Doppeltipp + wischen oder 2 Finger) = eigener Abschnitt (z. B. eine selbst gewählte Kreuz). Mehrere möglich, ✕ am Abschnitt entfernt ihn.</span></div>
+        <div id="psel-tl-wrap" class="psel-tl x-only" hidden><div id="psel-tl" class="timeline"></div></div></div>
       <div class="polar-grid">
         <div class="card"><h3>Aktueller Polar <span class="muted small">(Speed über Windwinkel · Farbe = Krängung · Linie = 90. Perzentil · grün = Ziel-VMG)</span></h3><canvas id="polar-canvas" class="polar-canvas"></canvas></div>
         <div class="card"><h3>Krängung ↔ Speed <span class="seg small-seg" id="scatter-seg"><button data-c="up" class="active">Am Wind</button><button data-c="down">Vorwind</button></span></h3><canvas id="scatter-canvas" class="scatter-canvas"></canvas>
@@ -152,6 +171,8 @@
     <div class="page">
       <div class="page-head"><h1>Belastung</h1><span class="muted" id="fit-sub"></span>
         <button class="btn sm" id="fit-attach">＋ Garmin / Puls hinzufügen</button></div>
+      <details class="whatis s-only" data-w="fit" open><summary>Was sehe ich hier?</summary>
+        <p>Pulsdaten von Uhr oder Brustgurt, passend zum Track: Wie anstrengend waren Kreuz, Vorwind und Manöver? Über „＋ Garmin / Puls hinzufügen“ die Datei der Uhr laden (.fit, .gpx, .tcx oder .zip aus Garmin Connect).</p></details>
       <div id="fit-body"></div>
     </div>
   </section>
@@ -160,6 +181,8 @@
   <section id="view-video" class="view">
     <div class="video-layout">
       <div class="video-main">
+        <details class="whatis s-only" data-w="video" open><summary>Was sehe ich hier?</summary>
+          <p>Video vom Handy oder der Actioncam läuft synchron mit Karte und Werten. Tippe auf Karte oder Zeitleiste, um im Video dorthin zu springen. Passt die Zeit nicht genau, hilft „📍 Synchronisieren“.</p></details>
         <div class="video-bar">
           <select id="video-select" title="Video wählen"></select>
           <label class="btn sm primary">＋ Video hinzufügen<input id="video-input" type="file" accept="video/*,.mp4,.mov,.m4v" multiple hidden></label>
@@ -198,7 +221,10 @@
   <!-- ============ VERGLEICH ============ -->
   <section id="view-compare" class="view">
     <div class="page">
-      <div class="page-head"><h1>Vergleich</h1><span class="muted">Mehrere Boote derselben Session (zeitgleich) oder eigene Sessions im Verlauf</span></div>
+      <div class="page-head"><h1>Vergleich</h1><span class="muted">Mehrere Boote derselben Session (zeitgleich, bis zu 8) oder eigene Sessions im Verlauf</span></div>
+      <details class="whatis s-only" data-w="cmp" open><summary>Was sehe ich hier?</summary>
+        <p>Hake die Boote an, die zur gleichen Zeit gesegelt sind. Die Karte zeigt alle Tracks (hell = schnell), die Tabelle die Kennzahlen – grün ist der beste Wert.
+          Im <b>Speedtest</b> siehst du, wer schneller war, wenn ihr nebeneinander gesegelt seid.</p></details>
       <div id="compare-pick" class="compare-pick"></div>
       <div id="compare-body"></div>
     </div>
@@ -211,11 +237,18 @@
         Alles läuft im Browser, deine Dateien verlassen das Gerät nicht.</p>
 
       <nav class="help-toc" aria-label="Inhalt">
-        <a href="#h-start">Schnellstart</a><a href="#h-import">Dateien importieren</a><a href="#h-sessions">Sessions</a>
+        <a href="#h-modus">Einfach / Experte</a><a href="#h-start">Schnellstart</a><a href="#h-import">Dateien importieren</a><a href="#h-sessions">Sessions</a>
         <a href="#h-karte">Karte</a><a href="#h-wind">Wind</a><a href="#h-manoever">Manöver</a><a href="#h-polar">Polar &amp; Krängung</a>
         <a href="#h-puls">Belastung (Puls)</a><a href="#h-video">Video</a><a href="#h-vergleich">Vergleich</a><a href="#h-geraete">Mac &amp; iPad</a>
         <a href="#h-begriffe">Begriffe</a><a href="#h-probleme">Probleme lösen</a>
       </nav>
+
+      <h2 id="h-modus">Einfach oder Experte</h2>
+      <p>Oben rechts schaltest du zwischen <b>Einfach</b> und <b>Experte</b> um; die Wahl wird gespeichert.</p>
+      <ul>
+        <li><b>Einfach:</b> Statt der Reiter gibt es eine <b>Übersicht mit Kacheln</b> – Karte, Manöver, Polar &amp; Krängung, Vergleich, Belastung, Video, Sessions und Anleitung, jede mit der Frage, die sie beantwortet, und dem wichtigsten Wert. Antippen öffnet die Ansicht, <b>← Übersicht</b> führt zurück. Die Ansichten zeigen nur das Wichtigste und haben oben einen Hinweis <b>„Was sehe ich hier?“</b>. Belastung, Video und Vergleich erscheinen blass mit „＋ … hinzufügen“, solange es dafür noch keine Daten gibt.</li>
+        <li><b>Experte:</b> alle Funktionen mit Reiterleiste – Farb-/Breiten-Optionen und Ladder-Linien auf der Karte, Wind-Kalibrierung, Manöver-Steckbriefe, Schläge und eigene Abschnitte im Polar, Wendenvergleich und Ladder im Vergleich.</li>
+      </ul>
 
       <h2 id="h-start">Schnellstart</h2>
       <ol class="steps">

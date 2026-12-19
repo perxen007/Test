@@ -83,7 +83,7 @@ const hhmmss = (sec) => new Date(sec * 1000).toLocaleTimeString('de-DE', { hour:
 const timeAxis = () => axis({ values: (u, splits) => { const short = splits.length > 1 && splits[1] - splits[0] < 60; return splits.map(short ? hhmmss : hhmm); } });
 const xSeries = { value: (u, v) => v == null ? '–' : new Date(v * 1000).toLocaleTimeString('de-DE') };
 
-export function timeline(el, A, { onCursor, onRange, showTwd = true } = {}) {
+export function timeline(el, A, { onCursor, onRange, showTwd = true, simple = false } = {}) {
   const P = A.P, step = Math.max(1, Math.round(1 / P.dt)); // 1 Hz reicht für die Übersicht
   const xs = [], sp = [], vm = [], he = [], tw = [];
   for (let i = 0; i < P.n; i += step) { xs.push((P.t0 + P.s[i] * 1000) / 1000); sp.push(P.sog[i]); vm.push(Math.abs(A.vmg[i])); he.push(P.heel[i]); tw.push(A.twd[i]); }
@@ -133,6 +133,7 @@ export function timeline(el, A, { onCursor, onRange, showTwd = true } = {}) {
   };
   const u = new uPlot(opts, data, el);
   u._step = step; autoResize(u, el, true); touchCursor(u);
+  if (simple) for (let k = 2; k <= (showTwd ? 4 : 3); k++) u.setSeries(k, { show: false }); // nur Speed (+ Puls); per Legende zuschaltbar
   return u;
 }
 // Zeitbereich setzen, ohne onRange auszulösen (für die Kopplung Karte → Zeitleiste)

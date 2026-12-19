@@ -26,6 +26,8 @@ const state = {
   cmpWin: localStore('cmpwin') === '1', // Vergleich: Zeitleisten an Kartenausschnitt gekoppelt
   cmpFuture: localStore('cmpfuture') === '1', // Vergleich: Track nach dem Cursor grau
   vTlOpen: localStore('vtlopen') !== '0',
+  // Einfacher Modus (Kacheln, nur das Wichtigste) – neue Nutzer starten einfach, bisherige im Expertenmodus
+  simple: (localStore('mode') || (localStore('last') ? 'expert' : 'simple')) === 'simple',
   pTlOpen: localStore('ptlopen') === '1', // Polar: Zeitleiste für eigene Abschnitte aufgeklappt // Video: Zeitleisten weiterer Boote aufgeklappt // Polar: Auswahl nach Abschnitten oder Schlägen
 };
 function localStore(k, v) { try { if (v === undefined) return localStorage.getItem('va_' + k); localStorage.setItem('va_' + k, v); } catch { return null; } }
@@ -226,7 +228,7 @@ async function openSession(id, view = 'map') {
     localStore('last', id);
     $('#current-label').textContent = `${state.cur.rec.name} · ${fmt.date(state.cur.A.summary.start)}`;
     updateTabs(); renderSessions();
-    setView(view, true);
+    setView(state.simple && view === 'map' ? 'home' : view, true);
   } catch (e) { console.error(e); toast('Fehler: ' + e.message, 6000); }
   busy(false);
 }
@@ -248,9 +250,10 @@ async function applySettings(patch) {
 // ---------------- Ansichten ----------------
 function updateTabs() { $$('.tabs button[data-needs="session"]').forEach((b) => (b.disabled = !state.cur)); }
 function setView(v, fresh = false) {
-  if (!state.cur && ['map', 'maneuvers', 'polar', 'fitness', 'video'].includes(v)) v = 'sessions';
+  if (!state.cur && ['map', 'maneuvers', 'polar', 'fitness', 'video'].includes(v)) v = state.simple ? 'home' : 'sessions';
+  if (v === 'home' && !state.simple) v = state.cur ? 'map' : 'sessions';
   if (v !== 'video') pauseVideo();
-  state.view = v;
+  state.view = v; document.body.dataset.view = v;
   $$('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + v));
   stopPlay();
@@ -260,6 +263,83 @@ function setView(v, fresh = false) {
   if (v === 'compare') renderCompare();
   if (v === 'fitness') renderFitness();
   if (v === 'video') renderVideo();
+  if (v === 'home') renderHome();
+}
+// Modus umschalten (Einfach ↔ Experte)
+function applyMode() {
+  document.body.classList.toggle('simple', state.simple);
+  $$('#mode-seg button').forEach((b) => b.classList.toggle('active', (b.dataset.mode === 'simple') === state.simple));
+}
+function setMode(simple) {
+  if (simple === state.simple) return;
+  state.simple = simple; localStore('mode', simple ? 'simple' : 'expert'); applyMode();
+  charts.destroy(tl); tl = null; // Zeitleiste mit/ohne Zusatzlinien neu aufbauen
+  if (state.cur) state.cur.secsA = null; // Polar: Abschnitte neu (einfach = ohne Schläge)
+  setView(simple ? 'home' : state.view === 'home' ? (state.cur ? 'map' : 'sessions') : state.view);
+}
+
+// ---------- Übersicht mit Kacheln (einfacher Modus) ----------
+const MAX_BOATS = 8;
+const ICO = {
+  map: '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/>',
+  man: '<path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M17 2v4h-4"/>',
+  polar: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v18"/>',
+  cmp: '<path d="M4 18h16M7 18V9M12 18V5M17 18v-6"/>',
+  fit: '<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/>',
+  video: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>',
+  sessions: '<path d="M3 7h6l2 2h10v10H3z"/><path d="M12 12v5M9.5 14.5h5"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/>',
+};
+function tile({ go, ico, color, title, q, val = '', unit = '', add = '', sub = '', cls = '' }) {
+  return `<button class="tile ${cls}" data-go="${go}" style="--ic:${color}"><span class="t-ico"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICO[ico]}</svg></span>
+    <span class="t-title">${title}</span><span class="t-q">${q}</span><span class="t-grow"></span>
+    ${val !== '' ? `<span class="t-val">${val} <small>${unit}</small></span>` : ''}${add ? `<span class="t-add">＋ ${add}</span>` : ''}${sub ? `<span class="t-sub">${sub}</span>` : ''}</button>`;
+}
+// zeitgleiche Sessions (andere Boote) zur aktuellen
+function overlapping(c) {
+  const a = c.A.summary.start, b = c.A.summary.end;
+  return state.sessions.filter((s) => s.id === c.rec.id || overlap(s.summary?.start ?? s.start, s.summary?.end ?? s.start, a, b) >= 5 * 60 * 1000).map((s) => s.id);
+}
+function renderHome() {
+  const el = $('#home-body'), c = state.cur, nS = state.sessions.length;
+  const sessT = tile({ go: 'sessions', ico: 'sessions', color: '#cbd5e1', cls: 'quiet', title: 'Sessions &amp; Import', q: 'Neue Daten laden, Archiv, Backup', val: nS, unit: nS === 1 ? 'Session gespeichert' : 'Sessions gespeichert' });
+  const helpT = tile({ go: 'help', ico: 'help', color: '#93c5fd', cls: 'quiet', title: 'Anleitung', q: 'Was bedeuten VMG, TWA, Polar? Erste Schritte', add: '', sub: 'Los geht’s →' });
+  if (!c) {
+    el.innerHTML = `<div class="home-head"><div class="grow"><div class="eyebrow">Willkommen</div><h1>Vakaros Analyse</h1>
+      <div class="meta">Wertet die Daten deines Vakaros Atlas aus: Speed, Wenden, Polar, Bootsvergleich.</div></div></div>
+      <div class="home-start"><div style="flex:1;min-width:240px"><b>${nS ? 'Session öffnen oder neue Datei laden' : 'Erste Session importieren'}</b>
+        <p>${nS ? 'Unter „Sessions &amp; Import“ eine gespeicherte Session antippen.' : 'Datei aus der Vakaros-Connect-App als .vkx oder .csv exportieren (z. B. in iCloud Drive) und hier laden.'}</p></div>
+        <button class="btn primary" data-go="import">＋ Dateien importieren</button></div>
+      <div class="tiles">${sessT}${helpT}</div>`;
+    return;
+  }
+  const A = c.A, S = A.summary, tu = A.polar.targetUp, bio = A.bio, vids = (c.rec.videos || []).length, ov = overlapping(c).length;
+  el.innerHTML = `<div class="home-head"><div class="grow"><div class="eyebrow">Deine Session</div><h1>${esc(c.rec.name)} · ${fmt.date(S.start)}</h1>
+      <div class="meta">${fmt.dur(S.duration)} · ${n1(S.distance / 1852, 2)} sm gesegelt · Wind aus ${n1(S.twd, 0)}°</div></div>
+      <button class="btn" data-go="sessions">Session wechseln</button></div>
+    <div class="tiles">
+      ${tile({ go: 'map', ico: 'map', color: '#60a5fa', title: 'Karte', q: 'Wo war ich schnell, wo langsam?', val: n1(S.avgSpeed), unit: 'kn Ø', sub: `max. ${n1(S.maxSpeed)} kn` })}
+      ${tile({ go: 'maneuvers', ico: 'man', color: '#f5b301', title: 'Manöver', q: 'Wie gut waren meine Wenden und Halsen?', val: S.nTacks, unit: `Wenden · ${S.nGybes} Halsen`, sub: S.nTacks ? `Verlust je Wende ${n1(S.tackLoss)} m (Median)` : 'keine Wenden erkannt' })}
+      ${tile({ go: 'polar', ico: 'polar', color: '#c084fc', title: 'Polar &amp; Krängung', q: 'Wie schnell bei welchem Windwinkel – und wie flach?', ...(tu ? { val: n1(tu.twa, 0) + '°', unit: 'bester Am-Wind-Kurs', sub: `Ziel-VMG ${n1(tu.vmg, 1)} kn` } : { val: n1(S.vmgUp, 1), unit: 'kn VMG am Wind' }) })}
+      ${tile(ov > 1 ? { go: 'compare-ov', ico: 'cmp', color: '#2dd4bf', title: 'Vergleich', q: 'Wer war schneller – Boot gegen Boot?', val: ov, unit: 'Boote zeitgleich', sub: 'Speedtests ab 20 s' }
+        : { go: 'compare', ico: 'cmp', color: '#2dd4bf', cls: 'add', title: 'Vergleich', q: 'Wer war schneller – Boot gegen Boot?', add: 'Weitere Boote laden', sub: 'Vakaros-Dateien der anderen Boote importieren' })}
+      ${tile(bio.length ? { go: 'fitness', ico: 'fit', color: '#fb7185', title: 'Belastung', q: 'Wie hoch war der Puls – je Kurs und Manöver?', val: n1(bio[0].avg, 0), unit: 'bpm Ø', sub: bio.length > 1 ? `${bio.length} Personen` : esc(bio[0].label) }
+        : { go: 'fitness', ico: 'fit', color: '#fb7185', cls: 'add', title: 'Belastung', q: 'Wie hoch war der Puls – je Kurs und Manöver?', add: 'Uhr-Daten hinzufügen', sub: 'Garmin, Apple Watch (.fit / .gpx)' })}
+      ${tile(vids ? { go: 'video', ico: 'video', color: '#facc15', title: 'Video', q: 'Video mit Track und Werten synchron ansehen', val: vids, unit: vids === 1 ? 'Video' : 'Videos' }
+        : { go: 'video', ico: 'video', color: '#facc15', cls: 'add', title: 'Video', q: 'Video mit Track und Werten synchron ansehen', add: 'Video verknüpfen', sub: 'GoPro, iPhone, Insta360' })}
+      ${sessT}${helpT}
+    </div>`;
+}
+function homeGo(go) {
+  if (go === 'import') return $('#file-input').click();
+  if (go === 'compare-ov' && state.cur) { // zeitgleiche Boote automatisch anhaken
+    const ids = overlapping(state.cur), cur = state.cur.rec.id;
+    if (!state.compare.has(cur) || ![...state.compare].some((id) => id !== cur && ids.includes(id))) {
+      state.compare = new Set([cur, ...ids.filter((id) => id !== cur)]); localStore('compare', JSON.stringify([...state.compare])); renderSessions(); renderComparePick();
+    }
+    go = 'compare';
+  }
+  setView(go);
 }
 
 // ---------- Sessions ----------
@@ -397,18 +477,18 @@ function renderAnalysis(fresh) {
   ensureMap(); mapView.invalidate();
   const A = c.A, S = A.summary;
   // KPIs
-  const kpi = (label, val, unit, cls = '', sub = '') => `<div class="kpi"><div class="k-label">${label}</div><div class="k-val ${cls}">${val}<small>${unit}</small></div>${sub ? `<div class="k-sub">${sub}</div>` : ''}</div>`;
+  const kpi = (label, val, unit, cls = '', sub = '', x = false) => `<div class="kpi${x ? ' x-only' : ''}"><div class="k-label">${label}</div><div class="k-val ${cls}">${val}<small>${unit}</small></div>${sub ? `<div class="k-sub">${sub}</div>` : ''}</div>`;
   $('#kpis').innerHTML = [
     kpi('Max. Speed', n1(S.maxSpeed), 'kn', 'c-speed'),
     kpi('Ø Speed', n1(S.avgSpeed, 2), 'kn', 'c-speed', `${n1(S.distance / 1852, 2)} sm · ${fmt.dur(S.duration)}`),
-    kpi('Ø VMG ↑ Am Wind', n1(S.vmgUp, 2), 'kn', 'c-vmg', A.polar.targetUp ? `Ziel ${n1(A.polar.targetUp.vmg, 2)} kn @ ${n1(A.polar.targetUp.twa, 0)}°` : ''),
-    kpi('Ø VMG ↓ Vorwind', n1(S.vmgDown, 2), 'kn', 'c-vmg', A.polar.targetDown ? `Ziel ${n1(A.polar.targetDown.vmg, 2)} kn @ ${n1(A.polar.targetDown.twa, 0)}°` : ''),
+    kpi('Ø VMG ↑ Am Wind', n1(S.vmgUp, 2), 'kn', 'c-vmg', A.polar.targetUp ? `Ziel ${n1(A.polar.targetUp.vmg, 2)} kn @ ${n1(A.polar.targetUp.twa, 0)}°` : '', true),
+    kpi('Ø VMG ↓ Vorwind', n1(S.vmgDown, 2), 'kn', 'c-vmg', A.polar.targetDown ? `Ziel ${n1(A.polar.targetDown.vmg, 2)} kn @ ${n1(A.polar.targetDown.twa, 0)}°` : '', true),
     kpi('Wenden', S.nTacks, '', 'c-tack', `Ø ∠ ${n1(S.tackAngle, 0)}°`),
     kpi('Halsen', S.nGybes, '', 'c-gybe', `Ø ∠ ${n1(S.gybeAngle, 0)}°`),
-    kpi('Verlust je Wende', n1(S.tackLoss), 'm', 'c-tack', `Median · 90 % Speed nach ${n1(S.tackT90)} s`),
-    kpi('Verlust je Halse', n1(S.gybeLoss), 'm', 'c-gybe', 'Median · negativ = besser als Ø'),
-    ...(hasHeel(c) ? [kpi('Max. Krängung', n1(Math.abs(S.maxHeel)), '°', 'c-heel'),
-      kpi('Überschießen Wende', n1(S.tackOvershoot), '°', 'c-heel', 'Krängungsspitze − stabil')] : []),
+    kpi('Verlust je Wende', n1(S.tackLoss), 'm', 'c-tack', `Median · 90 % Speed nach ${n1(S.tackT90)} s`, true),
+    kpi('Verlust je Halse', n1(S.gybeLoss), 'm', 'c-gybe', 'Median · negativ = besser als Ø', true),
+    ...(hasHeel(c) ? [kpi('Max. Krängung', n1(Math.abs(S.maxHeel)), '°', 'c-heel', '', true),
+      kpi('Überschießen Wende', n1(S.tackOvershoot), '°', 'c-heel', 'Krängungsspitze − stabil', true)] : []),
     ...A.bio.map((b) => kpi(`❤️ Ø Puls · ${esc(b.label)}`, n1(b.avg, 0), 'bpm', 'c-hr', `max ${n1(b.max, 0)} · am Wind ${n1(b.course.up_all?.hr, 0)} · Wende +${n1(b.tackDhr, 0)}`)),
   ].join('');
   if (c.track.meta?.warning) $('#kpis').insertAdjacentHTML('beforeend', `<div class="kpi" style="grid-column:1/-1"><div class="k-sub">⌚ ${esc(c.track.meta.warning)}</div></div>`);
@@ -420,23 +500,25 @@ function renderAnalysis(fresh) {
   seg($('#width-seg'), ['none', ...(hasHeel(c) ? ['heel'] : []), 'speed', ...(A.bio.length ? ['hr'] : [])], state.width, (k) => (state.width = k));
   $('#ladder-chk').checked = state.ladder;
   // Track zeichnen
-  const T = { A, colorKey: state.color, widthKey: state.width, baseWidth: 3.5 };
-  mapView.show([T], { fit: fresh, maneuvers: A.maneuvers, ladder: state.ladder, selected: state.selMan });
-  const cr = T.colorRange || [0, 1], M = METRICS[state.color];
+  const colK = state.simple ? 'speed' : state.color, widK = state.simple ? 'none' : state.width;
+  const T = { A, colorKey: colK, widthKey: widK, baseWidth: 3.5 };
+  const doFit = fresh || mapView._fitA !== A; mapView._fitA = A; // erster Aufruf für diese Session (z. B. über die Übersicht) → einpassen
+  mapView.show([T], { fit: doFit, maneuvers: A.maneuvers, ladder: state.ladder && !state.simple, selected: state.selMan });
+  const cr = T.colorRange || [0, 1], M = METRICS[colK];
   $('#legend-bar').style.background = GRADIENT_CSS;
   $('#legend-lo').textContent = `${n1(cr[0])} ${M.unit}`; $('#legend-hi').textContent = `${n1(cr[1])} ${M.unit}`;
-  $('#legend-title').textContent = `Farbe = ${M.label}${state.width !== 'none' ? ' · Breite = ' + METRICS[state.width].label : ''}`;
+  $('#legend-title').textContent = `Farbe = ${M.label}${widK !== 'none' ? ' · Breite = ' + METRICS[widK].label : ''}`;
   renderWindPanel();
   renderManList();
   renderLegs();
   if (fresh || !tl || tl._A !== A) {
     charts.destroy(tl);
-    tl = charts.timeline($('#timeline'), A, { onCursor: (i) => setCursor(i, 'timeline'), onRange: syncFromTimeline });
+    tl = charts.timeline($('#timeline'), A, { onCursor: (i) => setCursor(i, 'timeline'), onRange: syncFromTimeline, simple: state.simple });
     tl._A = A;
   }
   setCursor(state.cursor, 'init');
   $$('#sync-seg button').forEach((b) => b.classList.toggle('active', (b.dataset.s === '1') === state.sync));
-  if (state.sync) setTimeout(syncFromMap, 120); else { mapView.setWindow(null); updateSyncInfo(); }
+  if (state.sync && !state.simple) setTimeout(syncFromMap, 120); else { mapView.setWindow(null); updateSyncInfo(); }
 }
 
 function renderWindPanel() {
@@ -588,7 +670,7 @@ function renderManeuvers() {
 // Abschnitte (Kreuz / Vorwind / Raum) der aktuellen Session; Auswahl gilt, solange die Session offen ist
 // Einheit: 'sec' = Kreuz/Vorwind/Raum, 'leg' = einzelne Schläge (feiner, für lange Abschnitte)
 function polarSections(c) {
-  const mode = state.pselMode || 'sec';
+  const mode = state.simple ? 'sec' : state.pselMode || 'sec';
   if (c.secsA !== c.A || c.secsMode !== mode) {
     const names = { up: 'Am Wind', down: 'Vorwind', reach: 'Raum' };
     c.secs = mode === 'leg' ? c.A.legs.map((l, k) => ({ ...l, name: `${k + 1} ${names[l.course]} ${l.side === 'stb' ? 'Stb' : 'Bb'}` })) : sections(c.A);
@@ -750,7 +832,7 @@ async function removeExtra(extraId) {
 function renderComparePick() {
   const el = $('#compare-pick'); if (!el) return;
   const ids = [...state.compare];
-  el.innerHTML = state.sessions.length ? state.sessions.map((s) => { const k = ids.indexOf(s.id); return `<label><input type="checkbox" data-id="${s.id}" ${k >= 0 ? 'checked' : ''}>${k >= 0 ? `<span class="swatch" style="background:${BOAT_COLORS[k % BOAT_COLORS.length]}"></span>` : ''}${esc(s.boat || s.name)} <span class="muted small">${fmt.date(s.start)}</span></label>`; }).join('') : '<span class="muted">Erst Sessions importieren.</span>';
+  el.innerHTML = state.sessions.length ? state.sessions.map((s) => { const k = ids.indexOf(s.id); return `<label><input type="checkbox" data-id="${s.id}" ${k >= 0 ? 'checked' : ''}>${k >= 0 ? `<span class="swatch" style="background:${BOAT_COLORS[k % BOAT_COLORS.length]}"></span>` : ''}${esc(s.boat && state.sessions.filter((o) => o.boat === s.boat).length < 2 ? s.boat : s.name)} <span class="muted small">${fmt.date(s.start)}</span></label>`; }).join('') : '<span class="muted">Erst Sessions importieren.</span>';
 }
 
 let cmpMap = null, cmpCharts = [];
@@ -758,7 +840,7 @@ async function renderCompare() {
   renderComparePick();
   const body = $('#compare-body');
   cmpCharts.forEach(charts.destroy); cmpCharts = [];
-  const ids = [...state.compare].filter((id) => state.sessions.some((s) => s.id === id)).slice(0, 6);
+  const all = [...state.compare].filter((id) => state.sessions.some((s) => s.id === id)), ids = all.slice(0, MAX_BOATS);
   if (ids.length < 1) { body.innerHTML = '<div class="empty">Sessions oben anhaken (oder in der Session-Liste „Vergleich“ wählen). Mehrere Boote derselben Session werden zeitlich synchronisiert, unterschiedliche Tage werden als Verlauf verglichen.</div>'; return; }
   busy(true, 'Lade Vergleich …'); await nextFrame();
   const items = [];
@@ -767,7 +849,11 @@ async function renderCompare() {
     items.push(state.cache.get(id));
   }
   busy(false);
-  const names = items.map((it) => it.rec.boat || it.rec.name), colors = items.map((_, k) => BOAT_COLORS[k % BOAT_COLORS.length]);
+  const names = items.map((it) => it.rec.boat || it.rec.name);
+  // gleiche Bootsnamen (z. B. gleiche Klasse) eindeutig machen
+  const orig = [...names];
+  orig.forEach((nm, k) => { if (orig.filter((x) => x === nm).length > 1) names[k] = items[k].rec.name !== nm && !names.includes(items[k].rec.name) ? items[k].rec.name : `${nm} ${k + 1}`; });
+  const colors = items.map((_, k) => BOAT_COLORS[k % BOAT_COLORS.length]);
   // zeitliche Überlappung?
   const t0 = Math.max(...items.map((it) => it.A.summary.start)), t1 = Math.min(...items.map((it) => it.A.summary.end));
   const sync = items.length > 1 && t1 - t0 > 5 * 60 * 1000;
@@ -797,23 +883,24 @@ async function renderCompare() {
   }).join('')}</tbody></table>`;
   const tacks = items.map((it) => it.A.maneuvers.filter((m) => m.type === 'tack' && !m.rounding));
   body.innerHTML = `
+    ${all.length > MAX_BOATS ? `<p class="warn-line">⚠️ ${all.length} Sessions angehakt – verglichen werden die ersten ${MAX_BOATS}.</p>` : ''}
     <p class="muted">${sync ? `⏱️ <b>Synchron</b>: ${items.length} Boote überlappen zeitlich (${fmt.time(t0)}–${fmt.time(t1)}). Ladder bezogen auf ${esc(names[0])}.` : items.length > 1 ? '📅 Keine zeitliche Überlappung – Vergleich der Kennzahlen (z. B. Entwicklung über mehrere Trainings).' : 'Wähle weitere Sessions zum Vergleichen.'}</p>
-    <div class="cmp-main">
+    <div class="cmp-main${items.length > 2 ? ' many' : ''}">
       <div class="card"><h3>Tracks</h3><div id="cmp-map" class="cmp-map"></div><p class="muted small" id="cmp-shade"></p>
-        ${sync ? `<div class="timeline-bar cmp-bar"><div class="seg" id="cmp-sync-seg" title="Zeitleisten an den Kartenausschnitt koppeln"><button data-s="0">Ganze Session</button><button data-s="1">🔗 Kartenausschnitt</button></div>
+        ${sync ? `<div class="timeline-bar cmp-bar x-only"><div class="seg" id="cmp-sync-seg" title="Zeitleisten an den Kartenausschnitt koppeln"><button data-s="0">Ganze Session</button><button data-s="1">🔗 Kartenausschnitt</button></div>
           <button class="btn sm" id="cmp-future" title="Ab dem Zeitleisten-Cursor kommenden Track grau darstellen">◐ Zukunft grau</button><span class="muted small" id="cmp-sync-info"></span></div>` : ''}
-        ${sync ? `<h3 style="margin-top:12px">Zeitleisten (zeitgleich) <span class="muted small" style="text-transform:none;letter-spacing:0">Finger/Maus auf der Zeitleiste = alle Boote auf der Karte · Aufziehen (iPad: Doppeltipp + wischen oder 2 Finger) = Zoom (alle gleich) · Doppelklick/-tipp = alles</span></h3>
-        ${items.map((it, k) => `<div class="tl-row"><div class="tl-label"><i style="background:${colors[k]}"></i>${esc(names[k])}</div><div class="timeline" id="cmp-tl-${k}"></div></div>`).join('')}` : ''}</div>
+        ${sync ? `<div class="${items.length > 3 ? 'tl-compact' : ''}"><h3 style="margin-top:12px">Zeitleisten (zeitgleich) <span class="muted small" style="text-transform:none;letter-spacing:0">Finger/Maus auf der Zeitleiste = alle Boote auf der Karte · Aufziehen (iPad: Doppeltipp + wischen oder 2 Finger) = Zoom (alle gleich) · Doppelklick/-tipp = alles</span></h3>
+        ${items.map((it, k) => `<div class="tl-row"><div class="tl-label"><i style="background:${colors[k]}"></i>${esc(names[k])}</div><div class="timeline" id="cmp-tl-${k}"></div></div>`).join('')}</div>` : ''}</div>
       <div class="card table-card cmp-kpi" style="margin:0"><h3>Kennzahlen</h3>${table}<p class="muted small">Grün = bester Wert der Reihe.</p></div>
     </div>
-    ${sync ? '<div class="card" style="margin-top:12px"><h3>Ladder: Luv-Abstand zum Referenzboot (+ = weiter in Luv)</h3><div id="cmp-ladder" class="ladder"></div></div>' : ''}
+    ${sync ? '<div class="card x-only" style="margin-top:12px"><h3>Ladder: Luv-Abstand zum Referenzboot (+ = weiter in Luv)</h3><div id="cmp-ladder" class="ladder"></div></div>' : ''}
     ${sync ? `<div class="card" style="margin-top:12px" id="st-card"><h3>⏱️ Speedtest – wer ist schneller, wenn beide nebeneinander segeln?</h3>
       <div class="st-ctl">Boot <select id="st-b">${names.map((nm, k) => `<option value="${k}" ${k === 1 ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
         gegen Referenz <select id="st-a">${names.map((nm, k) => `<option value="${k}" ${k === 0 ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
         <span class="muted small">max. Abstand <input id="st-dist" type="number" min="50" max="2000" step="50" value="${state.stDist || 400}"> m</span></div>
       <div id="st-body"></div></div>` : ''}
-    <div class="card" style="margin-top:12px" id="mc-card"><h3>🔄 Wendenvergleich – zwei Manöver direkt nebeneinander</h3><div class="st-ctl" id="mc-ctl"></div><div id="mc-body"></div></div>
-    <div class="cmp-grid">
+    <div class="card x-only" style="margin-top:12px" id="mc-card"><h3>🔄 Wendenvergleich – zwei Manöver direkt nebeneinander</h3><div class="st-ctl" id="mc-ctl"></div><div id="mc-body"></div></div>
+    <div class="cmp-grid x-only">
       <div class="card"><h3>Verlorene Meter je Wende</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.metersLost)), colors, names, 'm')}
         <h3>Wendewinkel</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.angle)), colors, names, '°')}
         <h3>Überschießende Krängung</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.overshoot)), colors, names, '°')}
@@ -838,7 +925,7 @@ async function renderCompare() {
   }
   // Zeitleisten aller Boote übereinander, zeitgleich gekoppelt
   if (sync) {
-    const tls = items.map((it, k) => charts.timeline($('#cmp-tl-' + k), it.A, { showTwd: false, onRange: cmpFromTimeline }));
+    const tls = items.map((it, k) => charts.timeline($('#cmp-tl-' + k), it.A, { showTwd: false, onRange: cmpFromTimeline, simple: state.simple }));
     cmpCharts.push(...tls);
     if (cmpX) cmpX.tls = tls;
     charts.linkTimelines(tls, (x) => {
@@ -855,7 +942,7 @@ async function renderCompare() {
     const fb = $('#cmp-future'); fb.classList.toggle('active', state.cmpFuture);
     fb.onclick = () => { state.cmpFuture = !state.cmpFuture; localStore('cmpfuture', state.cmpFuture ? '1' : '0'); fb.classList.toggle('active', state.cmpFuture); if (cmpX) cmpX.highlight = false; cmpDraw(); cmpInfo(); };
     cmpInfo();
-    if (state.cmpWin) setTimeout(cmpSyncFromMap, 700);
+    if (state.cmpWin && !state.simple) setTimeout(cmpSyncFromMap, 700);
   }
   renderManCompare(items, names, colors, sync);
   // Steckbrief
@@ -1044,6 +1131,11 @@ function renderSpeedTest(items, names, colors) {
 // ---------------- Events ----------------
 function bind() {
   $$('.tabs button').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
+  $('#mode-seg').onclick = (e) => { const m = e.target.closest('button')?.dataset.mode; if (m) setMode(m === 'simple'); };
+  $('#home-btn').onclick = () => setView('home');
+  $('#home-body').onclick = (e) => { const g = e.target.closest('[data-go]')?.dataset.go; if (g) homeGo(g); };
+  // „Was sehe ich hier?“: auf-/zugeklappt merken
+  $$('details.whatis').forEach((d) => { if (localStore('wi_' + d.dataset.w) === '0') d.open = false; d.addEventListener('toggle', () => localStore('wi_' + d.dataset.w, d.open ? '1' : '0')); });
   $('#file-input').onchange = (e) => { importFiles([...e.target.files]); e.target.value = ''; };
   const dz = $('#dropzone');
   ['dragenter', 'dragover'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('over'); }));
@@ -1402,11 +1494,13 @@ function bindVideo() {
 
 async function init() {
   const th = localStore('theme'); if (th) document.documentElement.dataset.theme = th;
+  applyMode(); document.body.dataset.view = 'sessions';
   bind(); updateTabs();
   try { await refreshSessions(); } catch (e) { toast('Speicher nicht verfügbar: ' + e.message, 8000); }
   const u = await db.usage(); if (u) $('#storage-info').textContent = `${state.sessions.length} Sessions · ${(u.usage / 1048576).toFixed(1)} MB belegt`;
   const last = localStore('last');
   if (last && state.sessions.some((s) => s.id === last)) { state.cur = await loadSession(last).catch(() => null); if (state.cur) { $('#current-label').textContent = `${state.cur.rec.name} · ${fmt.date(state.cur.A.summary.start)}`; updateTabs(); renderSessions(); } }
+  if (state.simple) setView('home');
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 init();

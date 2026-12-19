@@ -10,6 +10,7 @@ Es wird **kein Apple-Entwickler-Account** benötigt, und es gibt keinen Server: 
   Mac: per Drag & Drop oder Dateiauswahl. iPad: über die Dateien-App bzw. iCloud Drive.
 - **Archiv**: Sessions werden lokal gespeichert (IndexedDB, mit Originaldatei) und lassen sich mit Name, Boot, Revier,
   Tags und Notizen versehen. Ein **Backup** sichert alles als JSON-Datei; auf iPad/Mac über das Teilen-Menü direkt in die Dateien-App (iCloud Drive) oder per AirDrop aufs andere Gerät.
+- **Einfach / Experte**: Umschalter oben rechts. Einfach = Übersicht mit Kacheln (Karte, Manöver, Polar, Vergleich, Belastung, Video, Sessions, Anleitung) mit Vorschau-Werten, reduzierte Ansichten und Hinweisen „Was sehe ich hier?“. Experte = alle Funktionen mit Reiterleiste. Neue Nutzer starten einfach.
 - **Zeitleisten per Touch (iPad)**: 1 Finger wischen = Cursor · Doppeltipp + wischen oder 2 Finger = Bereich auswählen (hell markiert, Rest abgedunkelt, mit Uhrzeit und Dauer) · Doppeltipp = alles.
 - **Wind**:
   - **Auto-Kalibrierung**: Eine Basisrichtung kommt aus der Kursverteilung beider Bugs und der Krängungsrichtung.
@@ -128,6 +129,7 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
 ## Vergleich: Zeitleisten, Helligkeit, Wendenvergleich
 
 - Tracks in Bootsfarbe, Helligkeit = Speed (gemeinsame Skala).
+- Bis zu 8 Boote gleichzeitig; ab 3 Booten stehen die Kennzahlen in voller Breite unter der Karte.
 - Zeitgleiche Boote: Zeitleisten übereinander, Cursor und Zoom gekoppelt, Cursor zeigt alle Boote auf der Karte.
 - Wendenvergleich: je Boot ein Manöver wählen (automatische Paarung bei zeitgleichen Booten), Tabelle mit Differenz und Verläufe übereinander.
 
