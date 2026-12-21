@@ -1,11 +1,21 @@
 // Service Worker: App offline verfügbar machen, Kartenkacheln beim Ansehen zwischenspeichern.
-const VERSION = 'va-v25';
+// VERSION bei jeder Veröffentlichung hochzählen – die App wird immer vollständig aus dem Cache dieser Version geliefert.
+const VERSION = 'va-v26';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/analysis.js', 'js/parsers.js', 'js/db.js', 'js/map.js', 'js/charts.js', 'js/fitness.js', 'js/bio.js', 'js/video.js', 'js/speedtest.js',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/uplot/uPlot.iife.min.js', 'vendor/uplot/uPlot.min.css',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png'];
 const TILES = 'va-tiles', MAX_TILES = 3000;
 
-self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
+// Alle Dateien frisch vom Server holen (weder Browser-Cache noch Zwischenspeicher des Webservers), sonst landen alte in der neuen Version
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(VERSION).then((c) => Promise.all(SHELL.map(async (u) => {
+    const res = await fetch(`${u}?v=${VERSION}`, { cache: 'reload' });
+    if (!res.ok) throw new Error(`${u}: ${res.status}`);
+    await c.put(u, res);
+  }))));
+});
+// Neue Version wartet, bis die App sie übernimmt (beim Start automatisch, sonst über den Hinweis „Neue Version“)
+self.addEventListener('message', (e) => { if (e.data === 'SKIP_WAITING') self.skipWaiting(); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== TILES).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
@@ -25,15 +35,7 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (url.origin === location.origin) {
-    // App: Netz zuerst (immer aktuelle Version), offline aus dem Cache
-    // Netz zuerst, aber bei schwachem Netz nach 3 s die gespeicherte Version nehmen; Fehlerseiten nicht speichern
-    const cached = () => caches.match(e.request, { ignoreSearch: true });
-    const net = fetch(e.request).then((res) => { if (res.ok) { const cp = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, cp)); } return res; });
-    e.respondWith(new Promise((resolve) => {
-      let done = false; const finish = (r) => { if (!done && r) { done = true; resolve(r); } };
-      const timer = setTimeout(() => cached().then(finish), 3000);
-      net.then((res) => { clearTimeout(timer); if (res.ok) return finish(res); return cached().then((hit) => finish(hit || res)); })
-        .catch(() => { clearTimeout(timer); cached().then((hit) => finish(hit || Response.error())); });
-    }));
+    // App: immer aus dem Cache dieser Version – alle Dateien passen zusammen, auch bei schwachem Netz; Updates kommen als neue Version
+    e.respondWith(caches.open(VERSION).then((c) => c.match(e.request, { ignoreSearch: true })).then((hit) => hit || fetch(e.request)));
   }
 });

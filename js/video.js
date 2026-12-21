@@ -41,7 +41,7 @@ export async function videoMeta(file) {
     meta.make = /GoPro|GPMF|HERO\d/i.test(text) ? 'GoPro' : /Insta360/i.test(text) ? 'Insta360' : /com\.apple\.quicktime|Apple|iPhone|iPad/i.test(text) ? 'Apple' : /DJI/i.test(text) ? 'DJI' : null;
     // Apple: Aufnahmezeit mit Zeitzone, z. B. "2026-06-06T10:15:30+0200"
     const ad = text.match(/(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})([+-]\d{2}:?\d{2}|Z)/);
-    if (ad) { const t = Date.parse(ad[1] + (ad[2] === 'Z' ? 'Z' : ad[2].replace(/^([+-]\d{2}):?(\d{2})$/, '$1:$2'))); if (Number.isFinite(t)) { meta.start = t; meta.source = 'Aufnahmezeit (mit Zeitzone)'; meta.tzKnown = true; } }
+    if (ad) { const t = Date.parse(ad[1] + (ad[2] === 'Z' ? 'Z' : ad[2].replace(/^([+-]\d{2}):?(\d{2})$/, '$1:$2'))); if (Number.isFinite(t)) { meta.start = t; meta.source = 'Aufnahmezeit (mit Zeitzone)'; meta.tzKnown = ad[2] !== 'Z'; } }
     // mvhd: Erstellzeit + Dauer
     const mv = child(moov, 8, moov.byteLength, 'mvhd');
     if (mv) {
@@ -59,14 +59,28 @@ export async function videoMeta(file) {
   return meta;
 }
 
-// Versatz in ganzen Stunden, damit das Video in die Session fällt (Kamera-Uhr in Ortszeit / falsche Zeitzone)
-export function hourFix(vStart, vDur, sStart, sEnd) {
-  const ov = (s) => Math.max(0, Math.min(vStart + s + vDur * 1000, sEnd) - Math.max(vStart + s, sStart));
-  if (ov(0) > 0) return 0;
-  // zuerst: Kamera hat Ortszeit als UTC gespeichert (typisch GoPro) → um die Zeitzone dieses Geräts verschieben
-  const tz = new Date(vStart).getTimezoneOffset() * 60;
-  if (tz && ov(tz * 1000) > 0) return tz;
+// ---------- Uhrzeit der Kamera → Versatz (s) zur echten Zeit ----------
+//  • Zeitzone im Video bekannt (iPhone): Zeit stimmt, nie verschieben
+//  • GoPro speichert Ortszeit, als wäre es UTC: zuerst um die Zeitzone dieses Geräts korrigieren – auch wenn die
+//    unkorrigierte Zeit zufällig ebenfalls in die Session fällt (mehrstündige Regattatage)
+const tzFix = (meta) => new Date(meta.start).getTimezoneOffset() * 60;
+const isLocalClock = (meta) => meta.make === 'GoPro' && meta.source !== 'Dateidatum (ungenau)';
+const overlapOf = (meta, dur, sStart, sEnd) => (fix) => { const a = meta.start + fix * 1000; return Math.max(0, Math.min(a + Math.max(1, dur || 0) * 1000, sEnd) - Math.max(a, sStart)); };
+
+// Vom Nutzer gewählte Session: Versatz suchen, mit dem das Video hineinfällt (notfalls beliebige ganze Stunden)
+export function hourFix(meta, dur, sStart, sEnd) {
+  if (meta.tzKnown || !meta.start) return 0;
+  const ov = overlapOf(meta, dur, sStart, sEnd), tz = tzFix(meta);
+  for (const fix of isLocalClock(meta) ? [tz, 0] : [0, tz]) if (ov(fix) > 0) return fix;
   let best = 0, bo = 0;
-  for (let k = 1; k <= 14; k++) for (const h of [-k, k]) { const o = ov(h * 3600000); if (o > bo) { bo = o; best = h; } }
-  return best * 3600;
+  for (let k = 1; k <= 14; k++) for (const h of [-k, k]) { const o = ov(h * 3600); if (o > bo) { bo = o; best = h * 3600; } }
+  return best;
 }
+// Automatische Zuordnung („Alle Videos“): nur plausible Versätze, der erste mit Treffer gilt für alle Sessions.
+// Lieber „keine passende Session“ melden, als ein Video vom Abend in die Fahrt vom Mittag zu schieben.
+export function plausibleFixes(meta) {
+  if (meta.tzKnown) return [0];
+  if (isLocalClock(meta)) return [tzFix(meta)];
+  return /^(Insta360|DJI)$/.test(meta.make || '') && meta.source !== 'Dateidatum (ungenau)' ? [...new Set([0, tzFix(meta)])] : [0];
+}
+export const videoOverlap = (meta, dur, fix, sStart, sEnd) => overlapOf(meta, dur, sStart, sEnd)(fix);

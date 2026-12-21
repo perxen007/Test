@@ -6,7 +6,7 @@ import { MapView, METRICS, GRADIENT_CSS, BOAT_COLORS, rangeOf } from './map.js';
 import * as charts from './charts.js';
 import { parseFitnessFile, fitnessToTrack, FITNESS_RE } from './fitness.js';
 import { analyzeBio, overlap, ZONES, estimateOffset, boatDistance } from './bio.js';
-import { videoMeta, hourFix } from './video.js';
+import { videoMeta, hourFix, plausibleFixes, videoOverlap } from './video.js';
 import { speedTest } from './speedtest.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -36,6 +36,10 @@ function localStore(k, v) { try { if (v === undefined) return localStorage.getIt
 // ---------------- Hilfen ----------------
 function toast(msg, ms = 3200) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), ms); }
 function busy(on, text = 'Analysiere …') { $('#busy').hidden = !on; $('#busy-text').textContent = text; }
+// Fehlertext für den Nutzer; voller Speicher ist auf dem iPad der häufigste Grund
+const errText = (e) => (e?.name === 'QuotaExceededError' || /quota/i.test(e?.message || '') ? 'Speicher voll – nicht gespeichert. Bitte Videos oder alte Sessions löschen (vorher Backup sichern).' : e?.message || String(e));
+// Klick-/Import-Funktionen absichern: Bei einem Fehler nie mit dem „Bitte warten“-Schleier hängen bleiben, sondern melden
+const safe = (fn) => async (...a) => { try { return await fn(...a); } catch (e) { console.error(e); busy(false); toast('Fehler: ' + errText(e), 8000); } };
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 
 function manLabel(m) {
@@ -61,8 +65,17 @@ async function loadSession(id) {
   for (const e of rec.extras || []) {
     try { sources.push({ ...e, f: e.self ? mainFit : await parseFitnessFile(e.fileName, e.raw) }); } catch (err) { toast(`${e.fileName}: ${err.message}`, 5000); }
   }
+  // Originaldateien nach dem Auswerten nicht im Arbeitsspeicher behalten (sie stehen in der Datenbank)
+  delete rec.raw; for (const e of [...(rec.extras || []), ...sources]) delete e.raw;
   const c = { rec, track, sources, A: analyze(track, rec.settings || {}) };
   runBio(c);
+  return c;
+}
+// geladene weitere Boote (Vergleich, Video); nur die zuletzt benutzten behalten – jedes belegt viele MB
+async function cachedSession(id) {
+  const c = state.cache.get(id) || await loadSession(id);
+  state.cache.delete(id); state.cache.set(id, c);
+  while (state.cache.size > MAX_BOATS) state.cache.delete(state.cache.keys().next().value);
   return c;
 }
 function decorate(A) { for (const m of A.maneuvers) m.label = manLabel(m); }
@@ -113,10 +126,10 @@ async function importFiles(files) {
         warning: track.meta.warning || null,
       };
       // Duplikat?
-      if (state.sessions.some((s) => s.fileName === f.name && s.start === rec.start)) { toast(`${f.name} ist bereits importiert`); continue; }
+      if ([...state.sessions, ...newRecs].some((s) => s.fileName === f.name && s.start === rec.start)) { toast(`${f.name} ist bereits importiert`); continue; }
       await db.put(rec); ok++; newRecs.push(rec);
       if (track.meta.warning) toast(track.meta.warning, 6000);
-    } catch (e) { console.error(e); toast(`Fehler bei ${f.name}: ${e.message}`, 6000); }
+    } catch (e) { console.error(e); toast(`Fehler bei ${f.name}: ${errText(e)}`, 6000); }
   }
   if (vak.length) await refreshSessions();
   // bereits importierte Uhr-Sessions (Garmin mit GPS) den neuen Booten zuordnen – bei zeitgleichen Booten per GPS-Abstand
@@ -142,7 +155,7 @@ async function importFiles(files) {
     await refreshSessions();
   }
   const msgs = [...mergedMsgs];
-  for (const f of fit) { busy(true, `Lese ${f.name} …`); await nextFrame(); try { msgs.push(await attachFitness(f, null)); ok++; } catch (e) { console.error(e); msgs.push(`${f.name}: ${e.message}`); } }
+  for (const f of fit) { busy(true, `Lese ${f.name} …`); await nextFrame(); try { msgs.push(await attachFitness(f, null)); ok++; } catch (e) { console.error(e); msgs.push(`${f.name}: ${errText(e)}`); } state.sessions = await db.list(); /* nächste Uhr muss diese schon kennen (Dubletten, gleiche Crew) */ }
   busy(false);
   await refreshSessions();
   if (msgs.length) toast(msgs.join(' · '), 7000); else if (ok) toast(`${ok} Datei(en) importiert`);
@@ -189,12 +202,13 @@ async function pickBoat(f, cands, what) {
   if (!cands.length) return null;
   const r = await rankBoats(f, cands), [a, b] = r, gps = f.hasGps && Number.isFinite(a.d);
   const dists = r.filter((x) => Number.isFinite(x.d)).map((x) => `${mTxt(x.d)} zu ${boatName(x.s)}`).join(', ');
-  if (!gps && cands.length === 1) return { s: cands[0], info: '' };
+  if (!f.hasGps && cands.length === 1) return { s: cands[0], info: '' };
   if (gps && a.d < 40 && (!b || a.d < 0.5 * b.d)) return { s: a.s, info: cands.length > 1 ? ` – per GPS erkannt (Ø ${dists})` : '' };
   if (gps && a.d > 100) return { own: true, info: ` – GPS passt zu keinem Boot (Ø ${dists})` };
   busy(false);
   const s = await chooseBoat(`Zu welchem Boot gehört ${what}?`, gps
     ? `Zur selben Zeit war ${cands.length > 1 ? 'mehr als ein Boot' : 'ein anderes Boot'} auf dem Wasser und die GPS-Spur der Uhr passt nicht eindeutig (Abstand: ${dists}). Gehört die Uhr zu einer Crew ohne Vakaros, „Eigenes Boot“ wählen.`
+    : f.hasGps ? 'Uhr und Boot waren zwar zur selben Zeit an, aber kaum gemeinsam in Fahrt (z. B. nur im Hafen) – per GPS lässt sich das nicht entscheiden.'
     : 'Mehrere Boote waren zur selben Zeit auf dem Wasser und die Uhr hat kein GPS – bitte das Boot wählen.', r, 'Keinem zuordnen', f.hasGps ? '⛵ Eigenes Boot (nur Garmin)' : '');
   if (s === 'own') return { own: true, info: ' – von dir so gewählt' };
   return s ? { s, info: ' – von dir zugeordnet' } : null;
@@ -209,6 +223,16 @@ function chooseBoat(title, text, ranked, noneLabel = 'Keinem zuordnen', ownLabel
     $('#boat-dlg-list').onclick = (e) => { const k = e.target.closest('[data-k]')?.dataset.k; if (k != null) { val = ranked[+k].s; dlg.close(); } };
     dlg.returnValue = '';
     dlg.addEventListener('close', () => res(dlg.returnValue === 'own' ? 'own' : val), { once: true });
+    dlg.showModal();
+  });
+}
+// Backup enthält eine vorhandene Session mit anderem Stand: 'merge' | 'replace' | 'keep' (auch bei Abbruch)
+function askRestore(s) {
+  return new Promise((res) => {
+    const dlg = $('#restore-dlg');
+    $('#restore-text').textContent = `Im Backup sind Sessions, die es auf diesem Gerät schon gibt, aber mit anderem Stand – z. B. „${s.name}“ vom ${fmt.date(s.start)}. Was soll mit diesen Sessions passieren? Neue Sessions werden in jedem Fall ergänzt.`;
+    dlg.returnValue = '';
+    dlg.addEventListener('close', () => res(['merge', 'replace'].includes(dlg.returnValue) ? dlg.returnValue : 'keep'), { once: true });
     dlg.showModal();
   });
 }
@@ -237,9 +261,8 @@ async function moveExtra(extraId) {
   if (tex.some((e) => e.sig && e.sig === ex.sig)) return toast(`Diese Aufzeichnung hängt bereits an „${tr.name}“`);
   const est = await gpsOffset(tr, f);
   const off = est?.sure ? est.offsetSec : hourOffset(tr.summary.start, f.start, tr.summary.end, f.end);
-  tex.push({ ...ex, offsetSec: off, label: /^Person \d+$/.test(ex.label) ? `Person ${tex.length + 1}` : ex.label });
-  await db.update(tr.id, { extras: tex });
-  await db.update(rec.id, { extras: rec.extras.filter((e) => e.id !== extraId) });
+  await db.update(tr.id, (t) => { const n = t.extras || []; return { extras: [...n, { ...ex, offsetSec: off, label: /^Person \d+$/.test(ex.label) ? `Person ${n.length + 1}` : ex.label }] }; });
+  await db.update(rec.id, (t) => ({ extras: (t.extras || []).filter((e) => e.id !== extraId) }));
   state.cache.delete(rec.id); state.cache.delete(tr.id);
   state.cur = await loadSession(rec.id);
   await refreshSessions();
@@ -256,7 +279,7 @@ async function detachExtra(extraId, sure = false) {
   if (!sure && !confirm(`„${ex.label}“ (${ex.device || ex.fileName}) abtrennen?\nDaraus wird ein eigenes Boot nur mit den Garmin-Daten (GPS + Puls) – z. B. für eine Crew ohne Vakaros.`)) return;
   busy(true, 'Lege eigenes Boot an …'); await nextFrame();
   const id = await createWatchSession(ex.fileName, ex.raw, f, { label: ex.label, hfmax: ex.hfmax });
-  await db.update(rec.id, { extras: rec.extras.filter((e) => e.id !== extraId) });
+  await db.update(rec.id, (t) => ({ extras: (t.extras || []).filter((e) => e.id !== extraId) }));
   state.cache.delete(rec.id);
   state.cur = await loadSession(rec.id);
   await refreshSessions(); busy(false);
@@ -281,17 +304,19 @@ async function mergeWatchSession(watchId, targetId) {
   const w = await db.get(watchId), rec = await db.get(targetId);
   const f = await parseFitnessFile(w.fileName, w.raw);
   if (!f.hasHr) return `${w.fileName}: enthält keinen Puls – nicht angehängt`;
-  const extras = rec.extras || [], sig = fitSig(f);
-  if (!extras.some((e) => e.sig === sig)) {
-    const self = (w.extras || []).find((e) => e.self) || {};
-    const est = await gpsOffset(rec, f);
-    const off = self.offsetSec || (est?.sure ? est.offsetSec : hourOffset(rec.summary.start, f.start, rec.summary.end, f.end));
-    extras.push({ id: newId(), sig, label: self.label && !/^Person \d+$/.test(self.label) ? self.label : `Person ${extras.length + 1}`, fileName: w.fileName, raw: w.raw,
-      device: f.device, hasStrap: !!f.hasStrap, offsetSec: off, hfmax: self.hfmax ?? null, start: f.start, end: f.end });
-    await db.update(rec.id, { extras });
-  }
-  // Videos der Uhr-Session mitnehmen (sonst verschwinden sie und bleiben unsichtbar im Speicher)
-  if ((w.videos || []).length) await db.update(rec.id, { videos: [...((await db.get(rec.id)).videos || []), ...w.videos] });
+  const self = (w.extras || []).find((e) => e.self) || {}, est = await gpsOffset(rec, f);
+  const clock = est?.sure ? est.offsetSec : hourOffset(rec.summary.start, f.start, rec.summary.end, f.end); // Uhrzeit der Uhr ↔ Boot
+  const main = { id: newId(), sig: fitSig(f), label: self.label || 'Person 1', fileName: w.fileName, raw: w.raw, device: f.device, hasStrap: !!f.hasStrap,
+    offsetSec: self.offsetSec || clock, hfmax: self.hfmax ?? null, start: f.start, end: f.end };
+  // weitere Personen der Uhr-Session: ihr Versatz gilt relativ zu deren Uhrzeit
+  const add = [main, ...(w.extras || []).filter((e) => !e.self && e.raw).map((e) => ({ ...e, offsetSec: (e.offsetSec || 0) + clock }))];
+  await db.update(targetId, (t) => {
+    // alles aus der Uhr-Session übernehmen – sie wird danach gelöscht
+    const extras = [...(t.extras || [])];
+    for (const e of add) if (!extras.some((x) => x.id === e.id || (x.sig && x.sig === e.sig))) extras.push({ ...e, label: /^Person \d+$/.test(e.label) ? `Person ${extras.length + 1}` : e.label });
+    const notes = w.notes?.trim() ? [t.notes, `(aus „${w.name}“) ${w.notes}`].filter(Boolean).join('\n\n') : t.notes;
+    return { extras, notes, spot: t.spot || w.spot || '', tags: [...new Set([...(t.tags || []), ...(w.tags || []).filter((x) => x !== 'Uhr')])], videos: [...(t.videos || []), ...(w.videos || [])] };
+  });
   await db.remove(watchId); state.compare.delete(watchId); state.cache.delete(watchId); state.cache.delete(targetId);
   if (state.cur?.rec.id === watchId || state.cur?.rec.id === targetId) { state.cur = null; $('#current-label').textContent = ''; updateTabs(); }
   return `❤️ ${f.device} → „${rec.name}“ zusammengeführt`;
@@ -333,8 +358,8 @@ async function attachFitness(file, targetId) {
     // gleiche Aktivität (z. B. .fit und Garmin-ZIP derselben Aufzeichnung) nicht doppelt anhängen
     const sig = fitSig(f);
     if (extras.some((e) => e.sig === sig)) return `${file.name}: diese Aufzeichnung ist bereits an „${rec.name}“`;
-    extras.push({ id: newId(), sig, label: `Person ${extras.length + 1}`, fileName: file.name, raw, device: f.device, hasStrap: !!f.hasStrap, offsetSec: off, hfmax: null, start: f.start, end: f.end });
-    await db.update(rec.id, { extras });
+    const ex = { id: newId(), sig, fileName: file.name, raw, device: f.device, hasStrap: !!f.hasStrap, offsetSec: off, hfmax: null, start: f.start, end: f.end };
+    await db.update(rec.id, (t) => { const n = t.extras || []; return { extras: [...n, { ...ex, label: `Person ${n.length + 1}` }] }; });
     const ov = overlap(f.start + off * 1000, f.end + off * 1000, rec.summary.start, rec.summary.end);
     return `❤️ ${f.device} → „${rec.name}“${f.hasHr ? '' : ' (ohne Puls!)'}${pickInfo}${off ? ` – Uhrzeit wich um ${offText(off)} ab, per GPS automatisch ausgeglichen` : ''}${ov < 60000 ? ' – Zeiten überlappen kaum, Zeitversatz prüfen' : ''}`;
   }
@@ -345,6 +370,8 @@ async function attachFitness(file, targetId) {
   const hint = near && near.d < 24 * 3600000 ? ` Nächste Vakaros-Session „${near.s.name}“ liegt ${near.d < 3600000 ? Math.round(near.d / 60000) + ' min' : (near.d / 3600000).toFixed(1).replace('.', ',') + ' h'} daneben – falls zusammengehörig: Uhr-Session „Bearbeiten“ → „Mit Vakaros-Session verbinden“.` : '';
   return `${file.name}: keine Vakaros-Session zur selben Zeit – als eigene Session aus dem Uhr-GPS angelegt (ohne Krängung).${hint}`;
 }
+
+const importSafe = safe((files) => importFiles(files));
 
 async function refreshSessions() { state.sessions = await db.list(); renderSessions(); renderComparePick(); }
 
@@ -357,16 +384,20 @@ async function openSession(id, view = 'map') {
     $('#current-label').textContent = `${state.cur.rec.name} · ${fmt.date(state.cur.A.summary.start)}`;
     updateTabs(); renderSessions();
     setView(state.simple && view === 'map' ? 'home' : view, true);
-  } catch (e) { console.error(e); toast('Fehler: ' + e.message, 6000); }
+  } catch (e) { console.error(e); toast('Fehler: ' + errText(e), 6000); }
   busy(false);
 }
 
+const setSettings = safe((patch) => applySettings(patch));
 async function applySettings(patch) {
   const c = state.cur; if (!c) return;
-  c.rec.settings = { ...(c.rec.settings || {}), ...patch };
+  const settings = { ...(c.rec.settings || {}), ...patch };
   busy(true, 'Neu analysieren …'); await nextFrame();
-  c.A = analyze(c.track, c.rec.settings); runBio(c);
-  await db.update(c.rec.id, { settings: c.rec.settings, summary: summaryForStore(c.A) });
+  const A = analyze(c.track, settings);
+  c.rec.settings = settings; c.A = A; runBio(c);
+  try { await db.update(c.rec.id, { settings, summary: summaryForStore(A) }); }
+  catch (e) { console.error(e); toast('Einstellung gilt nur bis zum Schließen der App: ' + errText(e), 8000); }
+  if (state.cur !== c) return busy(false);
   state.cache.clear(); state.selMan = null;
   refreshSessions(); // Session-Karte (Wenden/Halsen, Wind) aktualisieren
   busy(false);
@@ -527,7 +558,7 @@ async function sessionAction(id, act, target) {
       ${boats.map(({ s }) => `<option value="${esc(s.id)}">${esc(s.name)} · ${fmt.date(s.summary.start)} ${fmt.time(s.summary.start).slice(0, 5)}–${fmt.time(s.summary.end).slice(0, 5)}</option>`).join('')}</select></label>
       <p class="muted small">Puls und Uhr-Daten werden an die gewählte Vakaros-Session angehängt, die Uhr-Session verschwindet aus der Liste. Weicht die Uhrzeit um ganze Stunden ab (Zeitzone), wird das automatisch ausgeglichen.</p>`);
     dlg.returnValue = ''; dlg.showModal();
-    dlg.onclose = async () => {
+    dlg.onclose = safe(async () => {
       if (dlg.returnValue !== 'ok') return;
       const patch = { name: f.name.value.trim() || rec.name, boat: f.boat.value.trim(), spot: f.spot.value.trim(), tags: f.tags.value.split(',').map((t) => t.trim()).filter(Boolean), notes: f.notes.value };
       if (ex.length) {
@@ -541,12 +572,12 @@ async function sessionAction(id, act, target) {
       state.cache.delete(id);
       const mergeTo = $('#extras-edit [data-f="merge"]')?.value;
       if (mergeTo) {
-        try { toast(await mergeWatchSession(id, mergeTo), 5000); } catch (e) { console.error(e); toast('Fehler: ' + e.message, 6000); }
+        try { toast(await mergeWatchSession(id, mergeTo), 5000); } catch (e) { console.error(e); toast('Fehler: ' + errText(e), 6000); }
         await refreshSessions(); return openSession(mergeTo, state.view === 'sessions' ? 'map' : state.view);
       }
       if (state.cur?.rec.id === id) { state.cur = await loadSession(id); setView(state.view, false); }
-      refreshSessions();
-    };
+      await refreshSessions();
+    });
   }
 }
 
@@ -673,15 +704,15 @@ function renderWindPanel() {
       ${Number.isFinite(sug) && Math.abs(sug - (st.heelOffset || 0)) > 0.4 ? `<button class="btn sm" id="heel-sug">Vorschlag ${n1(sug)}° übernehmen</button>` : ''}</div>
     <div class="hint">Vorschlag = Mittel der Am-Wind-Krängung beider Bugs (Sensor schief montiert?)</div>
     <div class="row">Verlust-Fenster −<input type="number" id="lp-in" min="3" max="30" value="${st.lossPre}"> s … +<input type="number" id="lq-in" min="5" max="60" value="${st.lossPost}"> s</div>`;
-  $('#wind-mode').onclick = (e) => { const m = e.target.dataset.m; if (!m || e.target.disabled) return; applySettings(m === 'manual' ? { twdMode: 'manual', twd: Math.round(S.twd) } : { twdMode: m, ...(m === 'auto' ? { twdBase: null } : {}) }); };
-  $('#twd-set').onclick = () => applySettings({ twdMode: 'manual', twd: +$('#twd-in').value });
-  const tf = $('#twd-follow'); if (tf) tf.onchange = () => applySettings({ twdFollow: tf.checked });
-  $$('#wind-panel [data-alt]').forEach((bt) => (bt.onclick = () => applySettings({ twdMode: 'auto', twdBase: bt.dataset.alt === 'reset' ? null : +bt.dataset.alt })));
-  $('#tws-in').onchange = (e) => applySettings({ tws: e.target.value === '' ? null : +e.target.value });
-  $('#heel-in').onchange = (e) => applySettings({ heelOffset: +e.target.value || 0 });
-  const hs = $('#heel-sug'); if (hs) hs.onclick = () => applySettings({ heelOffset: Math.round(sug * 2) / 2 });
-  $('#lp-in').onchange = (e) => applySettings({ lossPre: +e.target.value });
-  $('#lq-in').onchange = (e) => applySettings({ lossPost: +e.target.value });
+  $('#wind-mode').onclick = (e) => { const m = e.target.dataset.m; if (!m || e.target.disabled) return; setSettings(m === 'manual' ? { twdMode: 'manual', twd: Math.round(S.twd) } : { twdMode: m, ...(m === 'auto' ? { twdBase: null } : {}) }); };
+  $('#twd-set').onclick = () => setSettings({ twdMode: 'manual', twd: +$('#twd-in').value });
+  const tf = $('#twd-follow'); if (tf) tf.onchange = () => setSettings({ twdFollow: tf.checked });
+  $$('#wind-panel [data-alt]').forEach((bt) => (bt.onclick = () => setSettings({ twdMode: 'auto', twdBase: bt.dataset.alt === 'reset' ? null : +bt.dataset.alt })));
+  $('#tws-in').onchange = (e) => setSettings({ tws: e.target.value === '' ? null : +e.target.value });
+  $('#heel-in').onchange = (e) => setSettings({ heelOffset: +e.target.value || 0 });
+  const hs = $('#heel-sug'); if (hs) hs.onclick = () => setSettings({ heelOffset: Math.round(sug * 2) / 2 });
+  $('#lp-in').onchange = (e) => setSettings({ lossPre: +e.target.value });
+  $('#lq-in').onchange = (e) => setSettings({ lossPost: +e.target.value });
 }
 
 function renderManList() {
@@ -955,7 +986,7 @@ async function removeExtra(extraId) {
   const c = state.cur; if (!c) return;
   const rec = await db.get(c.rec.id), ex = (rec.extras || []).find((e) => e.id === extraId); if (!ex) return;
   if (!confirm(`„${ex.label}“ (${ex.device || ex.fileName}) aus dieser Session entfernen?${ex.self ? '\nHinweis: Das ist der Puls der Uhr-Aufzeichnung selbst – die Session bleibt, aber ohne Puls.' : ''}`)) return;
-  await db.update(rec.id, { extras: rec.extras.filter((e) => e.id !== extraId) });
+  await db.update(rec.id, (t) => ({ extras: (t.extras || []).filter((e) => e.id !== extraId) }));
   state.cache.delete(rec.id);
   state.cur = await loadSession(rec.id);
   await refreshSessions();
@@ -980,10 +1011,10 @@ async function renderCompare() {
   busy(true, 'Lade Vergleich …'); await nextFrame();
   const items = [];
   for (const id of ids) {
-    if (!state.cache.has(id)) { try { state.cache.set(id, await loadSession(id)); } catch (e) { toast(e.message); continue; } }
-    items.push(state.cache.get(id));
+    try { items.push(await cachedSession(id)); } catch (e) { toast(errText(e)); }
   }
   busy(false);
+  if (!items.length) { body.innerHTML = '<div class="empty">Die Sessions konnten nicht geladen werden.</div>'; return; }
   const names = items.map((it) => it.rec.boat || it.rec.name);
   // gleiche Bootsnamen (z. B. gleiche Klasse) eindeutig machen
   const orig = [...names];
@@ -1271,23 +1302,23 @@ function bind() {
   $('#home-body').onclick = (e) => { const g = e.target.closest('[data-go]')?.dataset.go; if (g) homeGo(g); };
   // „Was sehe ich hier?“: auf-/zugeklappt merken
   $$('details.whatis').forEach((d) => { if (localStore('wi_' + d.dataset.w) === '0') d.open = false; d.addEventListener('toggle', () => localStore('wi_' + d.dataset.w, d.open ? '1' : '0')); });
-  $('#file-input').onchange = (e) => { importFiles([...e.target.files]); e.target.value = ''; };
+  $('#file-input').onchange = (e) => { importSafe([...e.target.files]); e.target.value = ''; };
   const dz = $('#dropzone');
   ['dragenter', 'dragover'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add('over'); }));
   ['dragleave', 'drop'].forEach((ev) => document.addEventListener(ev, (e) => { e.preventDefault(); if (ev === 'drop' || e.target === dz) dz.classList.remove('over'); }));
-  document.addEventListener('drop', (e) => { const f = [...(e.dataTransfer?.files || [])].filter((x) => /\.(vkx|csv|fit|tcx|gpx|zip)$/i.test(x.name)); if (f.length) importFiles(f); else if (e.dataTransfer?.files?.length) toast('Nur .vkx, .csv, .fit, .tcx, .gpx oder .zip'); });
+  document.addEventListener('drop', (e) => { const f = [...(e.dataTransfer?.files || [])].filter((x) => /\.(vkx|csv|fit|tcx|gpx|zip)$/i.test(x.name)); if (f.length) importSafe(f); else if (e.dataTransfer?.files?.length) toast('Nur .vkx, .csv, .fit, .tcx, .gpx oder .zip'); });
   $('#search').oninput = renderSessions;
   $('#session-list').onclick = (e) => {
     const card = e.target.closest('.s-card'); if (!card) return;
     const act = e.target.closest('[data-act]')?.dataset.act;
-    if (act) { if (act !== 'cmp' || e.target.tagName === 'INPUT') sessionAction(card.dataset.id, act, e.target); return; }
+    if (act) { if (act !== 'cmp' || e.target.tagName === 'INPUT') safe(sessionAction)(card.dataset.id, act, e.target); return; }
     openSession(card.dataset.id);
   };
   // Backup: auf iPad/Mac über das Teilen-Menü (Dateien/iCloud Drive, AirDrop), sonst Download
-  const download = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+  const download = (blob, name) => { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 120000); /* Safari fragt vor dem Laden nach */ };
   $('#backup-btn').onclick = async () => {
     busy(true, 'Backup wird erstellt …'); let blob;
-    try { blob = await exportBackup(); } catch (e) { busy(false); return toast('Backup fehlgeschlagen: ' + e.message, 6000); }
+    try { blob = await exportBackup(); } catch (e) { busy(false); return toast('Backup fehlgeschlagen: ' + errText(e), 6000); }
     busy(false);
     const name = `vakaros-backup-${new Date().toISOString().slice(0, 10)}.json`;
     let file = null; try { file = new File([blob], name, { type: 'application/json' }); } catch { file = null; }
@@ -1302,7 +1333,17 @@ function bind() {
     $('#share-dl').onclick = () => { download(blob, name); dlg.close(); toast('Backup heruntergeladen'); };
     dlg.showModal();
   };
-  $('#backup-input').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { const n = await importBackup(await f.text()); toast(`${n} Sessions wiederhergestellt`); refreshSessions(); } catch (err) { toast(err.message); } e.target.value = ''; };
+  $('#backup-input').onchange = safe(async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    busy(true, 'Backup wird geladen …'); await nextFrame();
+    const sum = (r) => [`${r.added} neu`, r.changed && `${r.changed} aktualisiert`, r.kept && `${r.kept} unverändert behalten`, r.same && `${r.same} bereits aktuell`].filter(Boolean).join(', ');
+    let msg;
+    try { msg = 'Backup geladen: ' + sum(await importBackup(f, async (s) => { busy(false); const m = await askRestore(s); busy(true, 'Backup wird geladen …'); return m; })); }
+    catch (err) { console.error(err); msg = `Backup: ${errText(err)}${err.partial?.added || err.partial?.changed ? ` – bis dahin geladen: ${sum(err.partial)}` : ''}`; }
+    state.cache.clear(); await refreshSessions(); updateStorageInfo();
+    if (state.cur) { state.cur = await loadSession(state.cur.rec.id).catch(() => null); updateTabs(); setView(state.view, false); }
+    busy(false); toast(msg, 9000);
+  });
   $('#side-toggle').onclick = () => { $('#side').classList.toggle('collapsed'); mapView?.invalidate(); };
   $('#ladder-chk').onchange = (e) => { state.ladder = e.target.checked; renderAnalysis(false); };
   $('#man-list').onclick = (e) => { const it = e.target.closest('.man-item'); if (it) selectManeuver(state.cur.A.maneuvers[+it.dataset.k]); };
@@ -1325,14 +1366,14 @@ function bind() {
     const m = state.cur.A.maneuvers[+tr.dataset.k];
     if (e.target.dataset.map) { setView('map'); selectManeuver(m); } else if (e.target.dataset.video) playManeuverVideo(m); else selectManeuver(m);
   };
-  $('#hr-input').onchange = async (e) => {
+  $('#hr-input').onchange = safe(async (e) => {
     const files = [...e.target.files]; e.target.value = ''; const target = state.attachTarget; state.attachTarget = null;
-    const msgs = []; for (const f of files) { busy(true, `Lese ${f.name} …`); await nextFrame(); try { msgs.push(await attachFitness(f, target)); } catch (err) { msgs.push(`${f.name}: ${err.message}`); } }
+    const msgs = []; for (const f of files) { busy(true, `Lese ${f.name} …`); await nextFrame(); try { msgs.push(await attachFitness(f, target)); } catch (err) { msgs.push(`${f.name}: ${errText(err)}`); } state.sessions = await db.list(); }
     busy(false); await refreshSessions(); toast(msgs.join(' · '), 7000); state.cache.clear();
     if (state.cur && (!target || state.cur.rec.id === target)) { state.cur = await loadSession(state.cur.rec.id); setView(state.view, false); }
-  };
+  });
   $('#fit-attach').onclick = () => { state.attachTarget = state.cur?.rec.id; $('#hr-input').click(); };
-  $('#fit-body').onclick = (e) => { const rm = e.target.closest('[data-rm]'); if (rm) return removeExtra(rm.dataset.rm); const mv = e.target.closest('[data-mv]'); if (mv) return moveExtra(mv.dataset.mv); const dt = e.target.closest('[data-dt]'); if (dt) return detachExtra(dt.dataset.dt); const tr = e.target.closest('tr[data-i]'); if (tr) { setView('map'); setCursor(+tr.dataset.i, 'map'); mapView.zoomTo(state.cur.A.track.lat[+tr.dataset.i], state.cur.A.track.lon[+tr.dataset.i], 15); } };
+  $('#fit-body').onclick = (e) => { const rm = e.target.closest('[data-rm]'); if (rm) return safe(removeExtra)(rm.dataset.rm); const mv = e.target.closest('[data-mv]'); if (mv) return safe(moveExtra)(mv.dataset.mv); const dt = e.target.closest('[data-dt]'); if (dt) return safe(detachExtra)(dt.dataset.dt); const tr = e.target.closest('tr[data-i]'); if (tr) { setView('map'); setCursor(+tr.dataset.i, 'map'); mapView.zoomTo(state.cur.A.track.lat[+tr.dataset.i], state.cur.A.track.lon[+tr.dataset.i], 15); } };
   $('#psel-tl-toggle').onclick = () => { state.pTlOpen = !state.pTlOpen; localStore('ptlopen', state.pTlOpen ? '1' : '0'); if (state.cur) renderPolar(); };
   $('#psel-list').onclick = (e) => { const cu = e.target.closest('button[data-cu]'); if (cu && state.cur) { state.cur.pcust.splice(+cu.dataset.cu, 1); return renderPolar(); } const b = e.target.closest('button[data-s]'); const c = state.cur; if (!b || !c?.secs) return; const k = +b.dataset.s; c.psel.has(k) ? c.psel.delete(k) : c.psel.add(k); renderPolar(); };
   $('#psel-quick').onclick = (e) => {
@@ -1381,7 +1422,7 @@ function renderTopFlop(list, sorted) {
 }
 
 // ---------- Video ----------
-let vMap = null, vtl = null, vRaf = null, vUrl = null, vCur = null, vLastTl = 0, vBase = null, vLastTrack = { i: -1, t: 0 };
+let vLoadRun = 0, vMap = null, vtl = null, vRaf = null, vUrl = null, vCur = null, vLastTl = 0, vBase = null, vLastTrack = { i: -1, t: 0 };
 const videoMem = new Map(); // nicht dauerhaft gespeicherte Videos (Speicher voll): nur bis zum Schließen der App
 const vEl = () => $('#video-el');
 const vTime = (v, sec) => v.start + (v.offsetSec || 0) * 1000 + sec * 1000;
@@ -1396,50 +1437,75 @@ function probeDuration(file) {
   });
 }
 
+const sameVideo = (v, f, start) => v.name === f.name && v.size === f.size && (v.start == null || start == null || Math.abs(v.start - start) < 2000);
 async function addVideos(files, all = false) {
   const c = state.cur; if (!files.length || (!all && !c)) return;
-  const recs = new Map(), msgs = [], skipped = [];
-  const recOf = async (id) => { if (!recs.has(id)) { const r = await db.get(id); r.videos ||= []; recs.set(id, r); } return recs.get(id); };
-  let lastId = null, lastSess = null;
+  const msgs = [], skipped = [], done = [];
   for (const f of files) {
     busy(true, `Lese ${f.name} …`); await nextFrame();
     try {
       const m = await videoMeta(f);
       if (m.unsupported) { msgs.push(`${f.name}: ${m.unsupported}`); continue; }
+      // schon vorhanden? Nicht noch einmal speichern (oft mehrere GB) – nur die Datei nachreichen, falls sie auf diesem Gerät fehlt
+      const own = state.sessions.find((s) => s.id === c?.rec.id && (s.videos || []).some((v) => sameVideo(v, f, m.start)));
+      const dup = own || (all && state.sessions.find((s) => (s.videos || []).some((v) => sameVideo(v, f, m.start))));
+      if (dup) {
+        const v = dup.videos.find((x) => sameVideo(x, f, m.start)), missing = !(await db.hasVideo(v.id));
+        if (missing) await storeVideo(dup.id, { ...v }, f);
+        done.push({ id: v.id, sid: dup.id }); msgs.push(`🎬 ${f.name}: ${missing ? 'Datei nachgetragen' : 'schon vorhanden'} („${dup.boat || dup.name}“)`); continue;
+      }
       const duration = m.duration || await probeDuration(f);
       // Ziel-Session: die aktuelle oder (bei „Alle Videos“) die, deren Zeitraum die Aufnahme am besten abdeckt
-      let sid = c?.rec.id, S = c?.A.summary, fix = S ? hourFix(m.start, duration, S.start, S.end) : 0, also = [];
+      let sid = c?.rec.id, S = c?.A.summary, fix = S ? hourFix(m, duration, S.start, S.end) : 0, also = [];
       if (all) {
-        const hits = state.sessions.filter((s) => s.summary).map((s) => {
-          const fx = hourFix(m.start, duration, s.summary.start, s.summary.end), a0 = m.start + fx * 1000;
-          return { s, fx, ov: overlap(a0, a0 + duration * 1000, s.summary.start, s.summary.end) };
-        }).filter((h) => h.ov > 0).sort((x, y) => y.ov - x.ov);
-        if (!hits.length) { skipped.push(`${f.name} (${m.start ? fmt.date(m.start) + ' ' + fmt.time(m.start).slice(0, 5) : 'ohne Zeit'})`); continue; }
+        let hits = [];
+        for (const fx of plausibleFixes(m)) {
+          hits = state.sessions.filter((s) => s.summary && m.start).map((s) => ({ s, fx, ov: videoOverlap(m, duration, fx, s.summary.start, s.summary.end) })).filter((h) => h.ov > 0).sort((x, y) => y.ov - x.ov);
+          if (hits.length) break;
+        }
+        if (!hits.length) { skipped.push(`${f.name} (${m.start ? fmt.date(m.start) + ' ' + fmt.time(m.start + (plausibleFixes(m)[0] || 0) * 1000).slice(0, 5) : 'ohne Zeit'})`); continue; }
         const top = hits.filter((h) => h.ov >= hits[0].ov * 0.95), pick = top.find((h) => h.s.id === c?.rec.id) || top[0];
         sid = pick.s.id; S = pick.s.summary; fix = pick.fx; also = top.filter((h) => h !== pick).map((h) => h.s.boat || h.s.name);
       }
-      const rec = await recOf(sid);
       const v = { id: newId(), name: f.name, size: f.size, type: f.type, start: m.start, duration, offsetSec: fix, source: m.source, make: m.make, stored: true, added: Date.now() };
       busy(true, `Speichere ${f.name} (${Math.round(f.size / 1048576)} MB) …`); await nextFrame();
-      try { await db.putVideo({ id: v.id, sessionId: sid, blob: f }); } catch (e) { console.warn(e); v.stored = false; videoMem.set(v.id, f); }
-      rec.videos.push(v); lastId = v.id; lastSess = sid;
-      const ov = overlap(vTime(v, 0), vTime(v, duration), S.start, S.end);
-      msgs.push(`🎬 ${f.name}${all ? ` → ${rec.boat || rec.name}` : ''}: ${ov > 0 ? `${fmt.time(vTime(v, 0)).slice(0, 5)}–${fmt.time(vTime(v, duration)).slice(0, 5)}` : 'liegt außerhalb der Session – bitte „Synchronisieren“'}${fix ? ` (Kamera-Uhr um ${offText(fix)} korrigiert)` : ''}${also.length ? ` – zeitgleich auch ${also.map(esc).join(', ')}: falls falsch, dort hinzufügen` : ''}${v.stored ? '' : ' – Speicher voll, Video nur bis zum Schließen verfügbar'}`);
-    } catch (e) { console.error(e); msgs.push(`${f.name}: ${e.message}`); }
+      const rec = await storeVideo(sid, v, f);
+      done.push({ id: v.id, sid });
+      const ov = overlap(vTime(v, 0), vTime(v, duration || 1), S.start, S.end);
+      msgs.push(`🎬 ${f.name}${all ? ` → ${rec.boat || rec.name}` : ''}: ${ov > 0 ? `${fmt.time(vTime(v, 0)).slice(0, 5)}–${fmt.time(vTime(v, duration)).slice(0, 5)}` : 'liegt außerhalb der Session – bitte „Synchronisieren“'}${fix ? ` (Kamera-Uhr um ${offText(fix)} korrigiert)` : ''}${also.length ? ` – zeitgleich auch ${also.join(', ')}: falls falsch, dort hinzufügen` : ''}${v.stored ? '' : ' – Speicher voll, Video nur bis zum Schließen verfügbar'}`);
+    } catch (e) { console.error(e); msgs.push(`${f.name}: ${errText(e)}`); }
+    state.sessions = await db.list();
   }
   busy(false);
-  for (const [id, rec] of recs) { await db.update(id, { videos: rec.videos }); state.cache.delete(id); if (c && id === c.rec.id) c.rec.videos = rec.videos; }
-  if (skipped.length) msgs.push(`⚠️ Keine passende Session für: ${skipped.join(', ')} – zuerst den Track importieren`);
-  await refreshSessions();
+  if (skipped.length) msgs.push(`⚠️ Keine passende Session für: ${skipped.join(', ')} – Track noch nicht importiert oder Kamera-Uhr falsch (dann die Session öffnen und „＋ Video hinzufügen“)`);
+  await refreshSessions(); updateStorageInfo();
   if (msgs.length) toast(msgs.join(' · '), 10000);
-  if (lastId && c && lastSess !== c.rec.id && !recs.has(c.rec.id)) { state.videoId = lastId; return openSession(lastSess, 'video'); }
-  if (lastId) state.videoId = c && recs.has(c.rec.id) ? (recs.get(c.rec.id).videos.at(-1)?.id || lastId) : lastId;
-  renderVideo();
+  const here = done.filter((d) => d.sid === c?.rec.id).at(-1), last = here || done.at(-1);
+  if (last) state.videoId = last.id;
+  if (last && !here && c) return openSession(last.sid, 'video');
+  if (state.cur) renderVideo();
 }
-
-async function saveVideos() {
+// Video-Datei speichern und in der Session eintragen – immer beides, damit nie eine unsichtbare Datei den Speicher füllt
+async function storeVideo(sid, v, f) {
+  v.stored = true;
+  try { await db.putVideo({ id: v.id, sessionId: sid, blob: f }); } catch (e) { console.warn(e); v.stored = false; videoMem.set(v.id, f); }
+  let rec;
+  try { rec = await db.update(sid, (r) => { const l = r.videos || []; return { videos: l.some((x) => x.id === v.id) ? l.map((x) => (x.id === v.id ? { ...x, stored: v.stored } : x)) : [...l, v] }; }); }
+  catch (e) { if (v.stored) await db.removeVideo(v.id).catch(() => {}); throw e; }
+  syncVideos(rec);
+  return rec;
+}
+// Video-Liste der offenen Session auf den gespeicherten Stand bringen
+function syncVideos(rec) {
+  if (!rec) return;
+  state.cache.delete(rec.id);
+  if (state.cur?.rec.id === rec.id) { state.cur.rec.videos = rec.videos.map((x) => ({ ...x })); if (vCur) vCur = state.cur.rec.videos.find((x) => x.id === vCur.id) || vCur; }
+}
+// Einzelne Angaben eines Videos ändern (Versatz, Dauer …) und speichern – anhand der ID, nicht des Objekts:
+// nach erneutem Öffnen der Session gibt es neue Objekte, Änderungen am alten gingen sonst verloren.
+async function patchVideo(id, patch) {
   const c = state.cur; if (!c) return;
-  await db.update(c.rec.id, { videos: c.rec.videos }); state.cache.delete(c.rec.id);
+  syncVideos(await db.update(c.rec.id, (r) => ({ videos: (r.videos || []).map((x) => (x.id === id ? { ...x, ...patch } : x)) })));
 }
 
 async function renderVideo() {
@@ -1460,8 +1526,7 @@ async function renderVideo() {
   vMap.invalidate();
   if (!vtl || vtl._A !== A) {
     charts.destroy(vtl);
-    vtl = charts.timeline($('#video-timeline'), A, { onRange: videoFromTimeline }); vtl._A = A;
-    vtl.over.addEventListener('click', () => { const i = vtl.cursor.idx; if (i != null) videoPick(Math.min(A.P.n - 1, i * vtl._step)); });
+    vtl = charts.timeline($('#video-timeline'), A, { onRange: videoFromTimeline, onTap: (x) => videoPickTime(x * 1000) }); vtl._A = A;
   }
   $('#video-sync-man').innerHTML = '<option value="">– Manöver wählen –</option>' + A.maneuvers.map((m, k) => `<option value="${k}">${m.label} ${fmt.time(m.t)}</option>`).join('');
   $$('#video-win-seg button').forEach((b) => b.classList.toggle('active', (b.dataset.s === '1') === state.vWin));
@@ -1475,16 +1540,18 @@ async function renderVideo() {
 
 async function loadVideo(v) {
   const el = vEl();
-  if (vCur?.id === v.id && vUrl) { updateVideoInfo(); applyPendingSeek(); return; }
+  if (vCur?.id === v.id && vUrl) { vCur = v; updateVideoInfo(); applyPendingSeek(); return; }
+  const run = ++vLoadRun;
   stopVideoLoop(); vCur = v; state.videoId = v.id;
   let blob = videoMem.get(v.id);
   if (!blob && v.stored !== false) { try { blob = (await db.getVideo(v.id))?.blob; } catch (e) { console.warn(e); } }
+  if (run !== vLoadRun) return; // inzwischen anderes Video gewählt
   if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; }
   $('#video-missing').hidden = !!blob;
   if (!blob) { el.removeAttribute('src'); el.load(); updateVideoInfo(); return; }
   vUrl = URL.createObjectURL(blob); el.src = vUrl; el.playbackRate = +$('#video-rate').value || 1;
-  el.addEventListener('loadedmetadata', () => { if (vCur !== v) return; // inzwischen anderes Video gewählt
-    if (!v.duration && Number.isFinite(el.duration)) { v.duration = el.duration; saveVideos(); } applyPendingSeek(); onVideoTime(); updateVideoInfo(); }, { once: true });
+  el.addEventListener('loadedmetadata', () => { if (run !== vLoadRun) return; // inzwischen anderes Video gewählt
+    if (!v.duration && Number.isFinite(el.duration)) { v.duration = vCur.duration = el.duration; patchVideo(v.id, { duration: el.duration }).catch(console.warn); } applyPendingSeek(); onVideoTime(); updateVideoInfo(); }, { once: true });
   updateVideoInfo();
 }
 
@@ -1581,7 +1648,7 @@ async function renderVideoBoats() {
   el.innerHTML = cand.length ? '<span class="muted small">Weitere Boote:</span>' + cand.map((s) => { const k = ids.indexOf(s.id); return `<label class="btn sm"><input type="checkbox" data-vb="${esc(s.id)}" ${k >= 0 ? 'checked' : ''}>${k >= 0 ? `<span class="swatch" style="background:${color(k)}"></span>` : ''}${esc(s.boat || s.name)}</label>`; }).join('') : '';
   const list = [];
   for (const [k, id] of ids.entries()) {
-    try { if (!state.cache.has(id)) state.cache.set(id, await loadSession(id)); const o = state.cache.get(id); list.push({ c: o, name: o.rec.boat || o.rec.name, color: color(k) }); } catch (e) { toast(e.message); }
+    try { const o = await cachedSession(id); list.push({ c: o, name: o.rec.boat || o.rec.name, color: color(k) }); } catch (e) { toast(e.message); }
   }
   if (run !== vBoatsRun || state.cur !== c) return; // inzwischen neu ausgelöst
   for (const o of list) o.base = { A: o.c.A, colorKey: 'none', widthKey: 'none', fixedColor: o.color, shade: { range: rangeOf(o.c.A, 'speed') }, baseWidth: 3 };
@@ -1595,8 +1662,7 @@ async function renderVideoBoats() {
   box.hidden = !state.vTlOpen;
   $('.video-tl').style.height = vOth.length && state.vTlOpen ? `${205 + 170 * vOth.length}px` : '';
   vOth.forEach((o, k) => {
-    const u = charts.timeline($('#vtl-x' + k), o.c.A, { showTwd: false });
-    u.over.addEventListener('click', () => { if (u.cursor.left >= 0) videoPickTime(u.posToVal(u.cursor.left, 'x') * 1000); });
+    const u = charts.timeline($('#vtl-x' + k), o.c.A, { showTwd: false, onTap: (x) => videoPickTime(x * 1000) });
     vOthTl.push(u);
   });
   charts.linkTimelines([vtl, ...vOthTl]);
@@ -1650,8 +1716,8 @@ function setVideoSync(on) {
 
 function bindVideo() {
   const el = vEl();
-  $('#video-input').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; addVideos(f); };
-  $('#video-input-all').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; addVideos(f, true); };
+  $('#video-input').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; safe(addVideos)(f); };
+  $('#video-input-all').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; safe(addVideos)(f, true); };
   $('#video-win-seg').onclick = (e) => { const s = e.target.closest('button')?.dataset.s; if (s) setVideoWin(s === '1'); };
   $('#video-select').onchange = (e) => { const v = state.cur?.rec.videos?.find((x) => x.id === e.target.value); if (v) { setVideoSync(false); loadVideo(v); } };
   $('#video-rate').onchange = (e) => { el.playbackRate = +e.target.value || 1; };
@@ -1666,40 +1732,64 @@ function bindVideo() {
   fb.onclick = () => { state.vFuture = !state.vFuture; localStore('vfuture', state.vFuture ? '1' : '0'); fb.classList.toggle('active', state.vFuture); vLastTrack = { i: -1, t: 0 }; onVideoTime(); };
   $('#video-sync-cancel').onclick = () => setVideoSync(false);
   $('#video-sync-man').onchange = (e) => { const m = state.cur?.A.maneuvers[+e.target.value]; if (m) videoPick(m.idx); };
-  $('#video-sync-ok').onclick = async () => {
+  $('#video-sync-ok').onclick = safe(async () => {
     const v = vCur, c = state.cur; if (!v || !c) return;
     if (state.vSel == null) return toast('Erst den passenden Moment auf Karte, Zeitleiste oder in der Manöver-Liste wählen');
     const tTrack = c.A.track.t[state.vSel], tVideoRaw = v.start + (vEl().currentTime || 0) * 1000;
-    v.offsetSec = Math.round((tTrack - tVideoRaw) / 100) / 10;
-    await saveVideos(); setVideoSync(false); updateVideoInfo();
-    toast(`Video synchronisiert (Versatz ${v.offsetSec >= 0 ? '+' : '−'}${offText(Math.abs(v.offsetSec))})`);
-  };
-  $$('[data-vd]').forEach((b) => (b.onclick = async () => { const v = vCur; if (!v) return; v.offsetSec = Math.round(((v.offsetSec || 0) + +b.dataset.vd) * 10) / 10; await saveVideos(); updateVideoInfo(); onVideoTime(); }));
-  $('#video-del').onclick = async () => {
+    const offsetSec = Math.round((tTrack - tVideoRaw) / 100) / 10;
+    await patchVideo(v.id, { offsetSec }); setVideoSync(false); updateVideoInfo();
+    toast(`Video synchronisiert (Versatz ${offsetSec >= 0 ? '+' : '−'}${offText(Math.abs(offsetSec))})`);
+  });
+  $$('[data-vd]').forEach((b) => (b.onclick = safe(async () => { const v = vCur; if (!v) return; v.offsetSec = Math.round(((v.offsetSec || 0) + +b.dataset.vd) * 10) / 10; /* gleich hier: schnelle Klicks zählen alle */ await patchVideo(v.id, { offsetSec: v.offsetSec }); updateVideoInfo(); onVideoTime(); })));
+  $('#video-del').onclick = safe(async () => {
     const v = vCur, c = state.cur; if (!v || !c) return;
     if (!confirm(`Video „${v.name}“ aus dieser Session entfernen?`)) return;
     pauseVideo(); await db.removeVideo(v.id).catch(() => {}); videoMem.delete(v.id);
-    c.rec.videos = (c.rec.videos || []).filter((x) => x.id !== v.id); vCur = null; state.videoId = null;
+    vCur = null; state.videoId = null; syncVideos(await db.update(c.rec.id, (r) => ({ videos: (r.videos || []).filter((x) => x.id !== v.id) })));
     if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; } el.removeAttribute('src'); el.load();
-    await saveVideos(); refreshSessions(); renderVideo();
-  };
-  $('#video-relink').onchange = async (e) => {
+    await refreshSessions(); updateStorageInfo(); renderVideo();
+  });
+  $('#video-relink').onchange = safe(async (e) => {
     const f = e.target.files[0]; e.target.value = ''; const v = vCur, c = state.cur; if (!f || !v || !c) return;
     busy(true, 'Speichere Video …'); await nextFrame();
-    try { await db.putVideo({ id: v.id, sessionId: c.rec.id, blob: f }); v.stored = true; } catch { v.stored = false; videoMem.set(v.id, f); }
-    busy(false); await saveVideos(); vCur = null; loadVideo(v);
+    await storeVideo(c.rec.id, { ...v }, f);
+    busy(false); vCur = null; loadVideo(c.rec.videos.find((x) => x.id === v.id) || v);
+  });
+}
+
+async function updateStorageInfo() { const u = await db.usage(); if (u) $('#storage-info').textContent = `${state.sessions.length} Sessions · ${(u.usage / 1048576).toFixed(1)} MB belegt`; }
+
+// Updates: Der Service Worker lädt eine neue Version vollständig im Hintergrund und wartet damit. Beim App-Start wird sie
+// sofort übernommen, während der Benutzung erst nach Antippen des Hinweises – so laufen nie alte und neue Dateien gemischt.
+function initUpdates() {
+  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+  const sw = navigator.serviceWorker; let wanted = false, atStart = true;
+  setTimeout(() => { atStart = false; }, 3000);
+  sw.addEventListener('controllerchange', () => { if (wanted) { wanted = false; location.reload(); } });
+  const apply = (w) => { wanted = true; w.postMessage('SKIP_WAITING'); };
+  const ready = (w) => {
+    if (!sw.controller) return; // allererste Installation
+    if (atStart) return apply(w);
+    const bar = $('#update-bar'); bar.hidden = false; $('#update-go').onclick = () => { bar.hidden = true; apply(w); }; $('#update-later').onclick = () => { bar.hidden = true; };
   };
+  sw.register('sw.js').then((reg) => {
+    if (reg.waiting) ready(reg.waiting);
+    const watch = (w) => w?.addEventListener('statechange', () => { if (w.state === 'installed') ready(w); });
+    watch(reg.installing); reg.addEventListener('updatefound', () => watch(reg.installing));
+    // Als App auf dem iPad bleibt die Seite oft tagelang geöffnet → beim Zurückkehren nachsehen (höchstens stündlich)
+    let last = Date.now();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - last > 3600000) { last = Date.now(); reg.update().catch(() => {}); } });
+  }).catch(() => {});
 }
 
 async function init() {
   const th = localStore('theme'); if (th) document.documentElement.dataset.theme = th;
   applyMode(); document.body.dataset.view = 'sessions';
-  bind(); updateTabs();
+  bind(); updateTabs(); initUpdates();
   try { await refreshSessions(); } catch (e) { toast('Speicher nicht verfügbar: ' + e.message, 8000); }
-  const u = await db.usage(); if (u) $('#storage-info').textContent = `${state.sessions.length} Sessions · ${(u.usage / 1048576).toFixed(1)} MB belegt`;
+  updateStorageInfo();
   const last = localStore('last');
   if (last && state.sessions.some((s) => s.id === last)) { state.cur = await loadSession(last).catch(() => null); if (state.cur) { $('#current-label').textContent = `${state.cur.rec.name} · ${fmt.date(state.cur.A.summary.start)}`; updateTabs(); renderSessions(); } }
   if (state.simple) setView('home');
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 init();

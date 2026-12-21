@@ -91,7 +91,7 @@ const TrackLayer = L.Layer.extend({
 export class MapView {
   constructor(el, { onPick } = {}) {
     this.map = L.map(el, { zoomControl: true, preferCanvas: true, tap: true }).setView([54, 10], 12);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(this.map);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap', crossOrigin: true /* sonst kann der Service Worker die Kacheln nicht für offline speichern */ }).addTo(this.map);
     this.track = new TrackLayer(); this.track.addTo(this.map);
     this.markers = L.layerGroup().addTo(this.map);
     this.ladder = L.layerGroup().addTo(this.map);

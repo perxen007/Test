@@ -130,7 +130,13 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
 - Track auf der Karte: gefahrener Teil bunt, kommender grau; Schalter „◐ Zukunft grau“ blendet das aus.
 - „🔗 Kartenausschnitt“: Zeitleiste ↔ Video-Karte gekoppelt (wie in Karte und Vergleich).
 - „＋ Alle Videos einfügen“: beliebig viele Clips auf einmal, jeder wird automatisch der Session zugeordnet, zu deren Zeit er aufgenommen wurde.
-- Videos liegen in IndexedDB (Store `videos`), nicht im Backup.
+- Videos liegen in IndexedDB (Store `videos`), nicht im Backup. Dasselbe Video (Name, Größe, Aufnahmezeit) wird nicht doppelt gespeichert.
+- Ist die Zeitzone im Video bekannt (iPhone), wird die Zeit nie verschoben; „Alle Videos“ nutzt nur plausible Korrekturen (`plausibleFixes`).
+
+## Release
+
+- `VERSION` in `sw.js` **bei jeder Veröffentlichung** hochzählen: Der Service Worker liefert die App immer komplett aus dem Cache
+  dieser Version. Ohne neue Nummer bekommen Nutzer die Änderungen nicht.
 
 ## Manöver: Beste / Schwächste
 

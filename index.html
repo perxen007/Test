@@ -286,7 +286,7 @@
         <li><b>Vergleich</b> – Haken setzen, um die Session im Reiter ⚖️ Vergleich zu zeigen.</li>
         <li><b>🗑</b> – Session löschen (mit Rückfrage).</li>
         <li><b>Suchen</b> – nach Name, Boot, Revier oder Tag filtern.</li>
-        <li><b>⤓ Backup sichern / ⤒ Backup laden</b> – alle Sessions inkl. Originaldateien als eine Datei sichern bzw. wiederherstellen. Auf iPad und Mac (Safari) öffnet „Backup sichern“ das <b>Teilen-Menü</b>: „In Dateien sichern“ legt das Backup direkt in iCloud Drive ab, per <b>AirDrop</b> geht es sofort aufs andere Gerät. Dort „Backup laden“ und die Datei wählen.</li>
+        <li><b>⤓ Backup sichern / ⤒ Backup laden</b> – alle Sessions inkl. Originaldateien als eine Datei sichern bzw. wiederherstellen. Auf iPad und Mac (Safari) öffnet „Backup sichern“ das <b>Teilen-Menü</b>: „In Dateien sichern“ legt das Backup direkt in iCloud Drive ab, per <b>AirDrop</b> geht es sofort aufs andere Gerät. Dort „Backup laden“ und die Datei wählen. Gibt es eine Session dort schon mit anderem Stand, fragt die App: zusammenführen, so lassen oder ersetzen.</li>
       </ul>
 
       <h2 id="h-karte">Karte</h2>
@@ -353,8 +353,8 @@
       <h2 id="h-video">Video</h2>
       <ul>
         <li>Reiter <b>🎬 Video</b> → <b>＋ Video hinzufügen</b>: Videos vom Handy (MOV/MP4), von der GoPro (MP4) oder aus der Insta360-App (als MP4 exportiert – die 360°-Rohdateien .insv kann der Browser nicht abspielen).</li>
-        <li><b>＋ Alle Videos einfügen</b>: viele Clips auf einmal wählen (z. B. alle Videos eines Trainingstags). Jedes Video landet automatisch in der Session, zu deren Uhrzeit es aufgenommen wurde – auch wenn gerade eine andere Session offen ist. Fahren mehrere Boote zeitgleich, gewinnt die gerade geöffnete Session; also vorher das eigene Boot öffnen. Videos ohne passende Session werden gemeldet.</li>
-        <li>Die App liest die <b>Aufnahmezeit aus der Videodatei</b> und legt das Video passend zum Track. iPhone-Videos enthalten die Zeitzone und passen meist sofort. GoPros speichern die Ortszeit – das wird automatisch um die Zeitzone korrigiert.</li>
+        <li><b>＋ Alle Videos einfügen</b>: viele Clips auf einmal wählen (z. B. alle Videos eines Trainingstags). Jedes Video landet automatisch in der Session, zu deren Uhrzeit es aufgenommen wurde – auch wenn gerade eine andere Session offen ist. Fahren mehrere Boote zeitgleich, gewinnt die gerade geöffnete Session; also vorher das eigene Boot öffnen. Videos ohne passende Session werden gemeldet, bereits vorhandene nicht doppelt gespeichert.</li>
+        <li>Die App liest die <b>Aufnahmezeit aus der Videodatei</b> und legt das Video passend zum Track. iPhone-Videos enthalten die Zeitzone und passen meist sofort. GoPros speichern die Ortszeit – das wird automatisch um die Zeitzone korrigiert. Stimmt die Uhr der Kamera nicht, die Session öffnen, das Video mit „＋ Video hinzufügen“ laden und mit ±1 h bzw. „📍 Synchronisieren“ anpassen.</li>
         <li>Beim Abspielen zeigt die Einblendung im Video Uhrzeit, Speed, VMG, Krängung, Windwinkel und Puls; das Boot fährt auf der Karte mit. Der schon gefahrene Track ist bunt, der noch kommende grau. Mit <b>◐ Zukunft grau</b> (rechts neben dem Feinabgleich) lässt sich das abschalten – dann ist der ganze Track bunt.</li>
         <li><b>🔗 Kartenausschnitt</b> (über der Zeitleiste): wie in der Karte – zoomst du die Video-Karte auf einen Bereich (z. B. die Luvtonne), zeigt die Zeitleiste nur die Zeiten, in denen das Boot dort war; ziehst du die Zeitleiste auf, zoomt die Karte auf diesen Abschnitt. Während das Video läuft, folgt die Karte dem Boot, die Zeitleiste bleibt stehen.</li>
         <li><b>Karte oder Zeitleiste antippen</b> = Video springt zu diesem Moment. Grau in der Zeitleiste = dort gibt es kein Video.</li>
@@ -384,7 +384,7 @@
         <li><b>Als App installieren:</b> iPad – in Safari Teilen-Symbol → „Zum Home-Bildschirm“. Mac – in Safari „Ablage“ → „Zum Dock hinzufügen“. Danach läuft die App im Vollbild und auch offline.</li>
         <li><b>Daten pro Gerät:</b> Jedes Gerät speichert seine Sessions selbst. Zum Übertragen: Backup sichern → per AirDrop/iCloud aufs andere Gerät → Backup laden.</li>
         <li><b>☀︎</b> oben rechts schaltet zwischen dunkel und hell (hell ist draußen in der Sonne besser lesbar).</li>
-        <li><b>Updates</b> kommen automatisch. Falls eine Neuerung fehlt: App schließen und neu öffnen (eventuell zweimal).</li>
+        <li><b>Updates</b> kommen automatisch: beim Start der App oder über den Hinweis „Neue Version verfügbar“ → „Jetzt neu laden“.</li>
       </ul>
 
       <h2 id="h-begriffe">Begriffe</h2>
@@ -421,6 +421,17 @@
     <div class="dlg-actions"><button type="button" class="btn primary" id="share-go">📤 Teilen …</button><button type="button" class="btn" id="share-dl">⤓ Herunterladen</button><button class="btn" value="close">Schließen</button></div>
   </form>
 </dialog>
+<dialog id="restore-dlg">
+  <form method="dialog" class="dlg">
+    <h3>Vorhandene Sessions</h3>
+    <p id="restore-text" class="small"></p>
+    <div class="boat-list">
+      <button class="btn boat-choice primary" value="merge"><b>Zusammenführen</b><span class="small">Nichts geht verloren: Der Stand auf diesem Gerät bleibt, Fehlendes (Uhren, Notizen, Tags) wird aus dem Backup ergänzt.</span></button>
+      <button class="btn boat-choice" value="keep"><b>So lassen wie auf diesem Gerät</b><span class="small">Nur Sessions laden, die hier noch fehlen.</span></button>
+      <button class="btn boat-choice" value="replace"><b>Durch das Backup ersetzen</b><span class="small">Änderungen seit dem Backup gehen bei diesen Sessions verloren.</span></button>
+    </div>
+  </form>
+</dialog>
 <dialog id="edit-dlg">
   <form method="dialog" class="dlg">
     <h3>Session bearbeiten</h3>
@@ -430,7 +441,8 @@
     <label>Tags (Komma-getrennt)<input name="tags" placeholder="Training, Leichtwind"></label>
     <label>Notizen<textarea name="notes" rows="3"></textarea></label>
     <div id="extras-edit"></div>
-    <div class="dlg-actions"><button value="cancel" class="btn">Abbrechen</button><button value="ok" class="btn primary">Speichern</button></div>
+    <!-- „Speichern“ steht im Quelltext zuerst: die Eingabetaste löst immer den ersten Knopf aus (Reihenfolge am Bildschirm per CSS) -->
+    <div class="dlg-actions ok-last"><button value="ok" class="btn primary">Speichern</button><button value="cancel" class="btn" formnovalidate>Abbrechen</button></div>
   </form>
 </dialog>
 <dialog id="boat-dlg">
@@ -442,6 +454,7 @@
   </form>
 </dialog>
 <div id="toast" class="toast"></div>
+<div id="update-bar" class="update-bar" hidden><span>Neue Version verfügbar</span><button class="btn sm primary" id="update-go">Jetzt neu laden</button><button class="btn sm" id="update-later">Später</button></div>
 <div id="busy" class="busy" hidden><div class="spinner"></div><span id="busy-text">Analysiere …</span></div>
 
 <script src="vendor/leaflet/leaflet.js"></script>

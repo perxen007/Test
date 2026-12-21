@@ -368,3 +368,10 @@ body[data-view="home"] .home-btn { display: none !important; }
 .boat-choice .small { opacity: .8; font-weight: 400; }
 .person-acts { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 #boat-dlg h3 { text-transform: none; letter-spacing: 0; font-size: 16px; color: var(--fg); }
+
+/* Speichern-Knopf optisch rechts, im Quelltext aber zuerst (Eingabetaste = Speichern) */
+.dlg-actions.ok-last [value="ok"] { order: 2; }
+.boat-choice .small { white-space: normal; }
+/* Hinweis auf eine neue App-Version */
+.update-bar { position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 10px; background: var(--card2); border: 1px solid var(--accent); border-radius: 12px; padding: 10px 14px; z-index: 1900; max-width: 92vw; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
+.update-bar[hidden] { display: none; }

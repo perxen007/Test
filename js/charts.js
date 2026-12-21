@@ -24,7 +24,7 @@ function autoResize(u, el, withLegend = false) {
   };
   const ro = new ResizeObserver(fit); ro.observe(el); u._ro = ro; if (withLegend) fit();
 }
-export function destroy(u) { if (u) { u._ro?.disconnect(); u.destroy(); } }
+export function destroy(u) { if (u) { u._ro?.disconnect(); if (u._mouseup) document.removeEventListener('mouseup', u._mouseup); u.destroy(); } }
 
 // Beschriftung des gerade aufgezogenen Bereichs (Maus & Touch): Uhrzeit von–bis und Dauer
 const durTxt = (s) => s < 90 ? Math.round(s) + ' s' : s < 5400 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1).replace('.', ',') + ' h';
@@ -39,11 +39,11 @@ function selLabel(u) {
   lab.style.left = Math.max(0, Math.min(W - w, left + width / 2 - w / 2)) + 'px';
 }
 // Touch-Bedienung (iPad):
-//  • 1 Finger wischen: Cursor bewegen
+//  • 1 Finger wischen: Cursor bewegen, kurz antippen: onTap (z. B. Video springt dorthin)
 //  • Doppeltipp, beim 2. Tipp liegen lassen und wischen: Bereich auswählen (wie Aufziehen mit der Maus)
 //  • 2 Finger auflegen: Bereich zwischen den Fingern auswählen, beim Loslassen übernehmen
 //  • Doppeltipp ohne Wischen: wieder alles zeigen (wie Doppelklick)
-function touchCursor(u, onMove) {
+function touchCursor(u, { onMove, onTap } = {}) {
   const over = u.over, canSel = !!u.cursor.drag?.x;
   let mode = null, x0 = 0, xs = 0, ts = 0, moved = false, lastTap = 0, lastX = -999;
   const rel = (t) => { const r = over.getBoundingClientRect(); return Math.max(0, Math.min(r.width, t.clientX - r.left)); };
@@ -70,11 +70,13 @@ function touchCursor(u, onMove) {
   const end = (e) => {
     if (mode === 'two') { if (!e.touches.length) { mode = null; lastTap = 0; commit(); } return; }
     if (mode === 'sel') { mode = null; lastTap = 0; if (moved && u.select.width > 8) commit(); else { clear(); resetZoom(); } return; }
-    if (mode === 'cur') { mode = null; if (!moved && Date.now() - ts < 300) { lastTap = Date.now(); lastX = xs; } else lastTap = 0; }
+    if (mode === 'cur') { mode = null; if (!moved && Date.now() - ts < 300) { lastTap = Date.now(); lastX = xs; onTap && onTap(u.posToVal(xs, 'x')); } else lastTap = 0; }
   };
   over.addEventListener('touchend', end); over.addEventListener('touchcancel', (e) => { if (mode === 'sel' || mode === 'two') clear(); mode = null; });
+  // Touch löst wegen preventDefault kein „click“ aus (siehe end) – hier nur die Maus
+  if (onTap) over.addEventListener('click', () => { if (u.cursor.left >= 0) onTap(u.posToVal(u.cursor.left, 'x')); });
   // Maus: Beschriftung beim Aufziehen
-  if (canSel) { over.addEventListener('mousemove', (e) => { if (e.buttons & 1) selLabel(u); }); document.addEventListener('mouseup', () => setTimeout(() => u._selLab && selLabel(u), 0)); }
+  if (canSel) { over.addEventListener('mousemove', (e) => { if (e.buttons & 1) selLabel(u); }); document.addEventListener('mouseup', u._mouseup = () => setTimeout(() => u._selLab && selLabel(u), 0)); /* wird in destroy() wieder entfernt */ }
 }
 
 // ---------- Zeitstrahl ----------
@@ -83,7 +85,7 @@ const hhmmss = (sec) => new Date(sec * 1000).toLocaleTimeString('de-DE', { hour:
 const timeAxis = () => axis({ values: (u, splits) => { const short = splits.length > 1 && splits[1] - splits[0] < 60; return splits.map(short ? hhmmss : hhmm); } });
 const xSeries = { value: (u, v) => v == null ? '–' : new Date(v * 1000).toLocaleTimeString('de-DE') };
 
-export function timeline(el, A, { onCursor, onRange, showTwd = true, simple = false } = {}) {
+export function timeline(el, A, { onCursor, onRange, onTap, showTwd = true, simple = false } = {}) {
   const P = A.P, step = Math.max(1, Math.round(1 / P.dt)); // 1 Hz reicht für die Übersicht
   const xs = [], sp = [], vm = [], he = [], tw = [];
   for (let i = 0; i < P.n; i += step) { xs.push((P.t0 + P.s[i] * 1000) / 1000); sp.push(P.sog[i]); vm.push(Math.abs(A.vmg[i])); he.push(P.heel[i]); tw.push(A.twd[i]); }
@@ -132,7 +134,7 @@ export function timeline(el, A, { onCursor, onRange, showTwd = true, simple = fa
     },
   };
   const u = new uPlot(opts, data, el);
-  u._step = step; autoResize(u, el, true); touchCursor(u);
+  u._step = step; autoResize(u, el, true); touchCursor(u, { onTap });
   if (simple) for (let k = 2; k <= (showTwd ? 4 : 3); k++) u.setSeries(k, { show: false }); // nur Speed (+ Puls); per Legende zuschaltbar
   return u;
 }

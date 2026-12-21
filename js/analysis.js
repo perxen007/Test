@@ -22,6 +22,7 @@ export const DEFAULTS = {
 
 // ---------- Hilfsfunktionen ----------
 function circMean(arr, w) {
+  if (!arr.length) return NaN; // sonst käme „0° = Nord“ heraus
   let sx = 0, sy = 0;
   for (let i = 0; i < arr.length; i++) { const k = w ? w[i] : 1; sx += Math.sin(arr[i] * D2R) * k; sy += Math.cos(arr[i] * D2R) * k; }
   return norm360(Math.atan2(sx, sy) * R2D);
@@ -195,12 +196,15 @@ function maneuverMetrics(P, twdArr, twa, raw, st) {
     const lim0 = k > 0 ? (raw[k - 1].s + s0) / 2 : -Infinity, lim1 = k < raw.length - 1 ? (raw[k + 1].s + s0) / 2 : Infinity;
     const A = (a) => Math.max(s0 + a, lim0), B = (b) => Math.min(s0 + b, lim1);
     const W = twdArr[r.i];
-    const preH = circMean(sliceVals(P.hdg, s, A(-15), A(-15) + 10 > s0 - 4 ? s0 - 4 : A(-15) + 10));
-    const postH = circMean(sliceVals(P.hdg, s, B(8) > s0 + 8 ? s0 + 8 : B(8), B(18)));
+    // stabiler Kurs davor/danach; folgt das nächste Manöver rasch (Doppelwende), das Stück bis kurz vor dessen Drehung nehmen
+    const pa0 = Math.min(A(-15), s0 - 7), pa1 = Math.min(s0 - 4, pa0 + 10);
+    const short = B(18) < s0 + 11, qb0 = short ? Math.min(s0 + 18, raw[k + 1].s - 4) : B(18), qa0 = short ? Math.min(s0 + 8, qb0 - 3) : s0 + 8;
+    const preH = circMean(sliceVals(P.hdg, s, pa0, pa1));
+    const postH = circMean(sliceVals(P.hdg, s, qa0, qb0));
     const angle = Math.abs(wrap(postH - preH));
     if (!(angle >= st.minManeuverAngle)) continue;
     let bis = norm360(preH + wrap(postH - preH) / 2);
-    const preTwa = median(sliceVals(twa, s, A(-15), s0 - 4)), postTwa = median(sliceVals(twa, s, s0 + 8, B(18)));
+    const preTwa = median(sliceVals(twa, s, pa0, s0 - 4)), postTwa = median(sliceVals(twa, s, qa0, qb0));
     const cls = (a) => Math.abs(a) < st.upwindMax ? 'up' : Math.abs(a) > st.downwindMin ? 'down' : 'reach';
     const type = r.at === 'tack' ? 'tack' : 'gybe';
     if (type === 'gybe') bis = norm360(bis + 180);
@@ -209,7 +213,7 @@ function maneuverMetrics(P, twdArr, twa, raw, st) {
     const rounding = type === 'tack' ? (cls(preTwa) !== 'up' || cls(postTwa) !== 'up') : (cls(preTwa) !== 'down' || cls(postTwa) !== 'down');
 
     // Speed
-    const vIn = mean(sliceVals(P.sog, s, A(-15), s0 - 4));
+    const vIn = mean(sliceVals(P.sog, s, pa0, s0 - 4));
     const [m0, m1] = range(s, s0 - 5, B(15)); let iMin = m0; for (let i = m0; i < m1; i++) if (P.sog[i] < P.sog[iMin]) iMin = i;
     const vMin = P.sog[iMin];
     let t90 = NaN; { const [j1] = range(s, B(45), B(45)); for (let i = iMin; i < Math.max(j1, iMin); i++) if (P.sog[i] >= 0.9 * vIn) { t90 = s[i] - s0; break; } }
@@ -232,7 +236,7 @@ function maneuverMetrics(P, twdArr, twa, raw, st) {
     const metersLostLocal = vmgBase * KN * dur - made;
 
     // Krängung: neue Seite positiv normiert
-    const heelPre = median(sliceVals(P.heel, s, A(-15), s0 - 4));
+    const heelPre = median(sliceVals(P.heel, s, pa0, s0 - 4));
     const heelPost = median(sliceVals(P.heel, s, s0 + 10, B(20)));
     const sgn = Math.sign(heelPost) || (postTwa < 0 ? -1 : 1);
     const hw = sliceVals(P.heel, s, s0 - 3, B(12)).map((h) => h * sgn);
@@ -284,7 +288,7 @@ function buildLegs(P, twa, twdArr, mans, st) {
     const mt = median(ta), at = Math.abs(mt);
     const course = at < st.upwindMax ? 'up' : at > st.downwindMin ? 'down' : 'reach';
     const dx = P.x[i1 - 1] - P.x[i0], dy = P.y[i1 - 1] - P.y[i0];
-    legs.push({ i0, i1, s0: sA, s1: sB, dur: sB - sA, course, side: mt < 0 ? 'stb' : 'bb', twa: at, speed: mean(sp), speedMax: Math.max(...sp), vmg: course === 'down' ? -mean(vm) : mean(vm), heel: mean(he), heelStd: std(he), dist: Math.hypot(dx, dy) });
+    legs.push({ i0, i1, s0: sA, s1: sB, dur: sB - sA, course, side: mt < 0 ? 'stb' : 'bb', twa: at, speed: mean(sp), speedMax: sp.reduce((a, v) => (v > a ? v : a), 0), vmg: course === 'down' ? -mean(vm) : mean(vm), heel: mean(he), heelStd: std(he), dist: Math.hypot(dx, dy) });
   }
   return legs;
 }

@@ -111,39 +111,63 @@ function perSecond(t, lat, lon, maxGap) {
   }
   return { s0, LA, LO };
 }
-// Abstandsfunktion Boot ↔ Uhr: dist(Versatz s, Schrittweite) = Median-Abstand in m (Infinity bei zu wenig Überlappung)
+// 1 = in Fahrt (≥ 0,75 m/s über 10 s), 0 = liegt (Hafen, Steg, Treiben) – je Sekunde
+function underway(T, kx, ky) {
+  const n = T.LA.length, m = new Uint8Array(n); let count = 0;
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - 5), b = Math.min(n - 1, i + 5);
+    if (b > a && Math.hypot((T.LA[b] - T.LA[a]) * ky, (T.LO[b] - T.LO[a]) * kx) / (b - a) >= 0.75) { m[i] = 1; count++; }
+  }
+  return { m, count };
+}
+// Abstandsfunktion Boot ↔ Uhr: dist(Versatz s, Schrittweite) = Median-Abstand in m (Infinity = keine Aussage).
+// Gezählt wird nur, wenn mindestens eines von beiden fährt: im gemeinsamen Hafen liegen auch fremde Boote dicht beieinander.
+// Bei verschobener Uhrzeit müssen die Fahrten außerdem weitgehend übereinstimmen – ein kurzes Stück passt zufällig fast immer irgendwo.
+const MIN_COMMON = 120, MIN_SHARE = 0.6;
 function distFn(track, f) {
   if (!f.lat || !f.t?.length || !Array.from(f.lat).some(Number.isFinite)) return null;
   const B = perSecond(track.t, track.lat, track.lon, 5000), W = perSecond(f.t, f.lat, f.lon, 30000);
   const lat0 = B.LA.find(Number.isFinite); if (lat0 === undefined) return null;
   const ky = R_EARTH * RAD, kx = Math.cos(lat0 * RAD) * ky;
-  const dist = (off, step) => {
-    const d = [];
+  const mB = underway(B, kx, ky), mW = underway(W, kx, ky), shorter = Math.min(mB.count, mW.count);
+  return (off, step) => {
+    const d = [], need = Math.abs(off) <= NEAR ? MIN_COMMON : Math.max(MIN_COMMON, shorter * MIN_SHARE);
     for (let i = 0; i < B.LA.length; i += step) {
-      if (Number.isNaN(B.LA[i])) continue;
       const j = i + B.s0 - off - W.s0;
-      if (j < 0 || j >= W.LA.length || Number.isNaN(W.LA[j])) continue;
+      if (j < 0 || j >= W.LA.length || !(mB.m[i] || mW.m[j]) || Number.isNaN(B.LA[i]) || Number.isNaN(W.LA[j])) continue;
       d.push(Math.hypot((B.LA[i] - W.LA[j]) * ky, (B.LO[i] - W.LO[j]) * kx));
     }
-    return d.length >= 120 / step ? median(d) : Infinity;
+    return d.length >= need / step ? median(d) : Infinity;
   };
-  return dist;
 }
 // Mittlerer Abstand (m) einer Uhr zu einem Boot – bei gleicher Uhrzeit oder ganzer/halber Stunde Versatz (Zeitzone).
-// Unterscheidet zeitgleich segelnde Boote: die Uhr gehört zum Boot mit dem kleinsten Abstand. null = Uhr ohne GPS.
+// Unterscheidet zeitgleich segelnde Boote: die Uhr gehört zum Boot mit dem kleinsten Abstand.
+// null = Uhr ohne GPS, Infinity = zu wenig gemeinsame Fahrt für eine Aussage.
 export function boatDistance(track, f) {
   const dist = distFn(track, f); if (!dist) return null;
   let best = dist(0, 3);
   for (let h = -28; h <= 28; h++) if (h) best = Math.min(best, dist(h * 1800, 5));
   return best;
 }
+const NEAR = 300; // s – so weit darf eine Uhr „normal“ falsch gehen
 export function estimateOffset(track, f) {
   const dist = distFn(track, f); if (!dist) return null;
-  let c = 0, cd = Infinity;
-  for (let h = -28; h <= 28; h++) { const v = dist(h * 1800, 10); if (v < cd) { cd = v; c = h * 1800; } } // ganze/halbe Stunden (Zeitzone)
-  let best = c, bd = Infinity;
-  for (let o = c - 300; o <= c + 300; o++) { const v = dist(o, 3); if (v < bd) { bd = v; best = o; } }
+  // bester Versatz um c herum: erst grob in 5-s-Schritten, dann sekundengenau
+  const refine = (c) => {
+    let best = c, bd = Infinity;
+    for (let o = c - NEAR; o <= c + NEAR; o += 5) { const v = dist(o, 10); if (v < bd) { bd = v; best = o; } }
+    const g = best; bd = Infinity;
+    for (let o = g - 6; o <= g + 6; o++) { const v = dist(o, 3); if (v < bd) { bd = v; best = o; } }
+    return { best, bd };
+  };
   const d0 = dist(0, 3);
-  if (!(bd < 30) || (best !== 0 && !(bd < 0.5 * d0))) return { offsetSec: 0, dist: d0, sure: false };
-  return { offsetSec: Math.abs(best) <= 1 ? 0 : best, dist: bd, dist0: d0, sure: true };
+  // Uhrzeit stimmt (ungefähr): hat immer Vorrang vor Stunden-Versätzen
+  let { best, bd } = Number.isFinite(d0) ? refine(0) : { best: 0, bd: Infinity };
+  if (!(bd < 30)) {
+    let c = 0, cd = Infinity;
+    for (let h = -28; h <= 28; h++) { const v = dist(h * 1800, 10); if (v < cd) { cd = v; c = h * 1800; } } // ganze/halbe Stunden (Zeitzone)
+    if (c) ({ best, bd } = refine(c));
+  }
+  if (bd < 30 && best !== 0 && bd < 0.5 * d0) return { offsetSec: Math.abs(best) <= 1 ? 0 : best, dist: bd, dist0: d0, sure: true };
+  return { offsetSec: 0, dist: d0, dist0: d0, sure: d0 < 30 };
 }
