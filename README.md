@@ -120,6 +120,8 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
 - „Synchronisieren“: Video-Moment und Track-Moment (z. B. Wende) gleichsetzen; Feinabgleich ±1 s / ±1 h.
 - Weitere Boote (zeitgleiche Sessions) per Haken einblenden: Track in Bootsfarbe (Helligkeit = Speed), Werte in der Einblendung, Zeitleisten gekoppelt darunter.
 - Track auf der Karte: gefahrener Teil bunt, kommender grau; Schalter „◐ Zukunft grau“ blendet das aus.
+- „🔗 Kartenausschnitt“: Zeitleiste ↔ Video-Karte gekoppelt (wie in Karte und Vergleich).
+- „＋ Alle Videos einfügen“: beliebig viele Clips auf einmal, jeder wird automatisch der Session zugeordnet, zu deren Zeit er aufgenommen wurde.
 - Videos liegen in IndexedDB (Store `videos`), nicht im Backup.
 
 ## Manöver: Beste / Schwächste

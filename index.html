@@ -185,14 +185,15 @@
           <p>Video vom Handy oder der Actioncam läuft synchron mit Karte und Werten. Tippe auf Karte oder Zeitleiste, um im Video dorthin zu springen. Passt die Zeit nicht genau, hilft „📍 Synchronisieren“.</p></details>
         <div class="video-bar">
           <select id="video-select" title="Video wählen"></select>
-          <label class="btn sm primary">＋ Video hinzufügen<input id="video-input" type="file" accept="video/*,.mp4,.mov,.m4v" multiple hidden></label>
+          <label class="btn sm primary" title="Videos zu dieser Session">＋ Video hinzufügen<input id="video-input" type="file" accept="video/*,.mp4,.mov,.m4v" multiple hidden></label>
+          <label class="btn sm" title="Viele Videos auf einmal wählen – jedes wird automatisch der Session (dem Boot) zugeordnet, zu deren Zeit es aufgenommen wurde">＋ Alle Videos einfügen<input id="video-input-all" type="file" accept="video/*,.mp4,.mov,.m4v" multiple hidden></label>
           <select id="video-rate" title="Abspielgeschwindigkeit"><option value="0.25">0,25×</option><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
           <button class="btn sm" id="video-sync-btn">📍 Synchronisieren</button>
           <button class="btn sm danger" id="video-del" title="Video aus dieser Session entfernen">🗑</button>
           <span id="video-boats" class="video-boats" hidden></span>
         </div>
         <div id="video-empty" class="empty video-empty">
-          <b>Noch kein Video in dieser Session.</b><br>Über „＋ Video hinzufügen“ ein Video vom Handy, der GoPro oder einen Insta360-Export (MP4) wählen.
+          <b>Noch kein Video in dieser Session.</b><br>Über „＋ Video hinzufügen“ ein Video vom Handy, der GoPro oder einen Insta360-Export (MP4) wählen – oder mit „＋ Alle Videos einfügen“ einen ganzen Ordner voller Clips: jeder landet automatisch in der Session, zu deren Zeit er aufgenommen wurde.
           Die App liest die Aufnahmezeit aus der Datei und legt das Video automatisch passend zum Track.
         </div>
         <div id="video-stage" class="video-stage" hidden>
@@ -215,7 +216,7 @@
       </div>
       <div class="video-side"><div id="video-map" class="map video-map"></div></div>
     </div>
-    <div class="timeline-wrap video-tl"><div class="timeline-bar"><span class="muted small">Zeitleiste oder Karte antippen = Video springt dorthin · grau = kein Video</span><button class="btn sm tl-toggle" id="video-tl-toggle" hidden></button></div><div id="video-timeline" class="timeline"></div><div id="video-tl-extra"></div></div>
+    <div class="timeline-wrap video-tl"><div class="timeline-bar"><div class="seg" id="video-win-seg" title="Zeitleiste an den Kartenausschnitt koppeln"><button data-s="0">Ganze Session</button><button data-s="1">🔗 Kartenausschnitt</button></div><span class="muted small" id="video-win-info">Zeitleiste oder Karte antippen = Video springt dorthin · grau = kein Video</span><button class="btn sm tl-toggle" id="video-tl-toggle" hidden></button></div><div id="video-timeline" class="timeline"></div><div id="video-tl-extra"></div></div>
   </section>
 
   <!-- ============ VERGLEICH ============ -->
@@ -348,8 +349,10 @@
       <h2 id="h-video">Video</h2>
       <ul>
         <li>Reiter <b>🎬 Video</b> → <b>＋ Video hinzufügen</b>: Videos vom Handy (MOV/MP4), von der GoPro (MP4) oder aus der Insta360-App (als MP4 exportiert – die 360°-Rohdateien .insv kann der Browser nicht abspielen).</li>
+        <li><b>＋ Alle Videos einfügen</b>: viele Clips auf einmal wählen (z. B. alle Videos eines Trainingstags). Jedes Video landet automatisch in der Session, zu deren Uhrzeit es aufgenommen wurde – auch wenn gerade eine andere Session offen ist. Fahren mehrere Boote zeitgleich, gewinnt die gerade geöffnete Session; also vorher das eigene Boot öffnen. Videos ohne passende Session werden gemeldet.</li>
         <li>Die App liest die <b>Aufnahmezeit aus der Videodatei</b> und legt das Video passend zum Track. iPhone-Videos enthalten die Zeitzone und passen meist sofort. GoPros speichern die Ortszeit – das wird automatisch um die Zeitzone korrigiert.</li>
         <li>Beim Abspielen zeigt die Einblendung im Video Uhrzeit, Speed, VMG, Krängung, Windwinkel und Puls; das Boot fährt auf der Karte mit. Der schon gefahrene Track ist bunt, der noch kommende grau. Mit <b>◐ Zukunft grau</b> (rechts neben dem Feinabgleich) lässt sich das abschalten – dann ist der ganze Track bunt.</li>
+        <li><b>🔗 Kartenausschnitt</b> (über der Zeitleiste): wie in der Karte – zoomst du die Video-Karte auf einen Bereich (z. B. die Luvtonne), zeigt die Zeitleiste nur die Zeiten, in denen das Boot dort war; ziehst du die Zeitleiste auf, zoomt die Karte auf diesen Abschnitt. Während das Video läuft, folgt die Karte dem Boot, die Zeitleiste bleibt stehen.</li>
         <li><b>Karte oder Zeitleiste antippen</b> = Video springt zu diesem Moment. Grau in der Zeitleiste = dort gibt es kein Video.</li>
         <li><b>Weitere Boote</b>: Gibt es zeitgleiche Sessions anderer Boote, erscheinen oben neben den Video-Knöpfen Haken „Weitere Boote“. Angehakte Boote fahren auf der Karte mit (eigene Farbe, Helligkeit = Speed), stehen mit Speed und VMG in der Einblendung, und ihre Zeitleisten liegen zeitgleich unter der eigenen. Mit <b>▾/▸ Zeitleisten weiterer Boote</b> (rechts über der Zeitleiste) klappst du sie ein und aus – eingeklappt bleibt mehr Platz fürs Video.</li>
         <li><b>Zeitlupe</b>: Abspielgeschwindigkeit 0,25× / 0,5× – ideal für Manöver.</li>

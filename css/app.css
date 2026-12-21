@@ -357,3 +357,7 @@ body[data-view="home"] .home-btn { display: none !important; }
 /* Vergleich mit 3+ Booten: Kennzahlen in voller Breite unter Karte und Zeitleisten */
 .cmp-main.many { grid-template-columns: minmax(0, 1fr); }
 .cmp-kpi { overflow-x: auto; }
+
+/* Video: Zeitleiste nie zusammenquetschen; Kopplung an den Kartenausschnitt */
+.video-tl { flex: none; height: 205px; }
+.video-tl .timeline-bar { flex-wrap: wrap; gap: 6px 10px; }
