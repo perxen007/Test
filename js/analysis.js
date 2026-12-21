@@ -8,6 +8,7 @@ const norm360 = (a) => ((a % 360) + 360) % 360;
 export const DEFAULTS = {
   twdMode: 'auto',        // 'auto' (aus Kursen + Manövern kalibriert), 'manual', 'sensor' (Calypso)
   twd: null,              // manuelle Windrichtung (°)
+  twdFollow: true,        // manuell: Winddreher aus den Manövern nachführen (false = Richtung fest für die ganze Session)
   twdBase: null,          // gewählte Windachse für die Auto-Kalibrierung (z. B. Uhr-Daten ohne Krängung)
   tws: null,              // manuelle Windstärke (kn), nur Information/Vergleich
   heelOffset: 0,          // Krängungs-Nullpunkt (°), wird abgezogen
@@ -120,18 +121,26 @@ function windFromSensor(tr, P) {
 
 // Windrichtung über die Zeit aus den Manövern: Winkelhalbierende der stabilen Kurse
 // vor/nach jeder Wende (bzw. +180° bei Halsen), zeitlich geglättet.
-function windFromManeuvers(P, mans, base) {
+// hold = true (manueller Startwert): fern von Manövern den Wind der nächstgelegenen Manöver halten statt auf die Basis zurückzufallen
+function windFromManeuvers(P, mans, base, hold = false) {
   const pts = mans.filter((m) => Number.isFinite(m.bisector) && !m.rounding &&
     (m.type === 'tack' ? m.angle > 50 && m.angle < 130 : m.angle >= 20 && m.angle < 100));
   const twd = new Float64Array(P.n).fill(base);
   if (pts.length < 2) return { twd, points: pts.map((m) => ({ s: m.s, twd: m.bisector })) };
   const sigma = 240; // s – Glättung über ~4 min, folgt Winddrehern
   const step = Math.max(1, Math.round(5 / P.dt));
-  let prev = base;
+  let prev = null;
   for (let i = 0; i < P.n; i += step) {
-    let sx = Math.sin(base * D2R) * 0.15, sy = Math.cos(base * D2R) * 0.15; // schwache Bindung an Basis
-    for (const m of pts) { const w = Math.exp(-0.5 * ((P.s[i] - m.s) / sigma) ** 2); sx += Math.sin(m.bisector * D2R) * w; sy += Math.cos(m.bisector * D2R) * w; }
+    const bw = hold ? 0.02 : 0.15;
+    let sx = Math.sin(base * D2R) * bw, sy = Math.cos(base * D2R) * bw; // schwache Bindung an Basis
+    let hx = 0, hy = 0, ht = 0;
+    for (const m of pts) {
+      const w = Math.exp(-0.5 * ((P.s[i] - m.s) / sigma) ** 2); sx += Math.sin(m.bisector * D2R) * w; sy += Math.cos(m.bisector * D2R) * w;
+      if (hold) { const w2 = Math.exp(-0.5 * ((P.s[i] - m.s) / 1200) ** 2) + 1e-9; hx += Math.sin(m.bisector * D2R) * w2; hy += Math.cos(m.bisector * D2R) * w2; ht += w2; }
+    }
+    if (hold && ht > 0) { sx += hx / ht * 0.15; sy += hy / ht * 0.15; }
     const v = norm360(Math.atan2(sx, sy) * R2D);
+    if (prev === null) prev = v;
     for (let k = i; k < Math.min(P.n, i + step); k++) twd[k] = prev + wrap(v - prev) * ((k - i + 1) / step);
     prev = v;
   }
@@ -389,18 +398,20 @@ export function analyze(track, settings = {}) {
   let twdArr, windSource, windPoints = [];
   const mode = st.twdMode === 'sensor' && !sensor ? 'auto' : st.twdMode;
 
+  const manual = mode === 'manual' && Number.isFinite(st.twd);
+  if (manual) baseTWD = st.twd;
   if (mode === 'sensor') { twdArr = sensor.twd; windSource = 'Calypso-Windmesser'; }
-  else if (mode === 'manual' && Number.isFinite(st.twd)) { twdArr = new Float64Array(P.n).fill(st.twd); windSource = 'manuell'; }
+  else if (manual && st.twdFollow === false) { twdArr = new Float64Array(P.n).fill(st.twd); windSource = 'manuell (fest)'; }
   else {
     // Kalibrierung: Basis aus Kursen -> Manöver -> Winkelhalbierende -> zeitlicher Windverlauf (2 Iterationen)
     twdArr = new Float64Array(P.n).fill(baseTWD);
-    for (let it = 0; it < 2; it++) {
+    for (let it = 0; it < (manual ? 4 : 2); it++) {
       const d = detectManeuvers(P, twdArr, st);
       const m = maneuverMetrics(P, twdArr, d.twa, d.raw, st);
-      const w = windFromManeuvers(P, m, baseTWD);
+      const w = windFromManeuvers(P, m, baseTWD, manual);
       twdArr = w.twd; windPoints = w.points;
     }
-    windSource = hasHeel ? 'aus Kursen & Manövern kalibriert' : 'aus Kursen & Manövern kalibriert (ohne Krängung)';
+    windSource = manual ? 'manuell, Winddreher aus Manövern' : hasHeel ? 'aus Kursen & Manövern kalibriert' : 'aus Kursen & Manövern kalibriert (ohne Krängung)';
   }
 
   const det = detectManeuvers(P, twdArr, st);

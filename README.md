@@ -15,7 +15,9 @@ Es wird **kein Apple-Entwickler-Account** benötigt, und es gibt keinen Server: 
 - **Wind**:
   - **Auto-Kalibrierung**: Eine Basisrichtung kommt aus der Kursverteilung beider Bugs und der Krängungsrichtung.
     Verfeinert wird sie über die Winkelhalbierende vor und nach jeder Wende bzw. Halse, so folgt sie Winddrehern über die Zeit.
-  - **Manuell**: Windrichtung von Hand setzen. Die Windstärke lässt sich ebenfalls manuell eintragen, für Archiv und Vergleich.
+  - **Manuell**: Windrichtung von Hand setzen. Der Wert dient als Startwert, Winddreher werden weiter über die
+    Manöver-Winkelhalbierenden nachgeführt (abschaltbar: „Winddreher aus den Manövern nachführen“), damit Wenden/Halsen
+    bei drehendem Wind nicht als Rundungen gezählt werden oder fehlen. Die Windstärke lässt sich ebenfalls manuell eintragen, für Archiv und Vergleich.
   - **Calypso**: Liegen Winddaten vor (VKX-Zeile `0x0A`), wird der wahre Wind (TWD/TWS) aus dem scheinbaren Wind und der Bootsbewegung berechnet.
 - **Karte**:
   - Farbe = Speed, VMG, VMG in % vom Ziel, Krängung oder Windwinkel; Breite = Krängung oder Speed.

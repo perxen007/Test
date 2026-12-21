@@ -328,6 +328,7 @@ async function applySettings(patch) {
   c.A = analyze(c.track, c.rec.settings); runBio(c);
   await db.update(c.rec.id, { settings: c.rec.settings, summary: summaryForStore(c.A) });
   state.cache.clear(); state.selMan = null;
+  refreshSessions(); // Session-Karte (Wenden/Halsen, Wind) aktualisieren
   busy(false);
   renderAnalysis(false);
   if (state.view === 'maneuvers') renderManeuvers();
@@ -620,11 +621,13 @@ function renderWindPanel() {
       <button data-m="sensor" class="${mode === 'sensor' ? 'active' : ''}" ${S.hasWindSensor ? '' : 'disabled title="Keine Calypso-Daten in dieser Datei"'}>Calypso</button>
     </div>
     <div class="row"><b>TWD ${n1(S.twd, 0)}°</b> <span class="hint">Spanne ${n1(S.twdRange[0], 0)}…+${n1(S.twdRange[1], 0)}° · ${esc(S.windSource)}</span></div>
-    <div class="hint">Basis ${Number.isFinite(st.twdBase) ? 'von dir gewählt' : S.hasHeel ? 'aus Kursverteilung + Krängung' : 'aus Kursverteilung + Manöververhalten'}: ${Math.round(S.baseTWD)}°. ${mode === 'auto' ? `Verfeinert über ${A.windPoints.length} Manöver (Winkelhalbierende vor/nach), folgt Winddrehern.` : ''}</div>
+    ${mode === 'manual' ? `<div class="hint">Startwert von dir: ${Math.round(st.twd)}°. ${st.twdFollow !== false ? `Winddreher werden über ${A.windPoints.length} Manöver (Winkelhalbierende vor/nach) nachgeführt – so werden Wenden und Halsen auch bei drehendem Wind richtig erkannt.` : 'Richtung fest für die ganze Session – bei drehendem Wind werden Manöver evtl. falsch eingeordnet.'}</div>`
+    : `<div class="hint">Basis ${Number.isFinite(st.twdBase) ? 'von dir gewählt' : S.hasHeel ? 'aus Kursverteilung + Krängung' : 'aus Kursverteilung + Manöververhalten'}: ${Math.round(S.baseTWD)}°. ${mode === 'auto' ? `Verfeinert über ${A.windPoints.length} Manöver (Winkelhalbierende vor/nach), folgt Winddrehern.` : ''}</div>`}
     ${!S.hasHeel && mode === 'auto' ? `<div class="wind-alt ${S.windAmbiguous ? 'warn' : ''}">${S.windAmbiguous ? '⚠️ Windrichtung nicht eindeutig' : 'ℹ️ Ohne Krängungssensor geschätzt'} – passt der Wind? Falls nicht, Alternative wählen:
       <div class="row">${(S.windAlternatives.length ? S.windAlternatives : [90, 180, 270].map((d) => (S.baseTWD + d) % 360)).map((w) => `<button class="btn sm" data-alt="${Math.round(w)}">${Math.round(w)}°</button>`).join('')}
       ${Number.isFinite(st.twdBase) ? '<button class="btn sm" data-alt="reset">automatisch</button>' : ''}</div></div>` : ''}
     <div class="row">Wind aus <input type="number" id="twd-in" min="0" max="359" step="1" value="${Math.round(mode === 'manual' ? st.twd : S.twd)}">° <button class="btn sm" id="twd-set">Manuell setzen</button></div>
+    ${mode === 'manual' ? `<label class="row check-row"><input type="checkbox" id="twd-follow" ${st.twdFollow !== false ? 'checked' : ''}> Winddreher aus den Manövern nachführen</label>` : ''}
     <div class="row">Windstärke <input type="number" id="tws-in" min="0" max="50" step="0.5" value="${S.hasWindSensor && mode === 'sensor' ? n1(S.tws).replace(',', '.') : (st.tws ?? '')}" ${S.hasWindSensor && mode === 'sensor' ? 'disabled' : ''} placeholder="kn"> kn <span class="hint">${S.hasWindSensor ? 'vom Calypso' : 'manuell (für Vergleich & Archiv)'}</span></div>
     <div class="row">Krängungs-Nullpunkt <input type="number" id="heel-in" step="0.5" value="${st.heelOffset || 0}">°
       ${Number.isFinite(sug) && Math.abs(sug - (st.heelOffset || 0)) > 0.4 ? `<button class="btn sm" id="heel-sug">Vorschlag ${n1(sug)}° übernehmen</button>` : ''}</div>
@@ -632,6 +635,7 @@ function renderWindPanel() {
     <div class="row">Verlust-Fenster −<input type="number" id="lp-in" min="3" max="30" value="${st.lossPre}"> s … +<input type="number" id="lq-in" min="5" max="60" value="${st.lossPost}"> s</div>`;
   $('#wind-mode').onclick = (e) => { const m = e.target.dataset.m; if (!m || e.target.disabled) return; applySettings(m === 'manual' ? { twdMode: 'manual', twd: Math.round(S.twd) } : { twdMode: m, ...(m === 'auto' ? { twdBase: null } : {}) }); };
   $('#twd-set').onclick = () => applySettings({ twdMode: 'manual', twd: +$('#twd-in').value });
+  const tf = $('#twd-follow'); if (tf) tf.onchange = () => applySettings({ twdFollow: tf.checked });
   $$('#wind-panel [data-alt]').forEach((bt) => (bt.onclick = () => applySettings({ twdMode: 'auto', twdBase: bt.dataset.alt === 'reset' ? null : +bt.dataset.alt })));
   $('#tws-in').onchange = (e) => applySettings({ tws: e.target.value === '' ? null : +e.target.value });
   $('#heel-in').onchange = (e) => applySettings({ heelOffset: +e.target.value || 0 });
