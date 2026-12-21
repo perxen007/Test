@@ -44,6 +44,9 @@ Es wird **kein Apple-Entwickler-Account** benötigt, und es gibt keinen Server: 
     wird beim späteren Vakaros-Import automatisch übernommen.
   - Hat die Uhr GPS, wird der Zeitversatz über die Positionen geprüft (beide Geräte liegen auf demselben Boot
     übereinander). Falsche Zeitzone oder verstellte Uhr werden so automatisch ausgeglichen.
+  - Mehrere zeitgleiche Boote: Zuordnung über den GPS-Abstand Uhr ↔ Boot (Median, kleinster gewinnt, eindeutig wenn
+    < 40 m und weniger als halb so weit wie das nächste Boot). Sonst – oder bei Uhren ohne GPS – Auswahldialog.
+    In „Belastung“ lässt sich eine Person per „⇄ Anderes Boot“ in eine zeitgleiche Session verschieben.
   - Manuell: Uhr-Session „Bearbeiten“ → „Mit Vakaros-Session verbinden“.
   - Ohne passende Vakaros-Session wird aus dem Uhr-GPS eine eigene Session (ohne Krängung).
     Die Uhrpunkte werden auf 1 Hz interpoliert. Bei „Intelligenter Aufzeichnung“ (Punkte nur alle 3–8 s)

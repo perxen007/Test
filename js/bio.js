@@ -111,7 +111,8 @@ function perSecond(t, lat, lon, maxGap) {
   }
   return { s0, LA, LO };
 }
-export function estimateOffset(track, f) {
+// Abstandsfunktion Boot ↔ Uhr: dist(Versatz s, Schrittweite) = Median-Abstand in m (Infinity bei zu wenig Überlappung)
+function distFn(track, f) {
   if (!f.lat || !f.t?.length || !Array.from(f.lat).some(Number.isFinite)) return null;
   const B = perSecond(track.t, track.lat, track.lon, 5000), W = perSecond(f.t, f.lat, f.lon, 30000);
   const lat0 = B.LA.find(Number.isFinite); if (lat0 === undefined) return null;
@@ -126,6 +127,18 @@ export function estimateOffset(track, f) {
     }
     return d.length >= 120 / step ? median(d) : Infinity;
   };
+  return dist;
+}
+// Mittlerer Abstand (m) einer Uhr zu einem Boot – bei gleicher Uhrzeit oder ganzer/halber Stunde Versatz (Zeitzone).
+// Unterscheidet zeitgleich segelnde Boote: die Uhr gehört zum Boot mit dem kleinsten Abstand. null = Uhr ohne GPS.
+export function boatDistance(track, f) {
+  const dist = distFn(track, f); if (!dist) return null;
+  let best = dist(0, 3);
+  for (let h = -28; h <= 28; h++) if (h) best = Math.min(best, dist(h * 1800, 5));
+  return best;
+}
+export function estimateOffset(track, f) {
+  const dist = distFn(track, f); if (!dist) return null;
   let c = 0, cd = Infinity;
   for (let h = -28; h <= 28; h++) { const v = dist(h * 1800, 10); if (v < cd) { cd = v; c = h * 1800; } } // ganze/halbe Stunden (Zeitzone)
   let best = c, bd = Infinity;

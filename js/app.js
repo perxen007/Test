@@ -5,7 +5,7 @@ import { db, exportBackup, importBackup } from './db.js';
 import { MapView, METRICS, GRADIENT_CSS, BOAT_COLORS, rangeOf } from './map.js';
 import * as charts from './charts.js';
 import { parseFitnessFile, fitnessToTrack, FITNESS_RE } from './fitness.js';
-import { analyzeBio, overlap, ZONES, estimateOffset } from './bio.js';
+import { analyzeBio, overlap, ZONES, estimateOffset, boatDistance } from './bio.js';
 import { videoMeta, hourFix } from './video.js';
 import { speedTest } from './speedtest.js';
 
@@ -94,7 +94,7 @@ const fitSig = (f) => { let s = 0; for (let i = 0; i < Math.min(600, f.t.length)
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
 
 async function importFiles(files) {
-  const fit = [], vak = [], mergedMsgs = []; let mergedInto = null;
+  const fit = [], vak = [], mergedMsgs = [], newRecs = []; let mergedInto = null;
   for (const f of files) ((FITNESS_RE.test(f.name) || await isHrCsv(f)) ? fit : vak).push(f);
   let ok = 0;
   for (const f of vak) {
@@ -114,19 +114,32 @@ async function importFiles(files) {
       };
       // Duplikat?
       if (state.sessions.some((s) => s.fileName === f.name && s.start === rec.start)) { toast(`${f.name} ist bereits importiert`); continue; }
-      await db.put(rec); ok++;
+      await db.put(rec); ok++; newRecs.push(rec);
       if (track.meta.warning) toast(track.meta.warning, 6000);
-      for (const s of state.sessions.filter((x) => x.fileType === 'fit')) {
-        if (overlap(s.summary?.start ?? s.start, s.summary?.end ?? s.start, rec.summary.start, rec.summary.end) < 60000) {
-          // evtl. Zeitzonen-Fehler der Uhr: über GPS-Positionen prüfen
-          if (Math.abs((s.summary?.start ?? s.start) - rec.summary.start) > 15 * 3600000) continue;
-          try { const w = await db.get(s.id); if (!estimateOffset(track, await parseFitnessFile(w.fileName, w.raw))?.sure) continue; } catch { continue; }
-        }
-        try { mergedMsgs.push(await mergeWatchSession(s.id, rec.id)); mergedInto = rec.id; } catch (e) { console.error(e); }
-      }
     } catch (e) { console.error(e); toast(`Fehler bei ${f.name}: ${e.message}`, 6000); }
   }
   if (vak.length) await refreshSessions();
+  // bereits importierte Uhr-Sessions (Garmin mit GPS) den neuen Booten zuordnen – bei zeitgleichen Booten per GPS-Abstand
+  if (newRecs.length) {
+    for (const w of state.sessions.filter((x) => x.fileType === 'fit')) {
+      const ws = w.summary?.start ?? w.start, we = w.summary?.end ?? w.start;
+      if (!newRecs.some((r) => Math.abs(ws - r.summary.start) <= 15 * 3600000)) continue;
+      busy(true, `Ordne ${w.name} zu …`); await nextFrame();
+      let wf; try { const wr = await db.get(w.id); wf = await parseFitnessFile(wr.fileName, wr.raw); } catch (e) { console.warn(e); continue; }
+      const cands = [];
+      for (const s of state.sessions) {
+        if (s.fileType === 'fit' || FITNESS_RE.test(s.fileName) || !s.summary) continue;
+        if (overlap(ws, we, s.summary.start, s.summary.end) >= 60000) { cands.push(s); continue; }
+        if (Math.abs(ws - s.summary.start) > 15 * 3600000) continue; // evtl. Zeitzonen-Fehler der Uhr: über GPS-Positionen prüfen
+        try { const r = await db.get(s.id); if (estimateOffset(parseFile(r.fileName, r.raw), wf)?.sure) cands.push(s); } catch { /* keine Aussage */ }
+      }
+      if (!cands.some((s) => newRecs.some((r) => r.id === s.id))) continue;
+      const pk = await pickBoat(wf, cands, `die Uhr-Aufzeichnung „${w.name}“ (${wf.device})`);
+      if (!pk) { mergedMsgs.push(`❤️ ${w.name}: keinem Boot zugeordnet – bleibt eigene Session`); continue; }
+      try { mergedMsgs.push((await mergeWatchSession(w.id, pk.s.id)) + pk.info); mergedInto = pk.s.id; } catch (e) { console.error(e); }
+    }
+    await refreshSessions();
+  }
   const msgs = [...mergedMsgs];
   for (const f of fit) { busy(true, `Lese ${f.name} …`); await nextFrame(); try { msgs.push(await attachFitness(f, null)); ok++; } catch (e) { console.error(e); msgs.push(`${f.name}: ${e.message}`); } }
   busy(false);
@@ -150,6 +163,76 @@ function hourOffset(boatStart, watchStart, boatEnd, watchEnd) {
   if (overlap(watchStart, watchEnd, boatStart, boatEnd) >= 60000) return 0;
   const d = (boatStart - watchStart) / 3600000, k = Math.round(d);
   return k && Math.abs(k) <= 14 && Math.abs(d - k) < 0.25 && overlap(watchStart + k * 3600000, watchEnd + k * 3600000, boatStart, boatEnd) >= 60000 ? k * 3600 : 0;
+}
+
+// ---------- Uhr ↔ Boot: zeitgleich segelnde Boote per GPS-Abstand unterscheiden ----------
+const boatName = (s) => (s.boat && state.sessions.filter((x) => x.boat === s.boat).length < 2 ? s.boat : s.name);
+const mTxt = (d) => (Number.isFinite(d) ? (d < 1000 ? `${Math.round(d)} m` : `${(d / 1000).toFixed(1).replace('.', ',')} km`) : '–');
+async function rankBoats(f, cands) {
+  const r = [];
+  for (const s of cands) {
+    let d = null;
+    if (f.hasGps) try { const rec = await db.get(s.id); d = boatDistance(parseFile(rec.fileName, rec.raw), f); } catch (e) { console.warn(e); }
+    r.push({ s, d: d ?? Infinity });
+  }
+  return r.sort((a, b) => a.d - b.d);
+}
+// Ziel-Boot für eine Uhr: eindeutig per GPS → automatisch, sonst Auswahl. Ergebnis { s, info } oder null (keinem zuordnen)
+async function pickBoat(f, cands, what) {
+  if (!cands.length) return null;
+  if (cands.length === 1) return { s: cands[0], info: '' };
+  const r = await rankBoats(f, cands), [a, b] = r;
+  const dists = r.filter((x) => Number.isFinite(x.d)).map((x) => `${mTxt(x.d)} zu ${boatName(x.s)}`).join(', ');
+  if (a.d < 40 && a.d < 0.5 * b.d) return { s: a.s, info: ` – per GPS erkannt (Ø ${dists})` };
+  busy(false);
+  const s = await chooseBoat(`Zu welchem Boot gehört ${what}?`, f.hasGps
+    ? `Mehrere Boote waren zur selben Zeit auf dem Wasser und die GPS-Spur der Uhr passt zu keinem eindeutig (Abstand: ${dists || '–'}).`
+    : 'Mehrere Boote waren zur selben Zeit auf dem Wasser und die Uhr hat kein GPS – bitte das Boot wählen.', r);
+  return s ? { s, info: ' – von dir zugeordnet' } : null;
+}
+function chooseBoat(title, text, ranked, noneLabel = 'Keinem zuordnen') {
+  return new Promise((res) => {
+    const dlg = $('#boat-dlg'), span = (s) => (s.summary ? ` · ${fmt.time(s.summary.start).slice(0, 5)}–${fmt.time(s.summary.end).slice(0, 5)}` : '');
+    $('#boat-dlg-title').textContent = title; $('#boat-dlg-text').textContent = text; $('#boat-dlg-none').textContent = noneLabel;
+    $('#boat-dlg-list').innerHTML = ranked.map((x, k) => `<button type="button" class="btn boat-choice${k === 0 && Number.isFinite(x.d) ? ' primary' : ''}" data-k="${k}"><b>${esc(boatName(x.s))}</b><span class="small">${esc(x.s.name)}${span(x.s)}${Number.isFinite(x.d) ? ` · Ø ${mTxt(x.d)} entfernt` : ''}</span></button>`).join('');
+    let val = null;
+    $('#boat-dlg-list').onclick = (e) => { const k = e.target.closest('[data-k]')?.dataset.k; if (k != null) { val = ranked[+k].s; dlg.close(); } };
+    dlg.addEventListener('close', () => res(val), { once: true });
+    dlg.showModal();
+  });
+}
+// andere Boote, die zeitgleich mit der aktuellen Session segelten
+function otherBoats(c) {
+  const S = c.A.summary;
+  return state.sessions.filter((s) => s.id !== c.rec.id && s.fileType !== 'fit' && !FITNESS_RE.test(s.fileName) && s.summary && overlap(s.summary.start, s.summary.end, S.start, S.end) >= 60000);
+}
+// Person / Uhr in eine zeitgleiche andere Session verschieben (falls beim Import das falsche Boot erwischt wurde)
+async function moveExtra(extraId) {
+  const c = state.cur; if (!c) return;
+  const rec = await db.get(c.rec.id), ex = (rec.extras || []).find((e) => e.id === extraId); if (!ex || ex.self || !ex.raw) return;
+  const cands = otherBoats(c); if (!cands.length) return toast('Keine zeitgleiche andere Session vorhanden');
+  busy(true, 'Vergleiche GPS-Spuren …'); await nextFrame();
+  let f, all;
+  try { f = await parseFitnessFile(ex.fileName, ex.raw); all = await rankBoats(f, [state.sessions.find((s) => s.id === rec.id) || { ...rec }, ...cands]); }
+  catch (e) { busy(false); return toast(e.message); }
+  busy(false);
+  const here = all.find((x) => x.s.id === rec.id), others = all.filter((x) => x !== here);
+  const s = await chooseBoat(`„${ex.label}“ zu welchem Boot verschieben?`, f.hasGps
+    ? `GPS-Abstand der Uhr zu diesem Boot (${boatName(here.s)}): ${mTxt(here.d)}. Das richtige Boot hat meist nur wenige Meter Abstand.`
+    : 'Die Uhr hat kein GPS – die Zuordnung geht nur über die Uhrzeit.', others, 'Abbrechen');
+  if (!s) return;
+  const tr = await db.get(s.id), tex = tr.extras || [];
+  if (tex.some((e) => e.sig && e.sig === ex.sig)) return toast(`Diese Aufzeichnung hängt bereits an „${tr.name}“`);
+  const est = await gpsOffset(tr, f);
+  const off = est?.sure ? est.offsetSec : hourOffset(tr.summary.start, f.start, tr.summary.end, f.end);
+  tex.push({ ...ex, offsetSec: off, label: /^Person \d+$/.test(ex.label) ? `Person ${tex.length + 1}` : ex.label });
+  await db.update(tr.id, { extras: tex });
+  await db.update(rec.id, { extras: rec.extras.filter((e) => e.id !== extraId) });
+  state.cache.delete(rec.id); state.cache.delete(tr.id);
+  state.cur = await loadSession(rec.id);
+  await refreshSessions();
+  toast(`❤️ ${ex.label} → „${tr.name}“ verschoben${est?.sure ? ` (GPS Ø ${mTxt(est.dist)})` : ''}`, 6000);
+  setView('fitness', false);
 }
 
 // Eine eigenständige Uhr-Session als Puls-/Garmin-Quelle in eine Vakaros-Session übernehmen (Uhr-Session wird entfernt)
@@ -178,14 +261,18 @@ async function attachFitness(file, targetId) {
   const raw = await file.arrayBuffer();
   const f = await parseFitnessFile(file.name, raw);
   if (!f.hasHr && !f.hasGps) throw new Error('weder Puls noch GPS enthalten');
-  let target = targetId ? state.sessions.find((s) => s.id === targetId) : null, best = 0;
-  if (!target) for (const s of state.sessions) {
-    if (FITNESS_RE.test(s.fileName)) continue;
-    const ov = overlap(f.start, f.end, s.summary?.start ?? s.start, s.summary?.end ?? s.start);
-    if (ov > best) { best = ov; target = s; }
+  let target = targetId ? state.sessions.find((s) => s.id === targetId) : null, best = 0, pickInfo = '', declined = false;
+  if (!target) {
+    // zeitgleiche Boote: per GPS-Abstand unterscheiden, sonst fragen
+    const cands = state.sessions.filter((s) => !FITNESS_RE.test(s.fileName) && s.fileType !== 'fit' && overlap(f.start, f.end, s.summary?.start ?? s.start, s.summary?.end ?? s.start) >= 60000);
+    if (cands.length) {
+      const pk = await pickBoat(f, cands, `${file.name} (${f.device})`);
+      if (pk) { target = pk.s; best = Infinity; pickInfo = pk.info; } else declined = true;
+    }
   }
   let est = null;
-  if (!target || !(targetId || best >= 60000)) {
+  if (declined && !f.hasGps) return `❤️ ${file.name}: keinem Boot zugeordnet – nicht importiert`;
+  if (!declined && (!target || !(targetId || best >= 60000))) {
     // keine Überschneidung: Uhrzeit evtl. in falscher Zeitzone → Sessions bis ±15 h über GPS-Positionen prüfen
     if (f.hasGps) for (const s of state.sessions) {
       if (FITNESS_RE.test(s.fileName) || s.fileType === 'fit' || !s.summary || Math.abs(s.summary.start - f.start) > 15 * 3600000) continue;
@@ -203,7 +290,7 @@ async function attachFitness(file, targetId) {
     extras.push({ id: newId(), sig, label: `Person ${extras.length + 1}`, fileName: file.name, raw, device: f.device, hasStrap: !!f.hasStrap, offsetSec: off, hfmax: null, start: f.start, end: f.end });
     await db.update(rec.id, { extras });
     const ov = overlap(f.start + off * 1000, f.end + off * 1000, rec.summary.start, rec.summary.end);
-    return `❤️ ${f.device} → „${rec.name}“${f.hasHr ? '' : ' (ohne Puls!)'}${off ? ` – Uhrzeit wich um ${offText(off)} ab, per GPS automatisch ausgeglichen` : ''}${ov < 60000 ? ' – Zeiten überlappen kaum, Zeitversatz prüfen' : ''}`;
+    return `❤️ ${f.device} → „${rec.name}“${f.hasHr ? '' : ' (ohne Puls!)'}${pickInfo}${off ? ` – Uhrzeit wich um ${offText(off)} ab, per GPS automatisch ausgeglichen` : ''}${ov < 60000 ? ' – Zeiten überlappen kaum, Zeitversatz prüfen' : ''}`;
   }
   if (state.sessions.some((s) => FITNESS_RE.test(s.fileName) && Math.abs(s.start - f.start) < 5000)) return `${file.name}: diese Aufzeichnung ist bereits importiert`;
   if (!f.hasGps) throw new Error(`keine zeitgleiche Session (${fmt.date(f.start)} ${fmt.time(f.start).slice(0, 5)}) – an einer Session über „❤️ Puls“ direkt anhängen`);
@@ -770,7 +857,9 @@ function renderFitness() {
   $('#fit-sub').textContent = `${c.rec.name} · ${fmt.date(A.summary.start)}`;
   const shown = new Set(bio.map((b) => b.id));
   const unused = (c.rec.extras || []).filter((e) => !shown.has(e.id));
-  const unusedHtml = unused.length ? `<div class="card fit-unused"><h3>Angehängt, aber ohne Puls in dieser Session</h3>${unused.map((e) => `<div class="fit-unused-row"><span>❤️ ${esc(e.label)} <span class="muted small">${esc(e.device || '')} · ${esc(e.fileName)}</span></span><button class="btn sm danger" data-rm="${esc(e.id)}">✕ Entfernen</button></div>`).join('')}
+  const canMove = otherBoats(c).length > 0, selfIds = new Set((c.rec.extras || []).filter((e) => e.self).map((e) => e.id));
+  const mvBtn = (id) => (canMove && !selfIds.has(id) ? `<button class="btn sm" data-mv="${esc(id)}" title="Gehört zu einem anderen, zeitgleich segelnden Boot? Hierhin verschieben">⇄ Anderes Boot</button>` : '');
+  const unusedHtml = unused.length ? `<div class="card fit-unused"><h3>Angehängt, aber ohne Puls in dieser Session</h3>${unused.map((e) => `<div class="fit-unused-row"><span>❤️ ${esc(e.label)} <span class="muted small">${esc(e.device || '')} · ${esc(e.fileName)}</span></span><span>${mvBtn(e.id)} <button class="btn sm danger" data-rm="${esc(e.id)}">✕ Entfernen</button></span></div>`).join('')}
     <p class="muted small">Keine Pulswerte im Zeitraum der Session – falsche Datei oder Zeitversatz (unter „Bearbeiten“ prüfen).</p></div>` : '';
   if (!bio.length) {
     body.innerHTML = unusedHtml + `<div class="empty">Für diese Session sind noch keine Puls-Daten vorhanden.<br><br>
@@ -784,7 +873,7 @@ function renderFitness() {
     <div class="zone-leg">${ZONES.map((Z, k) => `<span><i style="background:${Z.color}"></i>${Z.name} ${Math.round(Z.lo * 100)}–${Z.hi > 1 ? '' : Math.round(Z.hi * 100)} %: <b>${Math.round(b.zones[k] / 60)}</b> min</span>`).join('')}</div>`; };
   const persons = bio.map((b) => `<div class="card person">
       <h3 class="person-head"><span><span class="dot" style="background:${b.color};display:inline-block"></span> ${esc(b.label)} <span class="muted small" style="text-transform:none;letter-spacing:0">${esc(b.device)}${b.hasStrap ? ' · Brustgurt' : ''} · ${Math.round(b.coverage * 100)} % der Session</span></span>
-        <button class="btn sm danger" data-rm="${esc(b.id)}" title="Diese Person / Puls-Datei aus der Session entfernen">✕ Entfernen</button></h3>
+        <span class="person-acts">${mvBtn(b.id)}<button class="btn sm danger" data-rm="${esc(b.id)}" title="Diese Person / Puls-Datei aus der Session entfernen">✕ Entfernen</button></span></h3>
       <div class="kpi-grid wide">
         ${kpi('Ø Puls', n1(b.avg, 0), 'bpm', 'c-hr', `${n1(b.min, 0)}–${n1(b.max, 0)} bpm`)}
         ${kpi('HFmax', b.hfmax, 'bpm', '', b.hfmaxEstimated ? 'aus Daten geschätzt – unter „Bearbeiten“ setzen' : 'eingetragen')}
@@ -1198,7 +1287,7 @@ function bind() {
     if (state.cur && (!target || state.cur.rec.id === target)) { state.cur = await loadSession(state.cur.rec.id); setView(state.view, false); }
   };
   $('#fit-attach').onclick = () => { state.attachTarget = state.cur?.rec.id; $('#hr-input').click(); };
-  $('#fit-body').onclick = (e) => { const rm = e.target.closest('[data-rm]'); if (rm) return removeExtra(rm.dataset.rm); const tr = e.target.closest('tr[data-i]'); if (tr) { setView('map'); setCursor(+tr.dataset.i, 'map'); mapView.zoomTo(state.cur.A.track.lat[+tr.dataset.i], state.cur.A.track.lon[+tr.dataset.i], 15); } };
+  $('#fit-body').onclick = (e) => { const rm = e.target.closest('[data-rm]'); if (rm) return removeExtra(rm.dataset.rm); const mv = e.target.closest('[data-mv]'); if (mv) return moveExtra(mv.dataset.mv); const tr = e.target.closest('tr[data-i]'); if (tr) { setView('map'); setCursor(+tr.dataset.i, 'map'); mapView.zoomTo(state.cur.A.track.lat[+tr.dataset.i], state.cur.A.track.lon[+tr.dataset.i], 15); } };
   $('#psel-tl-toggle').onclick = () => { state.pTlOpen = !state.pTlOpen; localStore('ptlopen', state.pTlOpen ? '1' : '0'); if (state.cur) renderPolar(); };
   $('#psel-list').onclick = (e) => { const cu = e.target.closest('button[data-cu]'); if (cu && state.cur) { state.cur.pcust.splice(+cu.dataset.cu, 1); return renderPolar(); } const b = e.target.closest('button[data-s]'); const c = state.cur; if (!b || !c?.secs) return; const k = +b.dataset.s; c.psel.has(k) ? c.psel.delete(k) : c.psel.add(k); renderPolar(); };
   $('#psel-quick').onclick = (e) => {
