@@ -131,10 +131,11 @@ async function importFiles(files) {
         if (s.fileType === 'fit' || FITNESS_RE.test(s.fileName) || !s.summary) continue;
         if (overlap(ws, we, s.summary.start, s.summary.end) >= 60000) { cands.push(s); continue; }
         if (Math.abs(ws - s.summary.start) > 15 * 3600000) continue; // evtl. Zeitzonen-Fehler der Uhr: über GPS-Positionen prüfen
-        try { const r = await db.get(s.id); if (estimateOffset(parseFile(r.fileName, r.raw), wf)?.sure) cands.push(s); } catch { /* keine Aussage */ }
+        try { const r = await db.get(s.id); if (estimateOffset(await trackOfRec(r), wf)?.sure) cands.push(s); } catch { /* keine Aussage */ }
       }
       if (!cands.some((s) => newRecs.some((r) => r.id === s.id))) continue;
       const pk = await pickBoat(wf, cands, `die Uhr-Aufzeichnung „${w.name}“ (${wf.device})`);
+      if (pk?.own) { mergedMsgs.push(`⛵ ${w.name}: bleibt eigenes Boot (nur Garmin)${pk.info}`); continue; }
       if (!pk) { mergedMsgs.push(`❤️ ${w.name}: keinem Boot zugeordnet – bleibt eigene Session`); continue; }
       try { mergedMsgs.push((await mergeWatchSession(w.id, pk.s.id)) + pk.info); mergedInto = pk.s.id; } catch (e) { console.error(e); }
     }
@@ -154,8 +155,13 @@ async function importFiles(files) {
 // Versatz Uhr ↔ Vakaros-Session über GPS-Positionen (nur wenn die Uhr GPS hat)
 async function gpsOffset(rec, f) {
   if (!f.hasGps) return null;
-  try { return estimateOffset(parseFile(rec.fileName, rec.raw), f); } catch (e) { console.error(e); return null; }
+  try { return estimateOffset(await trackOfRec(rec), f); } catch (e) { console.error(e); return null; }
 }
+// GPS-Track einer gespeicherten Session – Vakaros-Datei oder (bei Booten nur mit Garmin) die Uhr
+// dieselbe Uhr-Aufzeichnung schon als eigene Session da? (Start und Ende gleich – zwei Uhren einer Crew unterscheiden sich am Ende)
+const sameRecording = (s, f) => { if (!isWatchRec(s) || Math.abs(s.start - f.start) > 5000 || Math.abs((s.summary?.end ?? s.start) - f.end) > 5000) return false; const sig = s.extras?.find((e) => e.self)?.sig; return !sig || sig === fitSig(f); };
+const isWatchRec = (r) => r.fileType === 'fit' || FITNESS_RE.test(r.fileName);
+async function trackOfRec(rec) { return isWatchRec(rec) ? fitnessToTrack(await parseFitnessFile(rec.fileName, rec.raw)) : parseFile(rec.fileName, rec.raw); }
 const offText = (s) => { const a = Math.abs(s), h = Math.floor(a / 3600), m = Math.floor((a % 3600) / 60), x = Math.round(a % 60); return [h && h + ' h', m && m + ' min', (x || a < 60) && x + ' s'].filter(Boolean).join(' '); };
 
 // Zeitzonen-Fehler erkennen: Startzeiten liegen fast genau ganze Stunden auseinander → Versatz in s (watch_t = boat_t - off)
@@ -166,51 +172,56 @@ function hourOffset(boatStart, watchStart, boatEnd, watchEnd) {
 }
 
 // ---------- Uhr ↔ Boot: zeitgleich segelnde Boote per GPS-Abstand unterscheiden ----------
-const boatName = (s) => (s.boat && state.sessions.filter((x) => x.boat === s.boat).length < 2 ? s.boat : s.name);
+const boatName = (s) => (s.boat && !/garmin/i.test(s.boat) && state.sessions.filter((x) => x.boat === s.boat).length < 2 ? s.boat : s.name);
 const mTxt = (d) => (Number.isFinite(d) ? (d < 1000 ? `${Math.round(d)} m` : `${(d / 1000).toFixed(1).replace('.', ',')} km`) : '–');
 async function rankBoats(f, cands) {
   const r = [];
   for (const s of cands) {
     let d = null;
-    if (f.hasGps) try { const rec = await db.get(s.id); d = boatDistance(parseFile(rec.fileName, rec.raw), f); } catch (e) { console.warn(e); }
+    if (f.hasGps) try { const rec = await db.get(s.id); d = boatDistance(await trackOfRec(rec), f); } catch (e) { console.warn(e); }
     r.push({ s, d: d ?? Infinity });
   }
   return r.sort((a, b) => a.d - b.d);
 }
-// Ziel-Boot für eine Uhr: eindeutig per GPS → automatisch, sonst Auswahl. Ergebnis { s, info } oder null (keinem zuordnen)
+// Ziel-Boot für eine Uhr. Ergebnis { s, info } (Boot), { own: true, info } (eigenes Boot nur mit Garmin) oder null (keinem zuordnen).
+// Mit GPS: wenige Meter Abstand → dieses Boot; weit weg von allen Booten → eigenes Boot (Crew hatte nur Garmin); dazwischen fragen.
 async function pickBoat(f, cands, what) {
   if (!cands.length) return null;
-  if (cands.length === 1) return { s: cands[0], info: '' };
-  const r = await rankBoats(f, cands), [a, b] = r;
+  const r = await rankBoats(f, cands), [a, b] = r, gps = f.hasGps && Number.isFinite(a.d);
   const dists = r.filter((x) => Number.isFinite(x.d)).map((x) => `${mTxt(x.d)} zu ${boatName(x.s)}`).join(', ');
-  if (a.d < 40 && a.d < 0.5 * b.d) return { s: a.s, info: ` – per GPS erkannt (Ø ${dists})` };
+  if (!gps && cands.length === 1) return { s: cands[0], info: '' };
+  if (gps && a.d < 40 && (!b || a.d < 0.5 * b.d)) return { s: a.s, info: cands.length > 1 ? ` – per GPS erkannt (Ø ${dists})` : '' };
+  if (gps && a.d > 100) return { own: true, info: ` – GPS passt zu keinem Boot (Ø ${dists})` };
   busy(false);
-  const s = await chooseBoat(`Zu welchem Boot gehört ${what}?`, f.hasGps
-    ? `Mehrere Boote waren zur selben Zeit auf dem Wasser und die GPS-Spur der Uhr passt zu keinem eindeutig (Abstand: ${dists || '–'}).`
-    : 'Mehrere Boote waren zur selben Zeit auf dem Wasser und die Uhr hat kein GPS – bitte das Boot wählen.', r);
+  const s = await chooseBoat(`Zu welchem Boot gehört ${what}?`, gps
+    ? `Zur selben Zeit war ${cands.length > 1 ? 'mehr als ein Boot' : 'ein anderes Boot'} auf dem Wasser und die GPS-Spur der Uhr passt nicht eindeutig (Abstand: ${dists}). Gehört die Uhr zu einer Crew ohne Vakaros, „Eigenes Boot“ wählen.`
+    : 'Mehrere Boote waren zur selben Zeit auf dem Wasser und die Uhr hat kein GPS – bitte das Boot wählen.', r, 'Keinem zuordnen', f.hasGps ? '⛵ Eigenes Boot (nur Garmin)' : '');
+  if (s === 'own') return { own: true, info: ' – von dir so gewählt' };
   return s ? { s, info: ' – von dir zugeordnet' } : null;
 }
-function chooseBoat(title, text, ranked, noneLabel = 'Keinem zuordnen') {
+function chooseBoat(title, text, ranked, noneLabel = 'Keinem zuordnen', ownLabel = '') {
   return new Promise((res) => {
     const dlg = $('#boat-dlg'), span = (s) => (s.summary ? ` · ${fmt.time(s.summary.start).slice(0, 5)}–${fmt.time(s.summary.end).slice(0, 5)}` : '');
     $('#boat-dlg-title').textContent = title; $('#boat-dlg-text').textContent = text; $('#boat-dlg-none').textContent = noneLabel;
-    $('#boat-dlg-list').innerHTML = ranked.map((x, k) => `<button type="button" class="btn boat-choice${k === 0 && Number.isFinite(x.d) ? ' primary' : ''}" data-k="${k}"><b>${esc(boatName(x.s))}</b><span class="small">${esc(x.s.name)}${span(x.s)}${Number.isFinite(x.d) ? ` · Ø ${mTxt(x.d)} entfernt` : ''}</span></button>`).join('');
+    const own = $('#boat-dlg-own'); own.hidden = !ownLabel; own.textContent = ownLabel;
+    $('#boat-dlg-list').innerHTML = ranked.map((x, k) => `<button type="button" class="btn boat-choice${k === 0 && Number.isFinite(x.d) && x.d < 100 ? ' primary' : ''}" data-k="${k}"><b>${esc(boatName(x.s))}${isWatchRec(x.s) ? ' <span class="muted small">⌚ nur Garmin</span>' : ''}</b><span class="small">${esc(x.s.name)}${span(x.s)}${Number.isFinite(x.d) ? ` · Ø ${mTxt(x.d)} entfernt` : ''}</span></button>`).join('');
     let val = null;
     $('#boat-dlg-list').onclick = (e) => { const k = e.target.closest('[data-k]')?.dataset.k; if (k != null) { val = ranked[+k].s; dlg.close(); } };
-    dlg.addEventListener('close', () => res(val), { once: true });
+    dlg.returnValue = '';
+    dlg.addEventListener('close', () => res(dlg.returnValue === 'own' ? 'own' : val), { once: true });
     dlg.showModal();
   });
 }
 // andere Boote, die zeitgleich mit der aktuellen Session segelten
 function otherBoats(c) {
   const S = c.A.summary;
-  return state.sessions.filter((s) => s.id !== c.rec.id && s.fileType !== 'fit' && !FITNESS_RE.test(s.fileName) && s.summary && overlap(s.summary.start, s.summary.end, S.start, S.end) >= 60000);
+  return state.sessions.filter((s) => s.id !== c.rec.id && s.summary && overlap(s.summary.start, s.summary.end, S.start, S.end) >= 60000);
 }
 // Person / Uhr in eine zeitgleiche andere Session verschieben (falls beim Import das falsche Boot erwischt wurde)
 async function moveExtra(extraId) {
   const c = state.cur; if (!c) return;
   const rec = await db.get(c.rec.id), ex = (rec.extras || []).find((e) => e.id === extraId); if (!ex || ex.self || !ex.raw) return;
-  const cands = otherBoats(c); if (!cands.length) return toast('Keine zeitgleiche andere Session vorhanden');
+  const cands = otherBoats(c); if (!cands.length) return detachExtra(extraId);
   busy(true, 'Vergleiche GPS-Spuren …'); await nextFrame();
   let f, all;
   try { f = await parseFitnessFile(ex.fileName, ex.raw); all = await rankBoats(f, [state.sessions.find((s) => s.id === rec.id) || { ...rec }, ...cands]); }
@@ -219,7 +230,8 @@ async function moveExtra(extraId) {
   const here = all.find((x) => x.s.id === rec.id), others = all.filter((x) => x !== here);
   const s = await chooseBoat(`„${ex.label}“ zu welchem Boot verschieben?`, f.hasGps
     ? `GPS-Abstand der Uhr zu diesem Boot (${boatName(here.s)}): ${mTxt(here.d)}. Das richtige Boot hat meist nur wenige Meter Abstand.`
-    : 'Die Uhr hat kein GPS – die Zuordnung geht nur über die Uhrzeit.', others, 'Abbrechen');
+    : 'Die Uhr hat kein GPS – die Zuordnung geht nur über die Uhrzeit.', others, 'Abbrechen', f.hasGps ? '✂ Eigenes Boot (abtrennen)' : '');
+  if (s === 'own') return detachExtra(extraId, true);
   if (!s) return;
   const tr = await db.get(s.id), tex = tr.extras || [];
   if (tex.some((e) => e.sig && e.sig === ex.sig)) return toast(`Diese Aufzeichnung hängt bereits an „${tr.name}“`);
@@ -233,6 +245,35 @@ async function moveExtra(extraId) {
   await refreshSessions();
   toast(`❤️ ${ex.label} → „${tr.name}“ verschoben${est?.sure ? ` (GPS Ø ${mTxt(est.dist)})` : ''}`, 6000);
   setView('fitness', false);
+}
+
+// Person / Uhr abtrennen: wird ein eigenes Boot nur mit Garmin-Daten (z. B. Trainingspartner ohne Vakaros)
+async function detachExtra(extraId, sure = false) {
+  const c = state.cur; if (!c) return;
+  const rec = await db.get(c.rec.id), ex = (rec.extras || []).find((e) => e.id === extraId); if (!ex || ex.self || !ex.raw) return;
+  let f; try { f = await parseFitnessFile(ex.fileName, ex.raw); } catch (e) { return toast(e.message); }
+  if (!f.hasGps) return toast('Diese Uhr hat kein GPS aufgezeichnet – daraus lässt sich kein eigenes Boot machen. Ggf. „✕ Entfernen“.', 6000);
+  if (!sure && !confirm(`„${ex.label}“ (${ex.device || ex.fileName}) abtrennen?\nDaraus wird ein eigenes Boot nur mit den Garmin-Daten (GPS + Puls) – z. B. für eine Crew ohne Vakaros.`)) return;
+  busy(true, 'Lege eigenes Boot an …'); await nextFrame();
+  const id = await createWatchSession(ex.fileName, ex.raw, f, { label: ex.label, hfmax: ex.hfmax });
+  await db.update(rec.id, { extras: rec.extras.filter((e) => e.id !== extraId) });
+  state.cache.delete(rec.id);
+  state.cur = await loadSession(rec.id);
+  await refreshSessions(); busy(false);
+  const s = state.sessions.find((x) => x.id === id);
+  toast(`✂ ${ex.label} ist jetzt ein eigenes Boot „${s?.name || ex.fileName}“ (nur Garmin) – zeitgleich, also im Vergleich und Video mit „${rec.name}“ nutzbar`, 7000);
+  setView('fitness', false);
+}
+// Eigene Session (Boot nur mit Garmin-Daten) aus einer Uhr-Aufzeichnung mit GPS anlegen; Rückgabe: id
+async function createWatchSession(fileName, raw, f, { label = 'Person 1', hfmax = null } = {}) {
+  const track = fitnessToTrack(f), A = analyze(track, {});
+  const base = fileName.replace(/\.[^.]+$/, ''), id = newId(), named = label && !/^Person \d+$/.test(label);
+  await db.put({
+    id, name: base.replace(/[_]+/g, ' '), boat: named ? label : f.device.split(' + ')[0], spot: '', tags: ['Uhr'], notes: '',
+    fileName, fileType: 'fit', raw, settings: {}, created: Date.now(), start: A.summary.start, summary: summaryForStore(A), thumb: thumbOf(track), points: track.t.length,
+    extras: f.hasHr ? [{ id: newId(), sig: fitSig(f), label: label || 'Person 1', self: true, fileName, device: f.device, hasStrap: !!f.hasStrap, offsetSec: 0, hfmax, start: f.start, end: f.end }] : [],
+  });
+  return id;
 }
 
 // Eine eigenständige Uhr-Session als Puls-/Garmin-Quelle in eine Vakaros-Session übernehmen (Uhr-Session wird entfernt)
@@ -261,17 +302,22 @@ async function attachFitness(file, targetId) {
   const raw = await file.arrayBuffer();
   const f = await parseFitnessFile(file.name, raw);
   if (!f.hasHr && !f.hasGps) throw new Error('weder Puls noch GPS enthalten');
-  let target = targetId ? state.sessions.find((s) => s.id === targetId) : null, best = 0, pickInfo = '', declined = false;
+  let target = targetId ? state.sessions.find((s) => s.id === targetId) : null, best = 0, pickInfo = '', declined = false, own = false;
   if (!target) {
-    // zeitgleiche Boote: per GPS-Abstand unterscheiden, sonst fragen
-    const cands = state.sessions.filter((s) => !FITNESS_RE.test(s.fileName) && s.fileType !== 'fit' && overlap(f.start, f.end, s.summary?.start ?? s.start, s.summary?.end ?? s.start) >= 60000);
+    if (state.sessions.some((s) => sameRecording(s, f))) return `${file.name}: diese Aufzeichnung ist bereits importiert`;
+    // zeitgleiche Boote (mit Vakaros oder nur mit Garmin): per GPS-Abstand unterscheiden, sonst fragen
+    const cands = state.sessions.filter((s) => s.summary && overlap(f.start, f.end, s.summary.start, s.summary.end) >= 60000);
     if (cands.length) {
       const pk = await pickBoat(f, cands, `${file.name} (${f.device})`);
-      if (pk) { target = pk.s; best = Infinity; pickInfo = pk.info; } else declined = true;
+      if (pk?.own) { own = true; pickInfo = pk.info; } else if (pk) { target = pk.s; best = Infinity; pickInfo = pk.info; } else declined = true;
     }
   }
   let est = null;
   if (declined && !f.hasGps) return `❤️ ${file.name}: keinem Boot zugeordnet – nicht importiert`;
+  if (own) {
+    await createWatchSession(file.name, raw, f);
+    return `⛵ ${file.name}: eigenes Boot nur mit Garmin-Daten angelegt${pickInfo}`;
+  }
   if (!declined && (!target || !(targetId || best >= 60000))) {
     // keine Überschneidung: Uhrzeit evtl. in falscher Zeitzone → Sessions bis ±15 h über GPS-Positionen prüfen
     if (f.hasGps) for (const s of state.sessions) {
@@ -292,15 +338,9 @@ async function attachFitness(file, targetId) {
     const ov = overlap(f.start + off * 1000, f.end + off * 1000, rec.summary.start, rec.summary.end);
     return `❤️ ${f.device} → „${rec.name}“${f.hasHr ? '' : ' (ohne Puls!)'}${pickInfo}${off ? ` – Uhrzeit wich um ${offText(off)} ab, per GPS automatisch ausgeglichen` : ''}${ov < 60000 ? ' – Zeiten überlappen kaum, Zeitversatz prüfen' : ''}`;
   }
-  if (state.sessions.some((s) => FITNESS_RE.test(s.fileName) && Math.abs(s.start - f.start) < 5000)) return `${file.name}: diese Aufzeichnung ist bereits importiert`;
+  if (state.sessions.some((s) => sameRecording(s, f))) return `${file.name}: diese Aufzeichnung ist bereits importiert`;
   if (!f.hasGps) throw new Error(`keine zeitgleiche Session (${fmt.date(f.start)} ${fmt.time(f.start).slice(0, 5)}) – an einer Session über „❤️ Puls“ direkt anhängen`);
-  const track = fitnessToTrack(f), A = analyze(track, {});
-  const base = file.name.replace(/\.[^.]+$/, '');
-  await db.put({
-    id: newId(), name: base.replace(/[_]+/g, ' '), boat: f.device.split(' + ')[0], spot: '', tags: ['Uhr'], notes: '',
-    fileName: file.name, fileType: 'fit', raw, settings: {}, created: Date.now(), start: A.summary.start, summary: summaryForStore(A), thumb: thumbOf(track), points: track.t.length,
-    extras: f.hasHr ? [{ id: newId(), label: 'Person 1', self: true, fileName: file.name, device: f.device, hasStrap: !!f.hasStrap, offsetSec: 0, hfmax: null, start: f.start, end: f.end }] : [],
-  });
+  await createWatchSession(file.name, raw, f);
   const near = state.sessions.filter((s) => !FITNESS_RE.test(s.fileName) && s.summary).map((s) => ({ s, d: Math.min(Math.abs(s.summary.start - f.end), Math.abs(f.start - s.summary.end)) })).sort((a, b) => a.d - b.d)[0];
   const hint = near && near.d < 24 * 3600000 ? ` Nächste Vakaros-Session „${near.s.name}“ liegt ${near.d < 3600000 ? Math.round(near.d / 60000) + ' min' : (near.d / 3600000).toFixed(1).replace('.', ',') + ' h'} daneben – falls zusammengehörig: Uhr-Session „Bearbeiten“ → „Mit Vakaros-Session verbinden“.` : '';
   return `${file.name}: keine Vakaros-Session zur selben Zeit – als eigene Session aus dem Uhr-GPS angelegt (ohne Krängung).${hint}`;
@@ -862,7 +902,8 @@ function renderFitness() {
   const shown = new Set(bio.map((b) => b.id));
   const unused = (c.rec.extras || []).filter((e) => !shown.has(e.id));
   const canMove = otherBoats(c).length > 0, selfIds = new Set((c.rec.extras || []).filter((e) => e.self).map((e) => e.id));
-  const mvBtn = (id) => (canMove && !selfIds.has(id) ? `<button class="btn sm" data-mv="${esc(id)}" title="Gehört zu einem anderen, zeitgleich segelnden Boot? Hierhin verschieben">⇄ Anderes Boot</button>` : '');
+  const mvBtn = (id) => (selfIds.has(id) ? '' : (canMove ? `<button class="btn sm" data-mv="${esc(id)}" title="Gehört zu einem anderen, zeitgleich segelnden Boot? Dorthin verschieben">⇄ Anderes Boot</button>` : '')
+    + `<button class="btn sm" data-dt="${esc(id)}" title="Gehört zu einer Crew ohne Vakaros? Als eigenes Boot nur mit Garmin-Daten abtrennen">✂ Abtrennen</button>`);
   const unusedHtml = unused.length ? `<div class="card fit-unused"><h3>Angehängt, aber ohne Puls in dieser Session</h3>${unused.map((e) => `<div class="fit-unused-row"><span>❤️ ${esc(e.label)} <span class="muted small">${esc(e.device || '')} · ${esc(e.fileName)}</span></span><span>${mvBtn(e.id)} <button class="btn sm danger" data-rm="${esc(e.id)}">✕ Entfernen</button></span></div>`).join('')}
     <p class="muted small">Keine Pulswerte im Zeitraum der Session – falsche Datei oder Zeitversatz (unter „Bearbeiten“ prüfen).</p></div>` : '';
   if (!bio.length) {
@@ -1291,7 +1332,7 @@ function bind() {
     if (state.cur && (!target || state.cur.rec.id === target)) { state.cur = await loadSession(state.cur.rec.id); setView(state.view, false); }
   };
   $('#fit-attach').onclick = () => { state.attachTarget = state.cur?.rec.id; $('#hr-input').click(); };
-  $('#fit-body').onclick = (e) => { const rm = e.target.closest('[data-rm]'); if (rm) return removeExtra(rm.dataset.rm); const mv = e.target.closest('[data-mv]'); if (mv) return moveExtra(mv.dataset.mv); const tr = e.target.closest('tr[data-i]'); if (tr) { setView('map'); setCursor(+tr.dataset.i, 'map'); mapView.zoomTo(state.cur.A.track.lat[+tr.dataset.i], state.cur.A.track.lon[+tr.dataset.i], 15); } };
+  $('#fit-body').onclick = (e) => { const rm = e.target.closest('[data-rm]'); if (rm) return removeExtra(rm.dataset.rm); const mv = e.target.closest('[data-mv]'); if (mv) return moveExtra(mv.dataset.mv); const dt = e.target.closest('[data-dt]'); if (dt) return detachExtra(dt.dataset.dt); const tr = e.target.closest('tr[data-i]'); if (tr) { setView('map'); setCursor(+tr.dataset.i, 'map'); mapView.zoomTo(state.cur.A.track.lat[+tr.dataset.i], state.cur.A.track.lon[+tr.dataset.i], 15); } };
   $('#psel-tl-toggle').onclick = () => { state.pTlOpen = !state.pTlOpen; localStore('ptlopen', state.pTlOpen ? '1' : '0'); if (state.cur) renderPolar(); };
   $('#psel-list').onclick = (e) => { const cu = e.target.closest('button[data-cu]'); if (cu && state.cur) { state.cur.pcust.splice(+cu.dataset.cu, 1); return renderPolar(); } const b = e.target.closest('button[data-s]'); const c = state.cur; if (!b || !c?.secs) return; const k = +b.dataset.s; c.psel.has(k) ? c.psel.delete(k) : c.psel.add(k); renderPolar(); };
   $('#psel-quick').onclick = (e) => {

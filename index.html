@@ -271,6 +271,7 @@
         <li>Erkannt werden <b>.fit</b>, <b>.zip</b>, <b>.tcx</b>, <b>.gpx</b> und Puls-CSV.</li>
         <li>Die Datei wird <b>automatisch der Vakaros-Session zur selben Zeit</b> zugeordnet – egal, was zuerst importiert wird.</li>
         <li><b>Mehrere Boote gleichzeitig</b> (z. B. Trainingspartner mit eigenem Atlas): Hat die Uhr GPS, vergleicht die App ihre Spur mit jedem zeitgleichen Boot und nimmt das Boot mit dem kleinsten Abstand (typisch wenige Meter). Die Meldung zeigt die Abstände, z. B. „Ø 3 m zu Boot A, 206 m zu Boot B“. Ist das nicht eindeutig (Boote dicht beieinander) oder hat die Uhr kein GPS, fragt die App, zu welchem Boot die Uhr gehört.</li>
+        <li><b>Crew nur mit Garmin</b> (kein Vakaros an Bord): Liegt die GPS-Spur der Uhr mehr als 100 m von allen Booten entfernt, legt die App automatisch ein <b>eigenes Boot nur mit Garmin-Daten</b> an (GPS + Puls, ohne Krängung). Im Zweifel bietet der Auswahldialog „⛵ Eigenes Boot (nur Garmin)“ an. Weitere Uhren derselben Crew werden diesem Boot zugeordnet. So lassen sich beide Boote im Vergleich und im Video nebeneinander zeigen.</li>
         <li>Weicht die Uhrzeit der Uhr ab (z. B. falsche Zeitzone), gleicht die App das automatisch aus, sofern die Uhr GPS aufgezeichnet hat.</li>
         <li>Gibt es keine passende Vakaros-Session, wird aus dem Uhr-GPS eine eigene Session (ohne Krängung). Später kannst du sie über <b>Bearbeiten → „Mit Vakaros-Session verbinden“</b> anhängen.</li>
         <li>Mehrere Personen (z. B. Steuermann und Vorschoter) können je eine Datei an dieselbe Session hängen.</li>
@@ -346,6 +347,7 @@
         <li><b>Zeitversatz</b> nur nötig, wenn die Uhrzeit nicht stimmt: positiver Wert = Uhr geht nach.</li>
         <li><b>✕ Entfernen</b> (rechts an jeder Person): nimmt diese Person bzw. Puls-Datei wieder aus der Session. Dateien ohne Pulswerte im Zeitraum der Session stehen in einer eigenen Liste und lassen sich dort ebenfalls entfernen.</li>
         <li><b>⇄ Anderes Boot</b>: erscheint, wenn zur selben Zeit noch ein anderes Boot gesegelt ist. Hängt eine Uhr am falschen Boot, wird sie damit samt Name und HFmax in die richtige Session verschoben; die Auswahl zeigt den GPS-Abstand zu jedem Boot.</li>
+        <li><b>✂ Abtrennen</b>: macht aus einer angehängten Uhr wieder ein eigenes Boot nur mit Garmin-Daten – für den Fall, dass die Uhr zu einer Crew ohne Vakaros gehört. Rückweg: an der Uhr-Session „Bearbeiten“ → „Mit Vakaros-Session verbinden“.</li>
       </ul>
 
       <h2 id="h-video">Video</h2>
@@ -436,7 +438,7 @@
     <h3 id="boat-dlg-title">Zu welchem Boot?</h3>
     <p id="boat-dlg-text" class="muted small"></p>
     <div id="boat-dlg-list" class="boat-list"></div>
-    <div class="dlg-actions"><button class="btn" value="none" id="boat-dlg-none">Keinem zuordnen</button></div>
+    <div class="dlg-actions"><button class="btn" value="own" id="boat-dlg-own" hidden>⛵ Eigenes Boot</button><button class="btn" value="none" id="boat-dlg-none">Keinem zuordnen</button></div>
   </form>
 </dialog>
 <div id="toast" class="toast"></div>
