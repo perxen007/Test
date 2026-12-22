@@ -49,6 +49,11 @@ function manLabel(m) {
   if (a === b) return m.type === 'tack' ? 'Wende (raum)' : 'Halse (raum)';
   return 'Rundung';
 }
+// Manöver-Kennzahlen: [Titel, Feld, Einheit, Nachkommastellen, besser: 1 = größer, -1 = kleiner, 0 = neutral]
+const MAN_ROWS = [['Winkel', 'angle', '°', 0, 0], ['Speed ein', 'vIn', ' kn', 1, 1], ['Speed min', 'vMin', ' kn', 1, 1], ['Speed-Einbruch', 'dropPct', ' %', 0, -1], ['90 % Speed nach', 't90', ' s', 1, -1],
+  ['Verlorene Meter', 'metersLost', ' m', 1, -1], ['vs. Ziel', 'metersLostPolar', ' m', 1, -1], ['Krängungsspitze', 'heelPeak', '°', 0, 0], ['Überschießen', 'overshoot', '°', 0, -1], ['Drehdauer', 'turnTime', ' s', 1, 0],
+  ['❤️ Puls-Anstieg', 'dHr', ' bpm', 0, 0]];
+const manRows = (...ms) => MAN_ROWS.filter(([, k]) => k !== 'dHr' || ms.some((m) => Number.isFinite(m?.dHr)));
 function lossClass(v) { return !Number.isFinite(v) ? '' : v < 5 ? 'good' : v < 12 ? 'mid' : 'bad'; }
 const courseName = { up: 'Am Wind', down: 'Vorwind', reach: 'Raum' };
 const sideName = { stb: 'Stb', bb: 'Bb' };
@@ -1284,9 +1289,7 @@ function renderManCompare(items, names, colors, sync) {
   if (!mA || !mB) { body.innerHTML = '<p class="muted">Keine Manöver erkannt.</p>'; return; }
   const lA = `${names[mc.a]} ${fmt.time(mA.t).slice(0, 5)}`, lB = `${names[mc.b]} ${fmt.time(mB.t).slice(0, 5)}`;
   // Zeilen: [Titel, Wert, Einheit, Nachkommastellen, besser: 1 = größer, -1 = kleiner, 0 = neutral]
-  const rows = [['Winkel', 'angle', '°', 0, 0], ['Speed ein', 'vIn', ' kn', 1, 1], ['Speed min', 'vMin', ' kn', 1, 1], ['Speed-Einbruch', 'dropPct', ' %', 0, -1], ['90 % Speed nach', 't90', ' s', 1, -1],
-    ['Verlorene Meter', 'metersLost', ' m', 1, -1], ['vs. Ziel', 'metersLostPolar', ' m', 1, -1], ['Krängungsspitze', 'heelPeak', '°', 0, 0], ['Überschießen', 'overshoot', '°', 0, -1], ['Drehdauer', 'turnTime', ' s', 1, 0],
-    ...(Number.isFinite(mA.dHr) || Number.isFinite(mB.dHr) ? [['❤️ Puls-Anstieg', 'dHr', ' bpm', 0, 0]] : [])];
+  const rows = manRows(mA, mB);
   const cell = (v, d, u) => Number.isFinite(v) ? n1(v, d) + u : '–';
   body.innerHTML = `<div class="mc-grid">
       <div class="table-card"><table class="data compact"><thead><tr><th></th><th style="color:${cA}">${esc(lA)}</th><th style="color:${cB}">${esc(lB)}</th><th>Differenz</th></tr></thead><tbody>
@@ -1472,7 +1475,7 @@ const videoMem = new Map(); // nicht dauerhaft gespeicherte Videos (Speicher vol
 const vEl = () => $('#video-el');
 const vTime = (v, sec) => v.start + (v.offsetSec || 0) * 1000 + sec * 1000;
 function videoCovering(t) { return (state.cur?.rec.videos || []).find((v) => v.duration && t >= vTime(v, 0) && t <= vTime(v, v.duration)); }
-function pauseVideo() { const e = vEl(); if (e && !e.paused) e.pause(); stopVideoLoop(); }
+function pauseVideo() { const e = vEl(); if (e && !e.paused) e.pause(); stopVideoLoop(); if (typeof vmc !== 'undefined' && vmc.playing) vmcPause(); }
 
 function probeDuration(file) {
   return new Promise((res) => {
@@ -1576,6 +1579,8 @@ async function renderVideo() {
   $('#video-sync-man').innerHTML = '<option value="">– Manöver wählen –</option>' + A.maneuvers.map((m, k) => `<option value="${k}">${m.label} ${fmt.time(m.t)}</option>`).join('');
   $$('#video-win-seg button').forEach((b) => b.classList.toggle('active', (b.dataset.s === '1') === state.vWin));
   renderVideoBoats();
+  vManKey = null; if (!vids.length) $('#video-man').hidden = true;
+  if (vmc.open && !vids.length) closeVideoCompare();
   if (state.vWin) setTimeout(videoSyncFromMap, 300);
   if (!vids.length) { vCur = null; if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; } return; }
   const v = vids.find((x) => x.id === state.videoId) || vids[0];
@@ -1656,13 +1661,67 @@ function onVideoTime() {
   if (T < t[0] || T > t[t.length - 1]) { videoTrackUntil(T < t[0] ? 0 : P.n - 1, true); hud.innerHTML = `<b>${fmt.time(T)}</b><br><span style="opacity:.8">außerhalb der Session</span>`; return; }
   const i = Math.min(P.n - 1, lowerBound(t, T));
   videoTrackUntil(i, el.paused);
-  const others = vOth.map((o) => { const ot = o.c.A.track.t; if (T < ot[0] || T > ot[ot.length - 1]) return null; const j = Math.min(ot.length - 1, lowerBound(ot, T)); return { o, j }; }).filter(Boolean);
-  vMap.setCursor([{ lat: A.track.lat[i], lon: A.track.lon[i], hdg: P.hdg[i], color: '#ffffff' }, ...others.map(({ o, j }) => ({ lat: o.c.A.track.lat[j], lon: o.c.A.track.lon[j], hdg: o.c.A.P.hdg[j], color: o.color }))]);
-  if (!el.paused) vMap.panTo(A.track.lat[i], A.track.lon[i]);
+  const others = videoOthersAt(T), curs = videoCursors(i, others);
+  vMap.setCursor(curs);
+  if (!el.paused) vMap.keepInView(curs); // beim Abspielen alle Boote im Bild halten – nicht nur das eigene
+  updateVideoMan(T);
   const now = performance.now(); if (now - vLastTl > 150 && !state.vSync) { vLastTl = now; charts.setTimelineCursor(vtl, i); }
   const twa = A.twa[i];
   hud.innerHTML = `<b>${fmt.time(T)}</b><br><span class="big">${n1(P.sog[i])}</span> kn · VMG ${n1(Math.abs(A.vmg[i]))}<br>${hasHeel(c) ? `Krängung ${n1(Math.abs(P.heel[i]), 0)}° · ` : ''}TWA ${n1(Math.abs(twa), 0)}° ${twa < 0 ? 'Stb' : 'Bb'}${A.bio.map((b) => `<br>❤️ ${esc(b.label)} ${n1(b.hr[i], 0)}`).join('')}${others.map(({ o, j }) => `<br><span style="color:${o.color}">●</span> ${esc(o.name)} ${n1(o.c.A.P.sog[j])} kn · VMG ${n1(Math.abs(o.c.A.vmg[j]))}`).join('')}`;
 }
+// weitere Boote zum Zeitpunkt T: [{ o, j }] (nur solange deren Aufzeichnung läuft)
+function videoOthersAt(T) {
+  return vOth.map((o) => { const ot = o.c.A.track.t; if (T < ot[0] || T > ot[ot.length - 1]) return null; return { o, j: Math.min(ot.length - 1, lowerBound(ot, T)) }; }).filter(Boolean);
+}
+function videoCursors(i, others) {
+  const A = state.cur.A;
+  return [{ lat: A.track.lat[i], lon: A.track.lon[i], hdg: A.P.hdg[i], color: '#ffffff' }, ...others.map(({ o, j }) => ({ lat: o.c.A.track.lat[j], lon: o.c.A.track.lon[j], hdg: o.c.A.P.hdg[j], color: o.color }))];
+}
+// Finger/Maus auf einer Zeitleiste (Video steht): alle Boote auf der Karte an diese Stelle – Video bleibt, wo es ist
+function videoHover(T) {
+  const c = state.cur; if (!c || !vMap || state.vSync || !vEl().paused || state.view !== 'video') return;
+  const t = c.A.track.t; if (T < t[0] || T > t[t.length - 1]) return;
+  vMap.setCursor(videoCursors(Math.min(c.A.P.n - 1, lowerBound(t, T)), videoOthersAt(T)));
+}
+
+// ---------- Video: Kennzahlen des Manövers, das gerade im Video läuft ----------
+let vManKey = null;
+const VM_PRE = 15000, VM_POST = 30000; // Manöver gilt von −15 s bis +30 s um „Bug durch den Wind“
+function maneuverAt(A, T) {
+  let best = null, bd = Infinity;
+  for (const m of A.maneuvers) { const d = T - m.t; if (d >= -VM_PRE && d <= VM_POST && Math.abs(d) < bd) { bd = Math.abs(d); best = m; } }
+  return best;
+}
+const videoCovers = (v, m) => v && v.duration && m.t >= vTime(v, 0) && m.t <= vTime(v, v.duration);
+// passendes Manöver eines anderen Boots: gleicher Typ, zeitlich am nächsten (max. 60 s)
+function pairManeuver(A, m, maxMs = 60000) { let best = null, bd = maxMs; for (const x of A.maneuvers) { const d = Math.abs(x.t - m.t); if (x.type === m.type && d < bd) { bd = d; best = x; } } return best; }
+function manCard(m, name, color, other = null) {
+  const vals = manRows(m, other).map(([t, k, u, d, better]) => {
+    const a = m[k], b = other?.[k]; if (!Number.isFinite(a)) return '';
+    const cls = better && Number.isFinite(b) && Math.round(Math.abs(a - b) * 10 ** d) > 0 ? ((a - b) * better > 0 ? 'gain-pos' : 'gain-neg') : '';
+    return `<span class="vm-val ${cls}"><small>${t}</small><b>${n1(a, d)}${u}</b></span>`;
+  }).join('');
+  return `<div class="vm-card"><div class="vm-head">${color ? `<i class="vm-dot" style="background:${color}"></i>` : ''}<b>${name ? esc(name) + ' · ' : ''}${m.label} ${fmt.time(m.t)}</b>${m.rounding ? ' <span class="muted small">(Tonnenrundung)</span>' : ''}</div><div class="vm-vals">${vals}</div></div>`;
+}
+function updateVideoMan(T, force = false) {
+  const c = state.cur, box = $('#video-man'); if (!c || !box) return;
+  const v = vCur, m = maneuverAt(c.A, T);
+  const inVid = c.A.maneuvers.filter((x) => videoCovers(v, x));
+  const next = !m && inVid.find((x) => x.t > T);
+  const key = `${c.rec.id}|${v?.id}|${m ? m.t : 'n' + (next ? next.t : '')}|${vOth.map((o) => o.c.rec.id).join(',')}`;
+  if (key === vManKey && !force) return; vManKey = key;
+  box.hidden = !v || !inVid.length && !m;
+  if (box.hidden) return;
+  const nav = `<span class="vm-nav"><button class="btn sm" data-vmn="-1" title="Vorheriges Manöver im Video">◀</button><button class="btn sm" data-vmn="1" title="Nächstes Manöver im Video">▶</button></span>`;
+  if (!m) { box.innerHTML = `<div class="vm-bar"><span class="muted small">Gerade kein Manöver im Video${next ? ` – nächstes: <b>${next.label} ${fmt.time(next.t)}</b>` : ''}</span>${nav}</div>`; return; }
+  const own = c.rec.boat || c.rec.name, others = vOth.map((o) => ({ o, x: pairManeuver(o.c.A, m) })).filter((p) => p.x);
+  box.innerHTML = `<div class="vm-bar"><span class="muted small">Manöver im Video (−15 … +30 s)</span>${nav}
+      <button class="btn sm" data-vmplay title="Video 8 s vor dem Manöver starten">▶ Ab −8 s abspielen</button>
+      <button class="btn sm primary" data-vmcmp title="Dieses Manöver mit einem anderen Manöver mit Video nebeneinander vergleichen">⚖ Mit anderem Manöver vergleichen</button></div>
+    <div class="vm-cards">${manCard(m, others.length ? own : '', others.length ? '#ffffff' : '', others[0]?.x)}${others.map(({ o, x }) => manCard(x, o.name, o.color, m)).join('')}</div>`;
+  box._m = m;
+}
+
 // Track bis zum Video-Zeitpunkt bunt, die Zukunft blass grau (beim Abspielen max. ~8× pro Sekunde neu zeichnen)
 function videoTrackUntil(i, now = false) {
   if (!vMap || !vBase) return;
@@ -1710,7 +1769,8 @@ async function renderVideoBoats() {
     const u = charts.timeline($('#vtl-x' + k), o.c.A, { showTwd: false, onTap: (x) => videoPickTime(x * 1000) });
     vOthTl.push(u);
   });
-  charts.linkTimelines([vtl, ...vOthTl]);
+  charts.linkTimelines([vtl, ...vOthTl], (x) => videoHover(x * 1000));
+  for (const u of [vtl, ...vOthTl]) if (u && !u._vLeave) { u._vLeave = true; u.over.addEventListener('mouseleave', () => { if (vEl().paused) onVideoTime(); }); }
   if (vtl) { if (state.vWin) videoSyncFromMap(); else charts.setTimelineRange(vtl, S.start / 1000, S.end / 1000, vtl._shade); }
   vMap?.invalidate();
   vLastTrack = { i: -1, t: 0 };
@@ -1752,6 +1812,139 @@ function playManeuverVideo(m) {
   setView('video');
 }
 
+// ---------- Video: zwei Manöver nebeneinander (Video + Track + Kennzahlen) ----------
+const vmc = { open: false, slots: [null, null], r: -10, playing: false, raf: null, maps: [null, null], urls: [null, null] };
+const vmcEl = (k) => $('#vmc-v' + k);
+// Manöver einer Session, zu denen es ein Video gibt: [{ m, v }]
+const mansWithVideo = (c) => c.A.maneuvers.map((m) => ({ m, v: (c.rec.videos || []).find((v) => videoCovers(v, m)) })).filter((x) => x.v);
+async function openVideoCompare(seed) {
+  const c = state.cur; if (!c) return;
+  const own = mansWithVideo(c);
+  const m0 = seed || maneuverAt(c.A, vCur ? vTime(vCur, vEl().currentTime || 0) : 0) || own[0]?.m;
+  const s0 = own.find((x) => x.m === m0) || own[0];
+  if (!s0) return toast('In dieser Session gibt es kein Manöver mit Video');
+  pauseVideo();
+  // zweites Manöver: zeitgleiches Boot mit Video (gleicher Typ, am nächsten) – sonst nächstes gleiches Manöver dieser Session
+  let s1 = null;
+  for (const s of state.sessions) {
+    if (s.id === c.rec.id || !(s.videos || []).length) continue;
+    const o = await cachedSession(s.id).catch(() => null); if (!o) continue;
+    const x = mansWithVideo(o).filter((q) => q.m.type === s0.m.type).sort((a, b) => Math.abs(a.m.t - s0.m.t) - Math.abs(b.m.t - s0.m.t))[0];
+    if (x && Math.abs(x.m.t - s0.m.t) < 120000 && (!s1 || Math.abs(x.m.t - s0.m.t) < Math.abs(s1.m.t - s0.m.t))) s1 = { c: o, ...x };
+  }
+  if (!s1) { const k = own.indexOf(s0), x = [...own.slice(k + 1), ...own.slice(0, k)].find((q) => q.m.type === s0.m.type && q !== s0) || own.find((q) => q !== s0); if (x) s1 = { c, ...x }; }
+  if (!s1) return toast('Für einen Vergleich braucht es zwei Manöver mit Video – z. B. ein zweites Video oder ein zweites Boot mit Video');
+  vmc.slots = [{ c, ...s0 }, s1]; vmc.r = -10; vmc.open = true;
+  $('#view-video').classList.add('cmpmode'); $('#vmc').hidden = false;
+  for (const k of [0, 1]) await vmcLoad(k);
+  vmcRender(); vmcSeek(-10);
+}
+function closeVideoCompare() {
+  vmcPause(); vmc.open = false;
+  for (const k of [0, 1]) { const el = vmcEl(k); el.removeAttribute('src'); el.load(); if (vmc.urls[k]) { URL.revokeObjectURL(vmc.urls[k]); vmc.urls[k] = null; } }
+  $('#view-video').classList.remove('cmpmode'); $('#vmc').hidden = true;
+  vMap?.invalidate(); onVideoTime();
+}
+async function vmcLoad(k) {
+  const s = vmc.slots[k], el = vmcEl(k);
+  let blob = videoMem.get(s.v.id);
+  if (!blob && s.v.stored !== false) { try { blob = (await db.getVideo(s.v.id))?.blob; } catch (e) { console.warn(e); } }
+  if (vmc.urls[k]) { URL.revokeObjectURL(vmc.urls[k]); vmc.urls[k] = null; }
+  if (!blob) { el.removeAttribute('src'); el.load(); toast(`Video „${s.v.name}“ ist auf diesem Gerät nicht gespeichert`); }
+  else { vmc.urls[k] = URL.createObjectURL(blob); el.src = vmc.urls[k]; el.playbackRate = +$('#vmc-rate').value || 1; }
+  // Karte: Track rund um das Manöver (−30 … +45 s), Farbe = Speed
+  if (!vmc.maps[k]) vmc.maps[k] = new MapView($('#vmc-m' + k));
+  const A = s.c.A, P = A.P, i0 = lowerBound(P.s, s.m.s - 30), i1 = Math.min(P.n - 1, lowerBound(P.s, s.m.s + 45));
+  const map = vmc.maps[k];
+  map.show([{ A, colorKey: 'speed', widthKey: 'none', baseWidth: 4, i0, i1 }], { maneuvers: [s.m] });
+  s.range = [i0, i1];
+  map.invalidate(); setTimeout(() => { map.invalidate(); map.fitRange(A, i0, i1); }, 60);
+  if (map.windCtl) map.setWind(A.twd[s.m.idx], A.summary.tws);
+}
+function vmcRender() {
+  const sessWithVid = state.sessions.filter((s) => (s.videos || []).length);
+  const colors = ['#ffffff', '#f97316'];
+  for (const k of [0, 1]) {
+    const s = vmc.slots[k], list = mansWithVideo(s.c);
+    $('#vmc-sel' + k).innerHTML = `<i class="vm-dot" style="background:${colors[k]}"></i><b>${k + 1}.</b>
+      <select data-vs="${k}">${sessWithVid.map((x) => `<option value="${esc(x.id)}" ${x.id === s.c.rec.id ? 'selected' : ''}>${esc(x.boat && !x.name.toLowerCase().includes(x.boat.toLowerCase()) ? `${x.boat} – ${x.name}` : x.name)}</option>`).join('')}</select>
+      <select data-vm="${k}">${list.map((q, j) => `<option value="${j}" ${q.m === s.m ? 'selected' : ''}>${q.m.label} ${fmt.time(q.m.t)} · ${n1(q.m.metersLost)} m</option>`).join('')}</select>
+      <span class="muted small">${esc(s.v.name)}</span>`;
+  }
+  const [a, b] = vmc.slots;
+  const head = (s, k) => `${esc(s.c.rec.boat || s.c.rec.name)}`;
+  $('#vmc-p0').innerHTML = manCard(a.m, head(a, 0), colors[0], b.m);
+  $('#vmc-p1').innerHTML = manCard(b.m, head(b, 1), colors[1], a.m);
+}
+// Zeit r (s relativ zum Manöver) → beide Videos, Karten, Einblendungen
+function vmcShow(r, seekVideos) {
+  vmc.r = r;
+  $('#vmc-pos').value = r; $('#vmc-t').textContent = `${r < 0 ? '−' : '+'}${n1(Math.abs(r))} s`;
+  vmc.slots.forEach((s, k) => {
+    const T = s.m.t + r * 1000, A = s.c.A, P = A.P, t = A.track.t, el = vmcEl(k);
+    const sec = (T - vTime(s.v, 0)) / 1000, ok = sec >= 0 && sec <= (s.v.duration || el.duration || 0);
+    $('#vmc-n' + k).hidden = ok;
+    if (ok && el.readyState >= 1 && (seekVideos || Math.abs(el.currentTime - sec) > 0.35)) el.currentTime = sec;
+    const i = Math.max(0, Math.min(P.n - 1, lowerBound(t, T)));
+    vmc.maps[k]?.setCursor([{ lat: A.track.lat[i], lon: A.track.lon[i], hdg: P.hdg[i], color: k ? '#f97316' : '#ffffff' }]);
+    const twa = A.twa[i];
+    $('#vmc-h' + k).innerHTML = `<b>${esc(s.c.rec.boat || s.c.rec.name)} · ${s.m.label}</b> <span style="opacity:.8">${r < 0 ? '−' : '+'}${n1(Math.abs(r))} s</span><br><span class="big">${n1(P.sog[i])}</span> kn · VMG ${n1(Math.abs(A.vmg[i]))}<br>${hasHeel(s.c) ? `Krängung ${n1(Math.abs(P.heel[i]), 0)}° · ` : ''}TWA ${n1(Math.abs(twa), 0)}°${A.bio.map((bb) => `<br>❤️ ${esc(bb.label)} ${n1(bb.hr[i], 0)}`).join('')}`;
+  });
+}
+function vmcSeek(r) { vmcPause(); vmcShow(Math.max(-15, Math.min(30, r)), true); }
+function vmcPlay() {
+  if (vmc.r >= 29.9) vmcShow(-10, true);
+  vmc.playing = true; $('#vmc-pp').textContent = '⏸ Pause';
+  const rate = +$('#vmc-rate').value || 1, r0 = vmc.r, t0 = performance.now();
+  for (const k of [0, 1]) { const el = vmcEl(k); el.playbackRate = rate; if (el.src && $('#vmc-n' + k).hidden) el.play().catch(() => {}); }
+  const step = () => {
+    if (!vmc.playing) return;
+    const r = r0 + (performance.now() - t0) / 1000 * rate;
+    if (r >= 30) { vmcPause(); return vmcShow(30, true); }
+    vmcShow(r, false);
+    for (const k of [0, 1]) { const el = vmcEl(k); if (el.src && $('#vmc-n' + k).hidden && el.paused) el.play().catch(() => {}); if (!$('#vmc-n' + k).hidden && !el.paused) el.pause(); }
+    vmc.raf = requestAnimationFrame(step);
+  };
+  vmc.raf = requestAnimationFrame(step);
+}
+function vmcPause() {
+  vmc.playing = false; if (vmc.raf) cancelAnimationFrame(vmc.raf); vmc.raf = null;
+  for (const k of [0, 1]) { const el = vmcEl(k); if (el && !el.paused) el.pause(); }
+  const pp = $('#vmc-pp'); if (pp) pp.textContent = '▶ Beide abspielen';
+}
+function bindVideoCompare() {
+  $('#video-cmp-btn').onclick = safe(() => openVideoCompare());
+  $('#vmc-close').onclick = closeVideoCompare;
+  $('#vmc-pp').onclick = () => (vmc.playing ? vmcPause() : vmcPlay());
+  $('#vmc-back').onclick = () => vmcSeek(-10);
+  $('#vmc-pos').oninput = (e) => vmcSeek(+e.target.value);
+  $('#vmc-rate').onchange = () => { if (vmc.playing) { vmcPause(); vmcPlay(); } };
+  let rz = 0; // Drehen / Fenstergröße: Karten neu einpassen
+  window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (vmc.open) vmc.slots.forEach((s, k) => { const m = vmc.maps[k]; if (m && s?.range) { m.invalidate(); m.fitRange(s.c.A, ...s.range); } }); }, 250); });
+  for (const k of [0, 1]) vmcEl(k).addEventListener('loadedmetadata', () => { if (vmc.open) vmcShow(vmc.r, true); });
+  $('#vmc').onchange = safe(async (e) => {
+    const ks = e.target.dataset.vs, km = e.target.dataset.vm;
+    if (ks != null) { const o = await cachedSession(e.target.value); const s = vmc.slots[+ks], list = mansWithVideo(o); if (!list.length) return toast('Diese Session hat kein Manöver mit Video');
+      const x = list.filter((q) => q.m.type === s.m.type).sort((a, b) => Math.abs(a.m.t - s.m.t) - Math.abs(b.m.t - s.m.t))[0] || list[0];
+      vmc.slots[+ks] = { c: o, ...x }; vmcPause(); await vmcLoad(+ks); }
+    else if (km != null) { const s = vmc.slots[+km], x = mansWithVideo(s.c)[+e.target.value]; if (!x) return; vmc.slots[+km] = { c: s.c, ...x }; vmcPause(); await vmcLoad(+km); }
+    else return;
+    vmcRender(); vmcSeek(vmc.r);
+  });
+  // Manöver-Leiste unter der Zeitleiste
+  $('#video-man').onclick = (e) => {
+    const box = $('#video-man'), c = state.cur, v = vCur; if (!c || !v) return;
+    const T = vTime(v, vEl().currentTime || 0);
+    const nb = e.target.closest('[data-vmn]');
+    if (nb) { const inVid = c.A.maneuvers.filter((x) => videoCovers(v, x)), cur = maneuverAt(c.A, T), d = +nb.dataset.vmn;
+      const tgt = d > 0 ? inVid.find((x) => x.t > (cur ? cur.t : T)) : [...inVid].reverse().find((x) => x.t < (cur ? cur.t : T));
+      if (!tgt) return toast(d > 0 ? 'Kein weiteres Manöver in diesem Video' : 'Kein früheres Manöver in diesem Video');
+      vEl().currentTime = Math.max(0, (tgt.t - 8000 - vTime(v, 0)) / 1000); return onVideoTime(); }
+    if (e.target.closest('[data-vmplay]') && box._m) { vEl().currentTime = Math.max(0, (box._m.t - 8000 - vTime(v, 0)) / 1000); vEl().play().catch(() => {}); return; }
+    if (e.target.closest('[data-vmcmp]') && box._m) safe(openVideoCompare)(box._m);
+  };
+}
+
 function setVideoSync(on) {
   state.vSync = on; state.vSel = null;
   $('#video-syncpanel').hidden = !on; $('#video-sync-sel').textContent = '';
@@ -1761,6 +1954,7 @@ function setVideoSync(on) {
 
 function bindVideo() {
   const el = vEl();
+  bindVideoCompare();
   $('#video-input').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; safe(addVideos)(f); };
   $('#video-input-all').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; safe(addVideos)(f, true); };
   $('#video-win-seg').onclick = (e) => { const s = e.target.closest('button')?.dataset.s; if (s) setVideoWin(s === '1'); };

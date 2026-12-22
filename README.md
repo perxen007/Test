@@ -130,6 +130,10 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
 - Track auf der Karte: gefahrener Teil bunt, kommender grau; Schalter „◐ Zukunft grau“ blendet das aus.
 - „🔗 Kartenausschnitt“: Zeitleiste ↔ Video-Karte gekoppelt (wie in Karte und Vergleich).
 - „＋ Alle Videos einfügen“: beliebig viele Clips auf einmal, jeder wird automatisch der Session zugeordnet, zu deren Zeit er aufgenommen wurde.
+- Weitere Boote: Karte hält beim Abspielen alle Boote im Bild; Hover/Wischen auf den Zeitleisten zeigt alle Boote an dieser Stelle.
+- Manöver im Video: Kennzahlen der laufenden Wende/Halse (−15 … +30 s) unter der Zeitleiste, mit passendem Manöver der weiteren Boote.
+- „⚖ Manöver-Vergleich“: zwei Manöver mit Video untereinander (Video + Track je Zeile), Kennzahlen links/rechts;
+  beide Videos synchron, ausgerichtet auf „Bug durch den Wind“ (Regler −15 … +30 s, 0,25×/0,5×/1×).
 - Videos liegen in IndexedDB (Store `videos`), nicht im Backup. Dasselbe Video (Name, Größe, Aufnahmezeit) wird nicht doppelt gespeichert.
 - Ist die Zeitzone im Video bekannt (iPhone), wird die Zeit nie verschoben; „Alle Videos“ nutzt nur plausible Korrekturen (`plausibleFixes`).
 

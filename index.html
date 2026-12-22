@@ -189,6 +189,7 @@
           <label class="btn sm" title="Viele Videos auf einmal wählen – jedes wird automatisch der Session (dem Boot) zugeordnet, zu deren Zeit es aufgenommen wurde">＋ Alle Videos einfügen<input id="video-input-all" type="file" accept="video/*,.mp4,.mov,.m4v" multiple hidden></label>
           <select id="video-rate" title="Abspielgeschwindigkeit"><option value="0.25">0,25×</option><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
           <button class="btn sm" id="video-sync-btn">📍 Synchronisieren</button>
+          <button class="btn sm" id="video-cmp-btn" title="Zwei Manöver mit Video nebeneinander vergleichen – Video, Track und Kennzahlen">⚖ Manöver-Vergleich</button>
           <button class="btn sm danger" id="video-del" title="Video aus dieser Session entfernen">🗑</button>
           <span id="video-boats" class="video-boats" hidden></span>
         </div>
@@ -217,6 +218,20 @@
       <div class="video-side"><div id="video-map" class="map video-map"></div></div>
     </div>
     <div class="timeline-wrap video-tl"><div class="timeline-bar"><div class="seg" id="video-win-seg" title="Zeitleiste an den Kartenausschnitt koppeln"><button data-s="0">Ganze Session</button><button data-s="1">🔗 Kartenausschnitt</button></div><span class="muted small" id="video-win-info">Zeitleiste oder Karte antippen = Video springt dorthin · grau = kein Video</span><button class="btn sm tl-toggle" id="video-tl-toggle" hidden></button></div><div id="video-timeline" class="timeline"></div><div id="video-tl-extra"></div></div>
+    <div id="video-man" class="video-man" hidden></div>
+    <div id="vmc" class="vmc" hidden>
+      <div class="vmc-bar">
+        <button class="btn sm" id="vmc-close">✕ Zurück zum Video</button>
+        <b class="vmc-title">⚖ Manöver-Vergleich</b>
+        <span class="vmc-play"><button class="btn sm" id="vmc-back" title="Beide Videos 10 s vor das Manöver">⏮ −10 s</button><button class="btn sm primary" id="vmc-pp">▶ Beide abspielen</button>
+          <input type="range" id="vmc-pos" min="-15" max="30" step="0.1" value="-10" title="Zeit relativ zum Manöver (0 = Bug durch den Wind)"><span id="vmc-t" class="vmc-t">−10,0 s</span>
+          <select id="vmc-rate" title="Abspielgeschwindigkeit"><option value="0.25">0,25×</option><option value="0.5">0,5×</option><option value="1" selected>1×</option></select></span>
+      </div>
+      <p class="muted small vmc-hint">Beide Videos laufen gleichzeitig – ausgerichtet auf den Moment, in dem der Bug durch den Wind geht (0 s). Regler = Zeit relativ zum Manöver.</p>
+      <div class="vmc-row"><div class="vmc-sel" id="vmc-sel0"></div><div class="vmc-vid"><video id="vmc-v0" playsinline muted preload="auto"></video><div class="video-hud" id="vmc-h0"></div><div class="vmc-nov" id="vmc-n0" hidden>kein Video zu diesem Zeitpunkt</div></div><div class="vmc-map map" id="vmc-m0"></div></div>
+      <div class="vmc-row"><div class="vmc-sel" id="vmc-sel1"></div><div class="vmc-vid"><video id="vmc-v1" playsinline muted preload="auto"></video><div class="video-hud" id="vmc-h1"></div><div class="vmc-nov" id="vmc-n1" hidden>kein Video zu diesem Zeitpunkt</div></div><div class="vmc-map map" id="vmc-m1"></div></div>
+      <div class="vmc-params"><div id="vmc-p0"></div><div id="vmc-p1"></div></div>
+    </div>
   </section>
 
   <!-- ============ VERGLEICH ============ -->
@@ -356,6 +371,9 @@
         <li><b>＋ Alle Videos einfügen</b>: viele Clips auf einmal wählen (z. B. alle Videos eines Trainingstags). Jedes Video landet automatisch in der Session, zu deren Uhrzeit es aufgenommen wurde – auch wenn gerade eine andere Session offen ist. Fahren mehrere Boote zeitgleich, gewinnt die gerade geöffnete Session; also vorher das eigene Boot öffnen. Videos ohne passende Session werden gemeldet, bereits vorhandene nicht doppelt gespeichert.</li>
         <li>Die App liest die <b>Aufnahmezeit aus der Videodatei</b> und legt das Video passend zum Track. iPhone-Videos enthalten die Zeitzone und passen meist sofort. GoPros speichern die Ortszeit – das wird automatisch um die Zeitzone korrigiert. Stimmt die Uhr der Kamera nicht, die Session öffnen, das Video mit „＋ Video hinzufügen“ laden und mit ±1 h bzw. „📍 Synchronisieren“ anpassen.</li>
         <li>Beim Abspielen zeigt die Einblendung im Video Uhrzeit, Speed, VMG, Krängung, Windwinkel und Puls; das Boot fährt auf der Karte mit. Der schon gefahrene Track ist bunt, der noch kommende grau. Mit <b>◐ Zukunft grau</b> (rechts neben dem Feinabgleich) lässt sich das abschalten – dann ist der ganze Track bunt.</li>
+        <li><b>Weitere Boote</b>: Beim Abspielen hält die Karte alle angehakten Boote im Bild (zoomt bei Bedarf etwas heraus). Fährst du mit Finger oder Maus über eine Zeitleiste, zeigen alle Boote auf der Karte diese Stelle – das Video bleibt stehen, wo es ist.</li>
+        <li><b>Manöver im Video</b>: Läuft gerade eine Wende oder Halse (15 s davor bis 30 s danach), stehen unter der Zeitleiste ihre Kennzahlen – Winkel, Speed ein/min, Einbruch, Zeit bis 90 % Speed, verlorene Meter, Krängung, Drehdauer, ggf. Puls. Bei weiteren Booten steht deren passendes Manöver daneben (grün = besser). Mit ◀ ▶ springst du zum vorigen/nächsten Manöver im Video.</li>
+        <li><b>⚖ Manöver-Vergleich</b>: zwei Manöver mit Video direkt nebeneinander – oben Video und Track des 1. Manövers, darunter Video und Track des 2., ganz unten links und rechts die Kennzahlen. Beide Videos laufen gleichzeitig, ausgerichtet auf den Moment, in dem der Bug durch den Wind geht (0 s); der Regler zeigt die Zeit relativ dazu. Vergleichen lassen sich zwei Boote (jedes mit eigenem Video) oder zwei Manöver desselben Boots. Boot und Manöver sind oben je Zeile wählbar.</li>
         <li><b>🔗 Kartenausschnitt</b> (über der Zeitleiste): wie in der Karte – zoomst du die Video-Karte auf einen Bereich (z. B. die Luvtonne), zeigt die Zeitleiste nur die Zeiten, in denen das Boot dort war; ziehst du die Zeitleiste auf, zoomt die Karte auf diesen Abschnitt. Während das Video läuft, folgt die Karte dem Boot, die Zeitleiste bleibt stehen.</li>
         <li><b>Karte oder Zeitleiste antippen</b> = Video springt zu diesem Moment. Grau in der Zeitleiste = dort gibt es kein Video.</li>
         <li><b>Weitere Boote</b>: Gibt es zeitgleiche Sessions anderer Boote, erscheinen oben neben den Video-Knöpfen Haken „Weitere Boote“. Angehakte Boote fahren auf der Karte mit (eigene Farbe, Helligkeit = Speed), stehen mit Speed und VMG in der Einblendung, und ihre Zeitleisten liegen zeitgleich unter der eigenen. Mit <b>▾/▸ Zeitleisten weiterer Boote</b> (rechts über der Zeitleiste) klappst du sie ein und aus – eingeklappt bleibt mehr Platz fürs Video.</li>

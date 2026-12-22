@@ -173,6 +173,15 @@ export class MapView {
       const el = m.getElement()?.firstChild; if (el) { el.style.transform = `rotate(${c.hdg}deg)`; el.style.setProperty('--boat', c.color || '#fff'); }
     });
   }
+  // alle Boote (Cursor) im sichtbaren Ausschnitt halten: verschieben, nur wenn nötig herauszoomen
+  keepInView(pts) {
+    if (!pts.length) return;
+    const inner = this.map.getBounds().pad(-0.15);
+    if (pts.every((p) => inner.contains([p.lat, p.lon]))) return;
+    const bb = L.latLngBounds(pts.map((p) => [p.lat, p.lon]));
+    if (this.map.getBoundsZoom(bb, false, L.point(80, 80)) >= this.map.getZoom()) this.map.panTo(bb.getCenter());
+    else this.map.fitBounds(bb, { padding: [40, 40], animate: false });
+  }
   panTo(lat, lon) { if (!this.map.getBounds().pad(-0.15).contains([lat, lon])) this.map.panTo([lat, lon]); }
   zoomTo(lat, lon, z = 17) { this.map.setView([lat, lon], Math.max(this.map.getZoom(), z)); }
 
