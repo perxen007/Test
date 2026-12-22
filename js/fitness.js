@@ -177,8 +177,9 @@ export function parseHrCSV(text) {
 }
 
 // ---------------- ZIP (Garmin Connect „Original exportieren“) ----------------
-export async function unzipFirst(buffer, re = /\.(fit|tcx|gpx)$/i) {
-  const dv = new DataView(buffer), u8 = new Uint8Array(buffer);
+// Alle passenden Dateien im ZIP: [{ name, read() → ArrayBuffer }] (entpackt wird erst bei read)
+export function zipEntries(buffer, re = /\.(fit|tcx|gpx)$/i) {
+  const dv = new DataView(buffer), u8 = new Uint8Array(buffer), out = [];
   let e = buffer.byteLength - 22; while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
   if (e < 0) throw new Error('ZIP-Verzeichnis nicht gefunden');
   const count = dv.getUint16(e + 10, true); let o = dv.getUint32(e + 16, true);
@@ -188,22 +189,24 @@ export async function unzipFirst(buffer, re = /\.(fit|tcx|gpx)$/i) {
     const nlen = dv.getUint16(o + 28, true), xlen = dv.getUint16(o + 30, true), clen = dv.getUint16(o + 32, true), loff = dv.getUint32(o + 42, true);
     const name = new TextDecoder().decode(u8.subarray(o + 46, o + 46 + nlen));
     o += 46 + nlen + xlen + clen;
-    if (!re.test(name)) continue;
-    const ds = loff + 30 + dv.getUint16(loff + 26, true) + dv.getUint16(loff + 28, true);
-    const data = u8.slice(ds, ds + csize);
-    if (method === 0) return { name, buffer: data.buffer };
-    if (method !== 8) throw new Error('ZIP-Kompression nicht unterstützt');
-    const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-    return { name, buffer: await new Response(stream).arrayBuffer() };
+    if (!re.test(name) || /(^|\/)(__MACOSX\/|\._)/.test(name)) continue; // macOS legt Schattendateien mit ins ZIP
+    out.push({ name, async read() {
+      const ds = loff + 30 + dv.getUint16(loff + 26, true) + dv.getUint16(loff + 28, true);
+      const data = u8.slice(ds, ds + csize);
+      if (method === 0) return data.buffer;
+      if (method !== 8) throw new Error('ZIP-Kompression nicht unterstützt');
+      return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+    } });
   }
-  throw new Error('Keine .fit/.tcx/.gpx-Datei im ZIP');
+  if (!out.length) throw new Error('Keine .fit/.tcx/.gpx-Datei im ZIP');
+  return out;
 }
 
 export const FITNESS_RE = /\.(fit|tcx|gpx|zip)$/i;
 
 // Einstieg: Dateiname + Inhalt (ArrayBuffer) -> Fitness-Track
 export async function parseFitnessFile(name, buffer) {
-  if (/\.zip$/i.test(name)) { const z = await unzipFirst(buffer); return { ...(await parseFitnessFile(z.name, z.buffer)), innerName: z.name }; }
+  if (/\.zip$/i.test(name)) { const [z] = zipEntries(buffer); return { ...(await parseFitnessFile(z.name, await z.read())), innerName: z.name }; }
   if (/\.fit$/i.test(name)) return parseFIT(buffer);
   const text = new TextDecoder().decode(buffer);
   if (/\.tcx$/i.test(name)) return parseTCX(text);

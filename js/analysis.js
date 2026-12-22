@@ -367,6 +367,7 @@ function buildPolar(P, twa, nearMan, tws, mask = null) {
 // Ohne Krängungssensor (z. B. nur Uhr-GPS) ist die Windachse mehrdeutig (W, W±90°, W+180°).
 // Entscheidung über das Segelverhalten: Wenden kosten mehr Speed als Halsen, am Wind ist man
 // langsamer als vor dem Wind, und die richtige Achse erklärt die meisten Kurswechsel als Manöver.
+const AXIS_GAP = 15; // Punkte-Vorsprung, ab dem die Windachse ohne Krängung als eindeutig gilt
 function chooseAxisWithoutHeel(P, base, st) {
   // alle Richtungen im 10°-Raster testen (Basis eingeschlossen); die Feinjustierung übernimmt danach die Manöver-Kalibrierung
   const cand = [base]; for (let W = 0; W < 360; W += 10) if (Math.abs(wrap(W - base)) >= 5) cand.push(W);
@@ -378,12 +379,16 @@ function chooseAxisWithoutHeel(P, base, st) {
     const up = [], dn = [];
     for (let i = 0; i < P.n; i++) if (P.moving[i]) { const a = Math.abs(d.twa[i]); if (a < st.upwindMax) up.push(P.sog[i]); else if (a > st.downwindMin) dn.push(P.sog[i]); }
     const vU = mean(up), vD = mean(dn), vAvg = (vU + vD) / 2 || 1;
-    const score = (Number.isFinite(dT) && Number.isFinite(dG) ? dT - dG : 0) + 40 * ((vD - vU) / vAvg || 0) + 0.5 * (t.length + g.length);
-    return { W, score };
-  }).sort((a, b) => b.score - a.score);
+    const score = (Number.isFinite(dT) && Number.isFinite(dG) ? dT - dG : 0) + 40 * ((vD - vU) / vAvg || 0);
+    return { W, score, n: t.length + g.length };
+  });
+  // Wichtigstes Merkmal: Die richtige Achse erklärt fast alle Kurswechsel als Wenden/Halsen, eine quer liegende nur einzelne
+  const nMax = Math.max(...res.map((x) => x.n)), wN = 100 * Math.min(1, nMax / 6);
+  for (const x of res) x.score += nMax ? wN * x.n / nMax : 0;
+  res.sort((a, b) => b.score - a.score);
   // Alternativen = beste Kandidaten, die sich deutlich (> 40°) von der gewählten Richtung unterscheiden
   const alts = []; for (const r of res.slice(1)) if (Math.abs(wrap(r.W - res[0].W)) > 40 && alts.every((x) => Math.abs(wrap(x.W - r.W)) > 40)) alts.push(r);
-  return { best: res[0].W, candidates: [res[0], ...alts.slice(0, 3)], ambiguous: alts.length > 0 && alts[0].score > res[0].score * 0.8 };
+  return { best: res[0].W, candidates: [res[0], ...alts.slice(0, 3)], ambiguous: nMax < 4 || (alts.length > 0 && res[0].score - alts[0].score < AXIS_GAP) };
 }
 
 // ---------- Hauptfunktion ----------
@@ -437,6 +442,17 @@ export function analyze(track, settings = {}) {
     m.metersLostPolar = tgt ? tgt.vmg * KN * m.lossWindow - m.made : NaN;
   }
 
+  // Manueller Wind weit daneben → kaum Manöver erkannt, die Nachführung hat keinen Anhalt. Dann mit der Automatik
+  // vergleichen und deren Richtung vorschlagen, wenn sie deutlich mehr Kurswechsel als Wenden/Halsen erklärt.
+  // Etwa entgegengesetzter Wind fällt nur an der Krängung auf: Das Boot würde dann überwiegend nach Luv krängen.
+  let windSuggest = null, windwardHeel = false;
+  if (manual && hasHeel) { let ok = 0, n = 0; for (let i = 0; i < P.n; i += 2) if (P.moving[i] && Math.abs(P.heel[i]) > 5 && Math.abs(twa[i]) < 150) { n++; if ((twa[i] < 0) === (P.heel[i] < 0)) ok++; } windwardHeel = n > 50 && ok / n < 0.35; }
+  if (manual && st.twdFollow !== false && (windwardHeel || maneuvers.length < 4 || windPoints.length < 0.5 * maneuvers.length)) {
+    const a = analyze(track, { ...settings, twdMode: 'auto', twdBase: null }).summary, own = maneuvers.filter((m) => !m.rounding).length;
+    const here = circMean(Array.from(twdArr).filter((_, i) => i % 10 === 0));
+    if ((windwardHeel || a.nTacks + a.nGybes > 1.5 * own + 1) && Math.abs(wrap(a.twd - here)) > 15) windSuggest = Math.round(a.twd) % 360;
+  }
+
   // Vorschlag Krängungs-Nullpunkt: Am-Wind beide Bugs symmetrisch
   const hs = stats.up_stb, hb = stats.up_bb;
   const heelOffsetSuggest = hs && hb && hs.n > 50 && hb.n > 50 ? (hs.heel + hb.heel) / 2 + (st.heelOffset || 0) : null;
@@ -457,7 +473,7 @@ export function analyze(track, settings = {}) {
     tackLoss: median(tacks.map((m) => m.metersLost)), gybeLoss: median(gybes.map((m) => m.metersLost)),
     tackOvershoot: median(tacks.map((m) => m.overshoot)), tackT90: median(tacks.map((m) => m.t90)),
     vmgUp: stats.up_all?.vmg, vmgDown: stats.down_all?.vmg,
-    twd: twdMean, twdRange: [twdMin, twdMax], baseTWD, windSource,
+    twd: twdMean, twdRange: [twdMin, twdMax], baseTWD, windSource, windSuggest, windwardHeel,
     tws: sensor ? mean(Array.from(sensor.tws)) : st.tws, hasWindSensor: !!sensor,
     heelOffsetSuggest, center: [P.lat0, P.lon0], hasHeel,
     windAlternatives: axis ? axis.candidates.slice(1).map((c) => c.W) : [], windAmbiguous: axis ? axis.ambiguous : false,

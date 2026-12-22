@@ -1,7 +1,7 @@
 // Diagramme: Zeitstrahl, Manöver-Steckbrief, Polar, Streudiagramme (uPlot + Canvas).
 /* global uPlot */
 import { colorAt } from './map.js';
-import { helpers } from './analysis.js';
+import { helpers, wrap } from './analysis.js';
 
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const axis = (extra = {}) => ({ stroke: css('--muted'), grid: { stroke: css('--grid'), width: 1 }, ticks: { stroke: css('--grid'), width: 1 }, font: '11px system-ui', ...extra });
@@ -39,13 +39,13 @@ function selLabel(u) {
   lab.style.left = Math.max(0, Math.min(W - w, left + width / 2 - w / 2)) + 'px';
 }
 // Touch-Bedienung (iPad):
-//  • 1 Finger wischen: Cursor bewegen, kurz antippen: onTap (z. B. Video springt dorthin)
+//  • 1 Finger seitlich wischen: Cursor bewegen, senkrecht: Seite scrollen (macht der Browser, siehe touch-action im CSS), kurz antippen: onTap (z. B. Video springt dorthin)
 //  • Doppeltipp, beim 2. Tipp liegen lassen und wischen: Bereich auswählen (wie Aufziehen mit der Maus)
 //  • 2 Finger auflegen: Bereich zwischen den Fingern auswählen, beim Loslassen übernehmen
 //  • Doppeltipp ohne Wischen: wieder alles zeigen (wie Doppelklick)
 function touchCursor(u, { onMove, onTap } = {}) {
   const over = u.over, canSel = !!u.cursor.drag?.x;
-  let mode = null, x0 = 0, xs = 0, ts = 0, moved = false, lastTap = 0, lastX = -999;
+  let mode = null, x0 = 0, xs = 0, ys = 0, ts = 0, moved = false, lastTap = 0, lastX = -999;
   const rel = (t) => { const r = over.getBoundingClientRect(); return Math.max(0, Math.min(r.width, t.clientX - r.left)); };
   const cur = (x) => { u.setCursor({ left: x, top: 10 }); onMove && onMove(u.posToVal(x, 'x')); };
   const sel = (a, b) => { u.setSelect({ left: Math.min(a, b), width: Math.abs(b - a), top: 0, height: over.clientHeight }, false); selLabel(u); };
@@ -53,15 +53,24 @@ function touchCursor(u, { onMove, onTap } = {}) {
   const commit = () => { const { left, width } = u.select; clear(); if (width > 8) u.setScale('x', { min: u.posToVal(left, 'x'), max: u.posToVal(left + width, 'x') }); };
   const resetZoom = () => { const d = u.data[0]; u.setScale('x', { min: d[0], max: d[d.length - 1] }); };
   over.addEventListener('touchstart', (e) => {
-    e.preventDefault(); const T = e.touches;
+    const T = e.touches;
+    if (T.length > 1) e.preventDefault();
     if (canSel && T.length >= 2) { mode = 'two'; sel(rel(T[0]), rel(T[1])); return; }
     if (T.length !== 1) return;
-    const x = rel(T[0]), now = Date.now(); moved = false; xs = x; ts = now;
-    if (canSel && now - lastTap < 350 && Math.abs(x - lastX) < 40) { mode = 'sel'; x0 = x; sel(x, x); }
-    else { mode = 'cur'; cur(x); }
+    const x = rel(T[0]), now = Date.now(); moved = false; xs = x; ys = T[0].clientY; ts = now;
+    if (canSel && now - lastTap < 350 && Math.abs(x - lastX) < 40) { e.preventDefault(); mode = 'sel'; x0 = x; sel(x, x); }
+    else mode = 'wait'; // Richtung noch offen: seitlich = Cursor, senkrecht = Seite scrollen
   }, { passive: false });
   over.addEventListener('touchmove', (e) => {
-    e.preventDefault(); const T = e.touches;
+    const T = e.touches;
+    if (mode === 'wait' && T[0]) {
+      const dx = Math.abs(rel(T[0]) - xs), dy = Math.abs(T[0].clientY - ys);
+      if (Math.max(dx, dy) < 6) return;
+      if (dy > dx) { mode = null; lastTap = 0; return; }
+      mode = 'cur'; moved = true;
+    }
+    if (!mode) return; // Browser scrollt
+    if (e.cancelable) e.preventDefault();
     if (mode === 'two') { if (T.length >= 2) sel(rel(T[0]), rel(T[1])); return; }
     if (!T[0]) return; const x = rel(T[0]);
     if (Math.abs(x - xs) > 8) moved = true;
@@ -70,7 +79,10 @@ function touchCursor(u, { onMove, onTap } = {}) {
   const end = (e) => {
     if (mode === 'two') { if (!e.touches.length) { mode = null; lastTap = 0; commit(); } return; }
     if (mode === 'sel') { mode = null; lastTap = 0; if (moved && u.select.width > 8) commit(); else { clear(); resetZoom(); } return; }
-    if (mode === 'cur') { mode = null; if (!moved && Date.now() - ts < 300) { lastTap = Date.now(); lastX = xs; onTap && onTap(u.posToVal(xs, 'x')); } else lastTap = 0; }
+    if (mode === 'wait') { // angetippt
+      mode = null; e.preventDefault(); cur(xs); // preventDefault: kein nachgemachter Mausklick
+      if (Date.now() - ts < 300) { lastTap = Date.now(); lastX = xs; onTap && onTap(u.posToVal(xs, 'x')); } else lastTap = 0;
+    } else if (mode === 'cur') { mode = null; lastTap = 0; }
   };
   over.addEventListener('touchend', end); over.addEventListener('touchcancel', (e) => { if (mode === 'sel' || mode === 'two') clear(); mode = null; });
   // Touch löst wegen preventDefault kein „click“ aus (siehe end) – hier nur die Maus
@@ -88,14 +100,15 @@ const xSeries = { value: (u, v) => v == null ? '–' : new Date(v * 1000).toLoca
 export function timeline(el, A, { onCursor, onRange, onTap, showTwd = true, simple = false } = {}) {
   const P = A.P, step = Math.max(1, Math.round(1 / P.dt)); // 1 Hz reicht für die Übersicht
   const xs = [], sp = [], vm = [], he = [], tw = [];
-  for (let i = 0; i < P.n; i += step) { xs.push((P.t0 + P.s[i] * 1000) / 1000); sp.push(P.sog[i]); vm.push(Math.abs(A.vmg[i])); he.push(P.heel[i]); tw.push(A.twd[i]); }
+  const W0 = A.summary.twd; // Wind als Abweichung vom Mittel zeichnen, sonst springt die Linie bei Nordwind zwischen 0° und 360°
+  for (let i = 0; i < P.n; i += step) { xs.push((P.t0 + P.s[i] * 1000) / 1000); sp.push(P.sog[i]); vm.push(Math.abs(A.vmg[i])); he.push(P.heel[i]); tw.push(W0 + wrap(A.twd[i] - W0)); }
   const series = [xSeries,
     { label: 'Speed', stroke: C.speed, width: 1.4, value: (u, v) => v == null ? '–' : v.toFixed(1) + ' kn' },
     { label: 'VMG', stroke: C.vmg, width: 1.2, dash: [4, 3], value: (u, v) => v == null ? '–' : v.toFixed(1) + ' kn' },
     { label: 'Krängung', stroke: C.heel, width: 1.2, scale: 'deg', value: (u, v) => v == null ? '–' : v.toFixed(0) + '°' },
   ];
   const data = [xs, sp, vm, he];
-  if (showTwd) { series.push({ label: 'Wind', stroke: C.twd, width: 1.5, scale: 'twd', value: (u, v) => v == null ? '–' : Math.round(v) + '°' }); data.push(tw); }
+  if (showTwd) { series.push({ label: 'Wind', stroke: C.twd, width: 1.5, scale: 'twd', value: (u, v) => v == null ? '–' : ((Math.round(v) % 360) + 360) % 360 + '°' }); data.push(tw); }
   for (const b of A.bio || []) {
     const v = []; for (let i = 0; i < P.n; i += step) v.push(Number.isFinite(b.hr[i]) ? b.hr[i] : null);
     series.push({ label: '❤️ ' + b.label, stroke: b.color, width: 1.5, scale: 'bpm', value: (u, x) => x == null ? '–' : Math.round(x) + ' bpm' }); data.push(v);

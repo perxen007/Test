@@ -4,7 +4,7 @@ import { analyze, fmt, wrap, lowerBound, helpers, DEFAULTS, sections, subsetStat
 import { db, exportBackup, importBackup } from './db.js';
 import { MapView, METRICS, GRADIENT_CSS, BOAT_COLORS, rangeOf } from './map.js';
 import * as charts from './charts.js';
-import { parseFitnessFile, fitnessToTrack, FITNESS_RE } from './fitness.js';
+import { parseFitnessFile, fitnessToTrack, zipEntries, FITNESS_RE } from './fitness.js';
 import { analyzeBio, overlap, ZONES, estimateOffset, boatDistance } from './bio.js';
 import { videoMeta, hourFix, plausibleFixes, videoOverlap } from './video.js';
 import { speedTest } from './speedtest.js';
@@ -106,7 +106,34 @@ async function isHrCsv(f) { if (!/\.csv$/i.test(f.name)) return false; const hea
 const fitSig = (f) => { let s = 0; for (let i = 0; i < Math.min(600, f.t.length); i++) s += f.hr[i] > 0 ? f.hr[i] : 0; return `${f.t.length}:${Math.round(s)}:${f.start}`; };
 const newId = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
 
-async function importFiles(files) {
+// ZIP mit mehreren Aktivitäten → einzelne Dateien (ein ZIP mit nur einer Aktivität bleibt, wie es ist).
+// target: Session, der die Dateien ausdrücklich angehängt werden – dann nur zeitlich passende Aktivitäten nehmen.
+async function expandZips(files, target = null) {
+  const out = [], msgs = [];
+  for (const f of files) {
+    if (!/\.zip$/i.test(f.name)) { out.push(f); continue; }
+    busy(true, `Entpacke ${f.name} …`); await nextFrame();
+    let list; try { list = zipEntries(await f.arrayBuffer()); } catch { out.push(f); continue; } // Fehler meldet der Import dieser Datei
+    // dieselbe Aktivität in mehreren Formaten: .fit enthält am meisten
+    const best = new Map(), rank = (n) => ['fit', 'tcx', 'gpx'].indexOf(n.split('.').pop().toLowerCase());
+    for (const z of list) { const k = z.name.replace(/\.[^.]+$/, ''), h = best.get(k); if (!h || rank(z.name) < rank(h.name)) best.set(k, z); }
+    if (best.size < 2) { out.push(f); continue; }
+    let skipped = 0;
+    for (const z of best.values()) {
+      const name = z.name.split('/').pop();
+      try {
+        const buf = await z.read(), S = target?.summary;
+        if (S) { const a = await parseFitnessFile(name, buf); if (overlap(a.start, a.end, S.start, S.end) < 60000 && !hourOffset(S.start, a.start, S.end, a.end)) { skipped++; continue; } }
+        out.push(new File([buf], name));
+      } catch (e) { console.error(e); msgs.push(`${name}: ${errText(e)}`); }
+    }
+    if (skipped) msgs.push(`${f.name}: ${skipped} von ${best.size} Aktivitäten passen zeitlich nicht zu dieser Session`);
+  }
+  return { files: out, msgs };
+}
+
+async function importFiles(picked) {
+  const { files, msgs: zipMsgs } = await expandZips(picked);
   const fit = [], vak = [], mergedMsgs = [], newRecs = []; let mergedInto = null;
   for (const f of files) ((FITNESS_RE.test(f.name) || await isHrCsv(f)) ? fit : vak).push(f);
   let ok = 0;
@@ -154,13 +181,13 @@ async function importFiles(files) {
     }
     await refreshSessions();
   }
-  const msgs = [...mergedMsgs];
+  const msgs = [...zipMsgs, ...mergedMsgs];
   for (const f of fit) { busy(true, `Lese ${f.name} …`); await nextFrame(); try { msgs.push(await attachFitness(f, null)); ok++; } catch (e) { console.error(e); msgs.push(`${f.name}: ${errText(e)}`); } state.sessions = await db.list(); /* nächste Uhr muss diese schon kennen (Dubletten, gleiche Crew) */ }
   busy(false);
   await refreshSessions();
   if (msgs.length) toast(msgs.join(' · '), 7000); else if (ok) toast(`${ok} Datei(en) importiert`);
   if (ok) db.persist();
-  if (ok === 1 && vak.length === 1 && !fit.length) openSession(state.sessions.find((s) => s.fileName === vak[0].name)?.id);
+  if (ok === 1 && vak.length === 1 && !fit.length) openSession(newRecs[0]?.id); // nicht über den Dateinamen: „export.csv“ kann es mehrfach geben
   if (mergedInto) return openSession(mergedInto);
   if (state.cur && fit.length) { const id = state.cur.rec.id; state.cur = await loadSession(id); state.cache.clear(); setView(state.view, false); }
 }
@@ -632,6 +659,9 @@ function setSync(on) {
   else { mapView?.setWindow(null); charts.setTimelineRange(tl, null, null, null); updateSyncInfo(); }
 }
 
+// Darstellung des Tracks: im Einfach-Modus immer Farbe = Speed, gleiche Breite
+const trackStyle = () => ({ colorKey: state.simple ? 'speed' : state.color, widthKey: state.simple ? 'none' : state.width, baseWidth: 3.5 });
+
 function renderAnalysis(fresh) {
   const c = state.cur; if (!c) return;
   ensureMap(); mapView.invalidate();
@@ -660,8 +690,8 @@ function renderAnalysis(fresh) {
   seg($('#width-seg'), ['none', ...(hasHeel(c) ? ['heel'] : []), 'speed', ...(A.bio.length ? ['hr'] : [])], state.width, (k) => (state.width = k));
   $('#ladder-chk').checked = state.ladder;
   // Track zeichnen
-  const colK = state.simple ? 'speed' : state.color, widK = state.simple ? 'none' : state.width;
-  const T = { A, colorKey: colK, widthKey: widK, baseWidth: 3.5 };
+  const { colorKey: colK, widthKey: widK } = trackStyle();
+  const T = { A, ...trackStyle() };
   const doFit = fresh || mapView._fitA !== A; mapView._fitA = A; // erster Aufruf für diese Session (z. B. über die Übersicht) → einpassen
   mapView.show([T], { fit: doFit, maneuvers: A.maneuvers, ladder: state.ladder && !state.simple, selected: state.selMan });
   const cr = T.colorRange || [0, 1], M = METRICS[colK];
@@ -692,20 +722,24 @@ function renderWindPanel() {
       <button data-m="sensor" class="${mode === 'sensor' ? 'active' : ''}" ${S.hasWindSensor ? '' : 'disabled title="Keine Calypso-Daten in dieser Datei"'}>Calypso</button>
     </div>
     <div class="row"><b>TWD ${n1(S.twd, 0)}°</b> <span class="hint">Spanne ${n1(S.twdRange[0], 0)}…+${n1(S.twdRange[1], 0)}° · ${esc(S.windSource)}</span></div>
-    ${mode === 'manual' ? `<div class="hint">Startwert von dir: ${Math.round(st.twd)}°. ${st.twdFollow !== false ? `Winddreher werden über ${A.windPoints.length} Manöver (Winkelhalbierende vor/nach) nachgeführt – so werden Wenden und Halsen auch bei drehendem Wind richtig erkannt.` : 'Richtung fest für die ganze Session – bei drehendem Wind werden Manöver evtl. falsch eingeordnet.'}</div>`
+    ${mode === 'manual' ? `<div class="hint">Startwert von dir: ${Math.round(st.twd)}°. ${S.windSuggest != null ? '' : st.twdFollow !== false ? `Winddreher werden über ${A.windPoints.length} Manöver (Winkelhalbierende vor/nach) nachgeführt – so werden Wenden und Halsen auch bei drehendem Wind richtig erkannt.` : 'Richtung fest für die ganze Session – bei drehendem Wind werden Manöver evtl. falsch eingeordnet.'}</div>`
     : `<div class="hint">Basis ${Number.isFinite(st.twdBase) ? 'von dir gewählt' : S.hasHeel ? 'aus Kursverteilung + Krängung' : 'aus Kursverteilung + Manöververhalten'}: ${Math.round(S.baseTWD)}°. ${mode === 'auto' ? `Verfeinert über ${A.windPoints.length} Manöver (Winkelhalbierende vor/nach), folgt Winddrehern.` : ''}</div>`}
+    ${mode === 'manual' && S.windSuggest != null ? `<div class="wind-alt warn">⚠️ ${Math.round(st.twd)}° passt nicht ${S.windwardHeel ? 'zur Krängung – das Boot würde überwiegend nach Luv krängen (Richtung evtl. verwechselt: gemeint ist, woher der Wind kommt)' : 'zu den gesegelten Kursen – Wenden und Halsen werden kaum erkannt und Winddreher nicht nachgeführt'}. Automatisch ermittelt:
+      <div class="row"><button class="btn sm" id="twd-sug">${S.windSuggest}° übernehmen</button></div></div>` : ''}
     ${!S.hasHeel && mode === 'auto' ? `<div class="wind-alt ${S.windAmbiguous ? 'warn' : ''}">${S.windAmbiguous ? '⚠️ Windrichtung nicht eindeutig' : 'ℹ️ Ohne Krängungssensor geschätzt'} – passt der Wind? Falls nicht, Alternative wählen:
       <div class="row">${(S.windAlternatives.length ? S.windAlternatives : [90, 180, 270].map((d) => (S.baseTWD + d) % 360)).map((w) => `<button class="btn sm" data-alt="${Math.round(w)}">${Math.round(w)}°</button>`).join('')}
       ${Number.isFinite(st.twdBase) ? '<button class="btn sm" data-alt="reset">automatisch</button>' : ''}</div></div>` : ''}
-    <div class="row">Wind aus <input type="number" id="twd-in" min="0" max="359" step="1" value="${Math.round(mode === 'manual' ? st.twd : S.twd)}">° <button class="btn sm" id="twd-set">Manuell setzen</button></div>
+    <div class="row">Wind aus <input type="number" id="twd-in" min="0" max="359" step="1" value="${Math.round(mode === 'manual' ? st.twd : S.twd) % 360}">° <button class="btn sm" id="twd-set">Manuell setzen</button></div>
     ${mode === 'manual' ? `<label class="row check-row"><input type="checkbox" id="twd-follow" ${st.twdFollow !== false ? 'checked' : ''}> Winddreher aus den Manövern nachführen</label>` : ''}
     <div class="row">Windstärke <input type="number" id="tws-in" min="0" max="50" step="0.5" value="${S.hasWindSensor && mode === 'sensor' ? n1(S.tws).replace(',', '.') : (st.tws ?? '')}" ${S.hasWindSensor && mode === 'sensor' ? 'disabled' : ''} placeholder="kn"> kn <span class="hint">${S.hasWindSensor ? 'vom Calypso' : 'manuell (für Vergleich & Archiv)'}</span></div>
     <div class="row">Krängungs-Nullpunkt <input type="number" id="heel-in" step="0.5" value="${st.heelOffset || 0}">°
       ${Number.isFinite(sug) && Math.abs(sug - (st.heelOffset || 0)) > 0.4 ? `<button class="btn sm" id="heel-sug">Vorschlag ${n1(sug)}° übernehmen</button>` : ''}</div>
     <div class="hint">Vorschlag = Mittel der Am-Wind-Krängung beider Bugs (Sensor schief montiert?)</div>
     <div class="row">Verlust-Fenster −<input type="number" id="lp-in" min="3" max="30" value="${st.lossPre}"> s … +<input type="number" id="lq-in" min="5" max="60" value="${st.lossPost}"> s</div>`;
-  $('#wind-mode').onclick = (e) => { const m = e.target.dataset.m; if (!m || e.target.disabled) return; setSettings(m === 'manual' ? { twdMode: 'manual', twd: Math.round(S.twd) } : { twdMode: m, ...(m === 'auto' ? { twdBase: null } : {}) }); };
-  $('#twd-set').onclick = () => setSettings({ twdMode: 'manual', twd: +$('#twd-in').value });
+  // schon aktiv → nichts tun; „Manuell“ nimmt den zuletzt von dir gesetzten Wert, sonst den aktuellen Mittelwert
+  $('#wind-mode').onclick = (e) => { const m = e.target.dataset.m; if (!m || e.target.disabled || (m === mode && !(m === 'auto' && Number.isFinite(st.twdBase)))) return; setSettings(m === 'manual' ? { twdMode: 'manual', twd: Number.isFinite(st.twd) ? st.twd : Math.round(S.twd) % 360 } : { twdMode: m, ...(m === 'auto' ? { twdBase: null } : {}) }); };
+  $('#twd-set').onclick = () => { const v = $('#twd-in').value; if (v === '') return toast('Bitte eine Windrichtung eingeben (0–359°)'); setSettings({ twdMode: 'manual', twd: ((+v % 360) + 360) % 360 }); };
+  const ws = $('#twd-sug'); if (ws) ws.onclick = () => setSettings({ twdMode: 'manual', twd: S.windSuggest });
   const tf = $('#twd-follow'); if (tf) tf.onchange = () => setSettings({ twdFollow: tf.checked });
   $$('#wind-panel [data-alt]').forEach((bt) => (bt.onclick = () => setSettings({ twdMode: 'auto', twdBase: bt.dataset.alt === 'reset' ? null : +bt.dataset.alt })));
   $('#tws-in').onchange = (e) => setSettings({ tws: e.target.value === '' ? null : +e.target.value });
@@ -746,7 +780,7 @@ function selectManeuver(m) {
   const A = state.cur.A;
   if (state.view === 'map') {
     renderManList();
-    mapView.show([{ A, colorKey: state.color, widthKey: state.width, baseWidth: 3.5 }], { maneuvers: A.maneuvers, ladder: state.ladder, selected: m });
+    mapView.show([{ A, ...trackStyle() }], { maneuvers: A.maneuvers, ladder: state.ladder && !state.simple, selected: m });
     mapView.zoomTo(A.track.lat[m.idx], A.track.lon[m.idx], 17);
     if (tl) tl.setScale('x', { min: m.t / 1000 - 40, max: m.t / 1000 + 60 });
     setCursor(m.idx, 'maneuver');
@@ -1002,6 +1036,16 @@ function renderComparePick() {
 }
 
 let cmpMap = null, cmpCharts = [];
+// Größte Gruppe von Sessions (Indizes), die alle zusammen mehr als 5 min zeitgleich laufen; bei Gleichstand die zuerst angehakten
+function syncGroup(items) {
+  const S = items.map((it) => it.A.summary); let best = [];
+  for (const { start } of S) {
+    const g = S.map((x, k) => (x.start <= start && x.end - start > 5 * 60000 ? k : -1)).filter((k) => k >= 0);
+    if (g.length > best.length || (g.length === best.length && g[0] < best[0])) best = g;
+  }
+  return best;
+}
+const farKm = (list) => { const cs = list.map((it) => it.A.summary.center); return Math.max(...cs.map((c) => Math.hypot((c[0] - cs[0][0]) * 111, (c[1] - cs[0][1]) * 111 * Math.cos(c[0] * Math.PI / 180)))); };
 async function renderCompare() {
   renderComparePick();
   const body = $('#compare-body');
@@ -1020,9 +1064,11 @@ async function renderCompare() {
   const orig = [...names];
   orig.forEach((nm, k) => { if (orig.filter((x) => x === nm).length > 1) names[k] = items[k].rec.name !== nm && !names.includes(items[k].rec.name) ? items[k].rec.name : `${nm} ${k + 1}`; });
   const colors = items.map((_, k) => BOAT_COLORS[k % BOAT_COLORS.length]);
-  // zeitliche Überlappung?
-  const t0 = Math.max(...items.map((it) => it.A.summary.start)), t1 = Math.min(...items.map((it) => it.A.summary.end));
-  const sync = items.length > 1 && t1 - t0 > 5 * 60 * 1000;
+  // zeitliche Überlappung? Boote, die zu einer anderen Zeit gesegelt sind, stehen nur in den Kennzahlen –
+  // Karte, Zeitleisten, Ladder und Speedtest zeigen die (größte) Gruppe zeitgleicher Boote
+  const grp = syncGroup(items), sync = grp.length > 1, shown = sync ? grp : items.map((_, k) => k);
+  const sI = shown.map((k) => items[k]), sN = shown.map((k) => names[k]), sC = shown.map((k) => colors[k]), others = names.filter((_, k) => !shown.includes(k));
+  const t0 = Math.max(...sI.map((it) => it.A.summary.start)), t1 = Math.min(...sI.map((it) => it.A.summary.end));
   const rows = [
     ['Datum', (A) => fmt.date(A.summary.start), null], ['Dauer', (A) => fmt.dur(A.summary.duration), null],
     ['Wind', (A) => `${n1(A.summary.twd, 0)}°${Number.isFinite(A.summary.tws) ? ' · ' + n1(A.summary.tws) + ' kn' : ''}`, null],
@@ -1050,19 +1096,19 @@ async function renderCompare() {
   const tacks = items.map((it) => it.A.maneuvers.filter((m) => m.type === 'tack' && !m.rounding));
   body.innerHTML = `
     ${all.length > MAX_BOATS ? `<p class="warn-line">⚠️ ${all.length} Sessions angehakt – verglichen werden die ersten ${MAX_BOATS}.</p>` : ''}
-    <p class="muted">${sync ? `⏱️ <b>Synchron</b>: ${items.length} Boote überlappen zeitlich (${fmt.time(t0)}–${fmt.time(t1)}). Ladder bezogen auf ${esc(names[0])}.` : items.length > 1 ? '📅 Keine zeitliche Überlappung – Vergleich der Kennzahlen (z. B. Entwicklung über mehrere Trainings).' : 'Wähle weitere Sessions zum Vergleichen.'}</p>
+    <p class="muted">${sync ? `⏱️ <b>Synchron</b>: ${others.length ? `${sI.length} von ${items.length}` : items.length} Boote${others.length ? 'n' : ''} überlappen zeitlich (${fmt.time(t0)}–${fmt.time(t1)}). Ladder bezogen auf ${esc(sN[0])}.${others.length ? ` Zu einer anderen Zeit unterwegs: <b>${others.map(esc).join(', ')}</b> – nur in Kennzahlen, Diagrammen und Wendenvergleich.` : ''}` : items.length > 1 ? '📅 Keine zeitliche Überlappung – Vergleich der Kennzahlen (z. B. Entwicklung über mehrere Trainings).' : 'Wähle weitere Sessions zum Vergleichen.'}</p>
     <div class="cmp-main${items.length > 2 ? ' many' : ''}">
       <div class="card"><h3>Tracks</h3><div id="cmp-map" class="cmp-map"></div><p class="muted small" id="cmp-shade"></p>
         ${sync ? `<div class="timeline-bar cmp-bar x-only"><div class="seg" id="cmp-sync-seg" title="Zeitleisten an den Kartenausschnitt koppeln"><button data-s="0">Ganze Session</button><button data-s="1">🔗 Kartenausschnitt</button></div>
           <button class="btn sm" id="cmp-future" title="Ab dem Zeitleisten-Cursor kommenden Track grau darstellen">◐ Zukunft grau</button><span class="muted small" id="cmp-sync-info"></span></div>` : ''}
-        ${sync ? `<div class="${items.length > 3 ? 'tl-compact' : ''}"><h3 style="margin-top:12px">Zeitleisten (zeitgleich) <span class="muted small" style="text-transform:none;letter-spacing:0">Finger/Maus auf der Zeitleiste = alle Boote auf der Karte · Aufziehen (iPad: Doppeltipp + wischen oder 2 Finger) = Zoom (alle gleich) · Doppelklick/-tipp = alles</span></h3>
-        ${items.map((it, k) => `<div class="tl-row"><div class="tl-label"><i style="background:${colors[k]}"></i>${esc(names[k])}</div><div class="timeline" id="cmp-tl-${k}"></div></div>`).join('')}</div>` : ''}</div>
+        ${sync ? `<div class="${sI.length > 3 ? 'tl-compact' : ''}"><h3 style="margin-top:12px">Zeitleisten (zeitgleich) <span class="muted small" style="text-transform:none;letter-spacing:0">Finger/Maus auf der Zeitleiste = alle Boote auf der Karte · Aufziehen (iPad: Doppeltipp + wischen oder 2 Finger) = Zoom (alle gleich) · Doppelklick/-tipp = alles</span></h3>
+        ${sI.map((it, k) => `<div class="tl-row"><div class="tl-label"><i style="background:${sC[k]}"></i>${esc(sN[k])}</div><div class="timeline" id="cmp-tl-${k}"></div></div>`).join('')}</div>` : ''}</div>
       <div class="card table-card cmp-kpi" style="margin:0"><h3>Kennzahlen</h3>${table}<p class="muted small">Grün = bester Wert der Reihe.</p></div>
     </div>
     ${sync ? '<div class="card x-only" style="margin-top:12px"><h3>Ladder: Luv-Abstand zum Referenzboot (+ = weiter in Luv)</h3><div id="cmp-ladder" class="ladder"></div></div>' : ''}
     ${sync ? `<div class="card" style="margin-top:12px" id="st-card"><h3>⏱️ Speedtest – wer ist schneller, wenn beide nebeneinander segeln?</h3>
-      <div class="st-ctl">Boot <select id="st-b">${names.map((nm, k) => `<option value="${k}" ${k === 1 ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
-        gegen Referenz <select id="st-a">${names.map((nm, k) => `<option value="${k}" ${k === 0 ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
+      <div class="st-ctl">Boot <select id="st-b">${sN.map((nm, k) => `<option value="${k}" ${k === 1 ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
+        gegen Referenz <select id="st-a">${sN.map((nm, k) => `<option value="${k}" ${k === 0 ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
         <span class="muted small">max. Abstand <input id="st-dist" type="number" min="50" max="2000" step="50" value="${state.stDist || 400}"> m</span></div>
       <div id="st-body"></div></div>` : ''}
     <div class="card x-only" style="margin-top:12px" id="mc-card"><h3>🔄 Wendenvergleich – zwei Manöver direkt nebeneinander</h3><div class="st-ctl" id="mc-ctl"></div><div id="mc-body"></div></div>
@@ -1076,14 +1122,13 @@ async function renderCompare() {
   // Karte (nur sinnvoll, wenn die Reviere nah beieinander liegen)
   if (cmpMap) { cmpMap.map.remove(); cmpMap = null; }
   cmpX = null;
-  const cs = items.map((it) => it.A.summary.center);
-  const farKm = Math.max(...cs.map((c) => Math.hypot((c[0] - cs[0][0]) * 111, (c[1] - cs[0][1]) * 111 * Math.cos(c[0] * Math.PI / 180))));
-  if (farKm > 20) { $('#cmp-map').outerHTML = `<p class="muted">Die Sessions liegen in verschiedenen Revieren (${Math.round(farKm)} km auseinander) – keine gemeinsame Karte.</p>`; }
+  const km = farKm(sI);
+  if (km > 20) { $('#cmp-map').outerHTML = `<p class="muted">Die Sessions liegen in verschiedenen Revieren (${Math.round(km)} km auseinander) – keine gemeinsame Karte.</p>`; }
   else {
   cmpMap = new MapView($('#cmp-map'));
   // Helligkeit = Speed, gemeinsame Skala aller Boote
-  const rs = items.map((it) => rangeOf(it.A, 'speed')), shade = { range: [Math.min(...rs.map((r) => r[0])), Math.max(...rs.map((r) => r[1]))] };
-  const tracks = items.map((it, k) => ({ A: it.A, colorKey: 'none', widthKey: 'none', fixedColor: colors[k], shade, baseWidth: 3, ...(sync ? { i0: lowerBound(it.track.t, t0), i1: Math.max(lowerBound(it.track.t, t1) - 1, 1) } : {}) }));
+  const rs = sI.map((it) => rangeOf(it.A, 'speed')), shade = { range: [Math.min(...rs.map((r) => r[0])), Math.max(...rs.map((r) => r[1]))] };
+  const tracks = sI.map((it, k) => ({ A: it.A, colorKey: 'none', widthKey: 'none', fixedColor: sC[k], shade, baseWidth: 3, ...(sync ? { i0: lowerBound(it.track.t, t0), i1: Math.max(lowerBound(it.track.t, t1) - 1, 1) } : {}) }));
   cmpMap.show(tracks, { fit: true }); cmpMap.invalidate();
   cmpX = { tracks, t0, t1, tls: null, win: null, T: null, highlight: false, mapQuietUntil: Date.now() + 600, busyUntil: 0 };
   cmpMap.map.on('moveend', () => { if (!(cmpX?.mapQuietUntil > Date.now())) cmpSyncFromMap(); });
@@ -1091,14 +1136,14 @@ async function renderCompare() {
   }
   // Zeitleisten aller Boote übereinander, zeitgleich gekoppelt
   if (sync) {
-    const tls = items.map((it, k) => charts.timeline($('#cmp-tl-' + k), it.A, { showTwd: false, onRange: cmpFromTimeline, simple: state.simple }));
+    const tls = sI.map((it, k) => charts.timeline($('#cmp-tl-' + k), it.A, { showTwd: false, onRange: cmpFromTimeline, simple: state.simple }));
     cmpCharts.push(...tls);
     if (cmpX) cmpX.tls = tls;
     charts.linkTimelines(tls, (x) => {
       if (!cmpMap) return;
       const T = x * 1000;
       if (cmpX) { cmpX.T = T; if (state.cmpFuture) cmpDrawSoon(); }
-      cmpMap.setCursor(items.map((it, k) => { const t = it.track.t; if (T < t[0] || T > t[t.length - 1]) return null; const i = Math.min(t.length - 1, lowerBound(t, T)); return { lat: it.track.lat[i], lon: it.track.lon[i], hdg: it.A.P.hdg[i], color: colors[k] }; }).filter(Boolean));
+      cmpMap.setCursor(sI.map((it, k) => { const t = it.track.t; if (T < t[0] || T > t[t.length - 1]) return null; const i = Math.min(t.length - 1, lowerBound(t, T)); return { lat: it.track.lat[i], lon: it.track.lon[i], hdg: it.A.P.hdg[i], color: sC[k] }; }).filter(Boolean));
     });
     tls.forEach((u) => (u._quietUntil = Date.now() + 250));
     charts.setTimelineRange(tls[0], t0 / 1000, t1 / 1000);
@@ -1122,15 +1167,15 @@ async function renderCompare() {
   }
   // Ladder
   if (sync) {
-    const ref = items[0], R = ref.A.P, kx = R.kx;
-    const xs = [], series = items.map(() => []);
+    const ref = sI[0], R = ref.A.P, kx = R.kx;
+    const xs = [], series = sI.map(() => []);
     for (let t = t0; t <= t1; t += 2000) {
       const ir = Math.min(R.n - 1, lowerBound(ref.track.t, t)); const W = ref.A.twd[ir] * Math.PI / 180;
       const up = (it) => { const i = Math.min(it.track.t.length - 1, lowerBound(it.track.t, t)); const x = (it.track.lon[i] - R.lon0) * kx, y = (it.track.lat[i] - R.lat0) * 111320; return x * Math.sin(W) + y * Math.cos(W); };
-      const u0 = up(ref); xs.push(t / 1000); items.forEach((it, k) => series[k].push(up(it) - u0));
+      const u0 = up(ref); xs.push(t / 1000); sI.forEach((it, k) => series[k].push(up(it) - u0));
     }
-    cmpCharts.push(charts.ladderChart($('#cmp-ladder'), xs, series, names, colors));
-    const run = () => renderSpeedTest(items, names, colors);
+    cmpCharts.push(charts.ladderChart($('#cmp-ladder'), xs, series, sN, sC));
+    const run = () => renderSpeedTest(sI, sN, sC);
     $('#st-a').onchange = run; $('#st-b').onchange = run; $('#st-dist').onchange = (e) => { state.stDist = +e.target.value || 400; run(); };
     run();
   }
@@ -1253,7 +1298,7 @@ function renderManCompare(items, names, colors, sync) {
   const groups = [{ name: lA, list: [mA] }, { name: lB, list: [mB] }];
   for (const [k, title, unit] of [['speed', 'Speed (kn)', ''], ['heel', 'Krängung (°, + = neue Leeseite)', '°'], ['vmg', 'VMG in Kursrichtung (kn)', '']]) mcCharts.push(charts.fingerprint($('#mc-fp-' + k), groups, k, { title, unit, colors: [cA, cB], medianOnly: true }));
   $('#mc-map').onclick = () => {
-    if (!cmpMap) return toast('Keine gemeinsame Karte (verschiedene Reviere)');
+    if (!cmpMap || farKm([items[mc.a], items[mc.b]]) > 20) return toast('Keine gemeinsame Karte (verschiedene Reviere)');
     const seg = (it, m, col) => { const s = it.A.P.s; return { A: it.A, colorKey: 'none', widthKey: 'none', fixedColor: col, baseWidth: 4, i0: lowerBound(s, m.s - 15), i1: Math.min(it.A.P.n - 1, lowerBound(s, m.s + 30)) }; };
     if (cmpX) { cmpX.highlight = true; cmpInfo('Manöver hervorgehoben – „Ganze Session“ zeigt wieder alle Tracks'); }
     cmpMap.show([seg(items[mc.a], mA, cA), seg(items[mc.b], mB, cB)], { fit: true });
@@ -1367,8 +1412,8 @@ function bind() {
     if (e.target.dataset.map) { setView('map'); selectManeuver(m); } else if (e.target.dataset.video) playManeuverVideo(m); else selectManeuver(m);
   };
   $('#hr-input').onchange = safe(async (e) => {
-    const files = [...e.target.files]; e.target.value = ''; const target = state.attachTarget; state.attachTarget = null;
-    const msgs = []; for (const f of files) { busy(true, `Lese ${f.name} …`); await nextFrame(); try { msgs.push(await attachFitness(f, target)); } catch (err) { msgs.push(`${f.name}: ${errText(err)}`); } state.sessions = await db.list(); }
+    const picked = [...e.target.files]; e.target.value = ''; const target = state.attachTarget; state.attachTarget = null;
+    const { files, msgs } = await expandZips(picked, target && state.sessions.find((s) => s.id === target)); for (const f of files) { busy(true, `Lese ${f.name} …`); await nextFrame(); try { msgs.push(await attachFitness(f, target)); } catch (err) { msgs.push(`${f.name}: ${errText(err)}`); } state.sessions = await db.list(); }
     busy(false); await refreshSessions(); toast(msgs.join(' · '), 7000); state.cache.clear();
     if (state.cur && (!target || state.cur.rec.id === target)) { state.cur = await loadSession(state.cur.rec.id); setView(state.view, false); }
   });
