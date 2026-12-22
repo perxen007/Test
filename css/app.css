@@ -406,3 +406,7 @@ body[data-view="home"] .home-btn { display: none !important; }
 .vmc-map { height: clamp(190px, 34vh, 380px); border-radius: 10px; }
 .vmc-params { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
 @media (max-width: 700px) { .vmc-row, .vmc-params { grid-template-columns: minmax(0, 1fr); } }
+
+.vmc-shift { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.vmc-shr { width: min(220px, 36vw); }
+.vmc-shv { font-variant-numeric: tabular-nums; min-width: 8.5em; font-size: 13px; }

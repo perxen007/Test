@@ -134,6 +134,7 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
 - Manöver im Video: Kennzahlen der laufenden Wende/Halse (−15 … +30 s) unter der Zeitleiste, mit passendem Manöver der weiteren Boote.
 - „⚖ Manöver-Vergleich“: zwei Manöver mit Video untereinander (Video + Track je Zeile), Kennzahlen links/rechts;
   beide Videos synchron, ausgerichtet auf „Bug durch den Wind“ (Regler −15 … +30 s, 0,25×/0,5×/1×).
+  Je Video eigener Versatz („Nur dieses Video“: ±0,1 s / ±1 s / Regler ±15 s), auf Wunsch dauerhaft als Video-Versatz speicherbar.
 - Videos liegen in IndexedDB (Store `videos`), nicht im Backup. Dasselbe Video (Name, Größe, Aufnahmezeit) wird nicht doppelt gespeichert.
 - Ist die Zeitzone im Video bekannt (iPhone), wird die Zeit nie verschoben; „Alle Videos“ nutzt nur plausible Korrekturen (`plausibleFixes`).
 

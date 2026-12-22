@@ -1813,7 +1813,7 @@ function playManeuverVideo(m) {
 }
 
 // ---------- Video: zwei Manöver nebeneinander (Video + Track + Kennzahlen) ----------
-const vmc = { open: false, slots: [null, null], r: -10, playing: false, raf: null, maps: [null, null], urls: [null, null] };
+const vmc = { open: false, slots: [null, null], r: -10, playing: false, raf: null, maps: [null, null], urls: [null, null], shift: [0, 0] };
 const vmcEl = (k) => $('#vmc-v' + k);
 // Manöver einer Session, zu denen es ein Video gibt: [{ m, v }]
 const mansWithVideo = (c) => c.A.maneuvers.map((m) => ({ m, v: (c.rec.videos || []).find((v) => videoCovers(v, m)) })).filter((x) => x.v);
@@ -1834,10 +1834,10 @@ async function openVideoCompare(seed) {
   }
   if (!s1) { const k = own.indexOf(s0), x = [...own.slice(k + 1), ...own.slice(0, k)].find((q) => q.m.type === s0.m.type && q !== s0) || own.find((q) => q !== s0); if (x) s1 = { c, ...x }; }
   if (!s1) return toast('Für einen Vergleich braucht es zwei Manöver mit Video – z. B. ein zweites Video oder ein zweites Boot mit Video');
-  vmc.slots = [{ c, ...s0 }, s1]; vmc.r = -10; vmc.open = true;
+  vmc.slots = [{ c, ...s0 }, s1]; vmc.r = -10; vmc.shift = [0, 0]; vmc.open = true;
   $('#view-video').classList.add('cmpmode'); $('#vmc').hidden = false;
   for (const k of [0, 1]) await vmcLoad(k);
-  vmcRender(); vmcSeek(-10);
+  vmcRender(); for (const k of [0, 1]) vmcSetShift(k, 0); vmcSeek(-10);
 }
 function closeVideoCompare() {
   vmcPause(); vmc.open = false;
@@ -1881,15 +1881,35 @@ function vmcShow(r, seekVideos) {
   vmc.r = r;
   $('#vmc-pos').value = r; $('#vmc-t').textContent = `${r < 0 ? '−' : '+'}${n1(Math.abs(r))} s`;
   vmc.slots.forEach((s, k) => {
-    const T = s.m.t + r * 1000, A = s.c.A, P = A.P, t = A.track.t, el = vmcEl(k);
+    const T = s.m.t + (r + vmc.shift[k]) * 1000, A = s.c.A, P = A.P, t = A.track.t, el = vmcEl(k);
     const sec = (T - vTime(s.v, 0)) / 1000, ok = sec >= 0 && sec <= (s.v.duration || el.duration || 0);
     $('#vmc-n' + k).hidden = ok;
     if (ok && el.readyState >= 1 && (seekVideos || Math.abs(el.currentTime - sec) > 0.35)) el.currentTime = sec;
     const i = Math.max(0, Math.min(P.n - 1, lowerBound(t, T)));
     vmc.maps[k]?.setCursor([{ lat: A.track.lat[i], lon: A.track.lon[i], hdg: P.hdg[i], color: k ? '#f97316' : '#ffffff' }]);
     const twa = A.twa[i];
-    $('#vmc-h' + k).innerHTML = `<b>${esc(s.c.rec.boat || s.c.rec.name)} · ${s.m.label}</b> <span style="opacity:.8">${r < 0 ? '−' : '+'}${n1(Math.abs(r))} s</span><br><span class="big">${n1(P.sog[i])}</span> kn · VMG ${n1(Math.abs(A.vmg[i]))}<br>${hasHeel(s.c) ? `Krängung ${n1(Math.abs(P.heel[i]), 0)}° · ` : ''}TWA ${n1(Math.abs(twa), 0)}°${A.bio.map((bb) => `<br>❤️ ${esc(bb.label)} ${n1(bb.hr[i], 0)}`).join('')}`;
+    $('#vmc-h' + k).innerHTML = `<b>${esc(s.c.rec.boat || s.c.rec.name)} · ${s.m.label}</b> <span style="opacity:.8">${r < 0 ? '−' : '+'}${n1(Math.abs(r))} s${vmc.shift[k] ? ` (Versatz ${vmc.shift[k] > 0 ? '+' : '−'}${n1(Math.abs(vmc.shift[k]))} s)` : ''}</span><br><span class="big">${n1(P.sog[i])}</span> kn · VMG ${n1(Math.abs(A.vmg[i]))}<br>${hasHeel(s.c) ? `Krängung ${n1(Math.abs(P.heel[i]), 0)}° · ` : ''}TWA ${n1(Math.abs(twa), 0)}°${A.bio.map((bb) => `<br>❤️ ${esc(bb.label)} ${n1(bb.hr[i], 0)}`).join('')}`;
   });
+}
+// ein einzelnes Video gegenüber dem anderen verschieben (das andere bleibt stehen)
+function vmcSetShift(k, v) {
+  vmcPause();
+  vmc.shift[k] = Math.round(Math.max(-15, Math.min(15, v)) * 10) / 10;
+  const sv = vmc.shift[k];
+  $('#vmc-shv' + k).textContent = `Versatz ${sv > 0 ? '+' : sv < 0 ? '−' : '±'}${n1(Math.abs(sv))} s`;
+  $(`[data-shr="${k}"]`).value = sv;
+  vmcShow(vmc.r, true);
+}
+// gefundenen Versatz dauerhaft als Video-Versatz speichern (korrigiert die Video-Uhr überall)
+async function vmcSaveShift(k) {
+  const s = vmc.slots[k], sh = vmc.shift[k]; if (!s || !sh) return toast('Kein Versatz eingestellt');
+  const off = Math.round(((s.v.offsetSec || 0) - sh) * 10) / 10;
+  const rec = await db.update(s.c.rec.id, (r) => ({ videos: (r.videos || []).map((x) => (x.id === s.v.id ? { ...x, offsetSec: off } : x)) }));
+  syncVideos(rec); s.c.rec.videos = rec.videos.map((x) => ({ ...x }));
+  s.v = s.c.rec.videos.find((x) => x.id === s.v.id) || { ...s.v, offsetSec: off };
+  await refreshSessions();
+  vmcSetShift(k, 0);
+  toast(`Video „${s.v.name}“: Versatz gespeichert (${off >= 0 ? '+' : '−'}${Math.abs(off) < 60 ? n1(Math.abs(off)) + ' s' : offText(Math.abs(off))})`);
 }
 function vmcSeek(r) { vmcPause(); vmcShow(Math.max(-15, Math.min(30, r)), true); }
 function vmcPlay() {
@@ -1922,14 +1942,21 @@ function bindVideoCompare() {
   let rz = 0; // Drehen / Fenstergröße: Karten neu einpassen
   window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (vmc.open) vmc.slots.forEach((s, k) => { const m = vmc.maps[k]; if (m && s?.range) { m.invalidate(); m.fitRange(s.c.A, ...s.range); } }); }, 250); });
   for (const k of [0, 1]) vmcEl(k).addEventListener('loadedmetadata', () => { if (vmc.open) vmcShow(vmc.r, true); });
+  $('#vmc').addEventListener('click', (e) => {
+    const row = e.target.closest('.vmc-shift'); if (!row) return; const k = +row.dataset.k;
+    const b = e.target.closest('[data-sh]'); if (b) return vmcSetShift(k, vmc.shift[k] + +b.dataset.sh);
+    if (e.target.closest('[data-sh0]')) return vmcSetShift(k, 0);
+    if (e.target.closest('[data-shsave]')) safe(vmcSaveShift)(k);
+  });
+  $('#vmc').addEventListener('input', (e) => { const k = e.target.dataset.shr; if (k != null) vmcSetShift(+k, +e.target.value); });
   $('#vmc').onchange = safe(async (e) => {
     const ks = e.target.dataset.vs, km = e.target.dataset.vm;
     if (ks != null) { const o = await cachedSession(e.target.value); const s = vmc.slots[+ks], list = mansWithVideo(o); if (!list.length) return toast('Diese Session hat kein Manöver mit Video');
       const x = list.filter((q) => q.m.type === s.m.type).sort((a, b) => Math.abs(a.m.t - s.m.t) - Math.abs(b.m.t - s.m.t))[0] || list[0];
-      vmc.slots[+ks] = { c: o, ...x }; vmcPause(); await vmcLoad(+ks); }
-    else if (km != null) { const s = vmc.slots[+km], x = mansWithVideo(s.c)[+e.target.value]; if (!x) return; vmc.slots[+km] = { c: s.c, ...x }; vmcPause(); await vmcLoad(+km); }
+      vmc.slots[+ks] = { c: o, ...x }; vmc.shift[+ks] = 0; vmcPause(); await vmcLoad(+ks); }
+    else if (km != null) { const s = vmc.slots[+km], x = mansWithVideo(s.c)[+e.target.value]; if (!x) return; vmc.slots[+km] = { c: s.c, ...x }; vmc.shift[+km] = 0; vmcPause(); await vmcLoad(+km); }
     else return;
-    vmcRender(); vmcSeek(vmc.r);
+    vmcRender(); for (const k of [0, 1]) vmcSetShift(k, vmc.shift[k]);
   });
   // Manöver-Leiste unter der Zeitleiste
   $('#video-man').onclick = (e) => {
