@@ -8,6 +8,7 @@ const norm360 = (a) => ((a % 360) + 360) % 360;
 export const DEFAULTS = {
   twdMode: 'auto',        // 'auto' (aus Kursen + Manövern kalibriert), 'manual', 'sensor' (Calypso)
   twd: null,              // manuelle Windrichtung (°)
+  hdgMode: 'auto',        // Bootsrichtung: 'auto' (Kompass, bei unplausiblem Kompass GPS-Kurs), 'compass', 'gps'
   twdFollow: true,        // manuell: Winddreher aus den Manövern nachführen (false = Richtung fest für die ganze Session)
   twdBase: null,          // gewählte Windachse für die Auto-Kalibrierung (z. B. Uhr-Daten ohne Krängung)
   tws: null,              // manuelle Windstärke (kn), nur Information/Vergleich
@@ -61,10 +62,31 @@ function prepare(tr, st) {
   }
   const dt = median(Array.from({ length: Math.min(n - 1, 500) }, (_, i) => s[i + 1] - s[i])) || 0.5;
   const half = Math.max(1, Math.round(1 / dt)); // ~2 s Fenster
-  const hdg = smoothAngles(tr.hdg, half);
+  let hdg = smoothAngles(tr.hdg, half);
   const cog = smoothAngles(tr.cog, half);
   const moving = new Uint8Array(n); for (let i = 0; i < n; i++) moving[i] = tr.sog[i] >= st.minSpeed ? 1 : 0;
-  return { n, t0, s, x, y, heel, hdg, cog, sog: tr.sog, moving, dt, lat0, lon0, kx };
+  // Kompass prüfen: bei Fahrt muss die Bootsrichtung dem GPS-Kurs folgen (Abdrift/Strom nur wenige Grad).
+  // Gestörter/unkalibrierter Kompass (Richtung „klebt“) → GPS-Kurs; schräg eingebauter Logger → fester Versatz wird abgezogen.
+  const chk = compassCheck(hdg, cog, tr.sog);
+  let hdgSource = 'Kompass', hdgOffset = 0;
+  const useGps = st.hdgMode === 'gps' || (st.hdgMode !== 'compass' && chk && !chk.ok);
+  if (useGps) { hdg = Float64Array.from(cog); hdgSource = st.hdgMode === 'gps' ? 'GPS-Kurs (von dir gewählt)' : 'GPS-Kurs (Kompass unplausibel)'; }
+  else if (st.hdgMode !== 'compass' && chk && Math.abs(chk.offset) > 20) {
+    hdgOffset = chk.offset; for (let i = 0; i < n; i++) hdg[i] = norm360(hdg[i] - hdgOffset);
+    hdgSource = `Kompass, um ${Math.round(hdgOffset)}° korrigiert`;
+  }
+  return { n, t0, s, x, y, heel, hdg, cog, sog: tr.sog, moving, dt, lat0, lon0, kx, hdgSource, hdgCheck: chk, hdgOffset };
+}
+// Übereinstimmung Kompass ↔ GPS-Kurs bei Fahrt (≥ 3 kn): R = 1 heißt „läuft perfekt mit“, Versatz = mittlere Abweichung
+function compassCheck(hdg, cog, sog) {
+  let sx = 0, sy = 0, c = 0; const ab = [];
+  for (let i = 0; i < hdg.length; i += 2) {
+    if (!(sog[i] >= 3) || !Number.isFinite(hdg[i]) || !Number.isFinite(cog[i])) continue;
+    const d = wrap(hdg[i] - cog[i]); sx += Math.sin(d * D2R); sy += Math.cos(d * D2R); c++; ab.push(Math.abs(d));
+  }
+  if (c < 120) return null;
+  const R = Math.hypot(sx, sy) / c, offset = Math.atan2(sx, sy) * R2D, medAbs = median(ab);
+  return { R, offset, medAbs, ok: R >= 0.8 && (medAbs < 35 || Math.abs(wrap(medAbs - Math.abs(offset))) < 15) };
 }
 
 // ---------- Wind ----------
@@ -481,6 +503,7 @@ export function analyze(track, settings = {}) {
     twd: twdMean, twdRange: [twdMin, twdMax], baseTWD, windSource, windSuggest, windwardHeel,
     tws: sensor ? mean(Array.from(sensor.tws)) : st.tws, hasWindSensor: !!sensor,
     heelOffsetSuggest, center: [P.lat0, P.lon0], hasHeel,
+    hdgSource: P.hdgSource, hdgCheck: P.hdgCheck, hdgOffset: P.hdgOffset,
     windAlternatives: axis ? axis.candidates.slice(1).map((c) => c.W) : [], windAmbiguous: axis ? axis.ambiguous : false,
   };
 

@@ -39,6 +39,7 @@ Es wird **kein Apple-Entwickler-Account** benötigt, und es gibt keinen Server: 
   - Aufklappbare Zeitleiste unter der Karte: einen Bereich aufziehen = eigener Abschnitt (z. B. selbst definierte Kreuz oder Downwind), kombinierbar mit den automatischen.
   - Streudiagramm Krängung ↔ Speed je Bug, Tabelle nach Kurs und Bugseite.
   - Vorschlag für den Krängungs-Nullpunkt, falls der Sensor schief montiert ist.
+  - Kompass-Prüfung: folgt die Bootsrichtung bei Fahrt nicht dem GPS-Kurs, wird automatisch der GPS-Kurs verwendet (wählbar: Automatisch / Kompass / GPS-Kurs).
 - **Garmin-Uhr / Brustgurt** (`.fit`, `.zip` aus Garmin Connect „Original exportieren“, `.tcx`, `.gpx`, Puls-CSV):
   - Wird beim Import **automatisch der zeitgleichen Session zugeordnet**; mehrere Personen pro Session möglich
     (z. B. Steuermann + Vorschoter). Name/Rolle, HFmax und Zeitversatz unter „Bearbeiten“.

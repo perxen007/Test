@@ -439,6 +439,12 @@ async function openSession(id, view = 'map') {
   try {
     state.cur = await loadSession(id); state.selMan = null; state.cursor = 0;
     localStore('last', id);
+    { // nach Verbesserungen der Auswertung: gespeicherte Kurzwerte (Session-Karte) aktualisieren
+      const A = state.cur.A, old = state.cur.rec.summary || {}, nu = summaryForStore(A);
+      if (old.nTacks !== nu.nTacks || old.nGybes !== nu.nGybes || Math.round(old.twd) !== Math.round(nu.twd)) {
+        state.cur.rec.summary = nu; db.update(id, { summary: nu }).then(() => refreshSessions()).catch((e) => console.warn(e));
+      }
+    }
     $('#current-label').textContent = `${state.cur.rec.name} · ${fmt.date(state.cur.A.summary.start)}`;
     updateTabs(); renderSessions();
     setView(state.simple && view === 'map' ? 'home' : view, true);
@@ -763,12 +769,19 @@ function renderWindPanel() {
     <div class="row">Wind aus <input type="number" id="twd-in" min="0" max="359" step="1" value="${Math.round(mode === 'manual' ? st.twd : S.twd) % 360}">° <button class="btn sm" id="twd-set">Manuell setzen</button></div>
     ${mode === 'manual' ? `<label class="row check-row"><input type="checkbox" id="twd-follow" ${st.twdFollow !== false ? 'checked' : ''}> Winddreher aus den Manövern nachführen</label>` : ''}
     <div class="row">Windstärke <input type="number" id="tws-in" min="0" max="50" step="0.5" value="${S.hasWindSensor && mode === 'sensor' ? n1(S.tws).replace(',', '.') : (st.tws ?? '')}" ${S.hasWindSensor && mode === 'sensor' ? 'disabled' : ''} placeholder="kn"> kn <span class="hint">${S.hasWindSensor ? 'vom Calypso' : 'manuell (für Vergleich & Archiv)'}</span></div>
+    <div class="row seg" id="hdg-mode" title="Woher die Bootsrichtung (Bug) kommt – wichtig für Wind, Wenden/Halsen und das Boot auf der Karte">
+      <span class="hint" style="margin-right:6px">Bootsrichtung</span>
+      ${[['auto', 'Automatisch'], ['compass', 'Kompass'], ['gps', 'GPS-Kurs']].map(([k, l]) => `<button data-h="${k}" class="${(st.hdgMode || 'auto') === k ? 'active' : ''}">${l}</button>`).join('')}
+    </div>
+    <div class="hint">Verwendet: ${esc(S.hdgSource || 'Kompass')}${S.hdgCheck ? ` · Kompass folgt dem GPS-Kurs zu ${Math.round(S.hdgCheck.R * 100)} %` : ''}</div>
+    ${S.hdgCheck && !S.hdgCheck.ok ? `<div class="wind-alt warn">⚠️ Der Kompass des Loggers passt nicht zum gefahrenen Kurs (typische Abweichung ${Math.round(S.hdgCheck.medAbs)}°) – vermutlich nicht kalibriert oder durch Metall/Magnet gestört. ${(st.hdgMode || 'auto') === 'compass' ? 'Wenden, Wind und Bootsausrichtung werden so falsch.' : 'Deshalb wird der GPS-Kurs als Bootsrichtung verwendet.'} Tipp: Atlas in der Vakaros-App neu kalibrieren.</div>` : ''}
     <div class="row">Krängungs-Nullpunkt <input type="number" id="heel-in" step="0.5" value="${st.heelOffset || 0}">°
       ${Number.isFinite(sug) && Math.abs(sug - (st.heelOffset || 0)) > 0.4 ? `<button class="btn sm" id="heel-sug">Vorschlag ${n1(sug)}° übernehmen</button>` : ''}</div>
     <div class="hint">Vorschlag = Mittel der Am-Wind-Krängung beider Bugs (Sensor schief montiert?)</div>
     <div class="row">Verlust-Fenster −<input type="number" id="lp-in" min="3" max="30" value="${st.lossPre}"> s … +<input type="number" id="lq-in" min="5" max="60" value="${st.lossPost}"> s</div>`;
   // schon aktiv → nichts tun; „Manuell“ nimmt den zuletzt von dir gesetzten Wert, sonst den aktuellen Mittelwert
   $('#wind-mode').onclick = (e) => { const m = e.target.dataset.m; if (!m || e.target.disabled || (m === mode && !(m === 'auto' && Number.isFinite(st.twdBase)))) return; setSettings(m === 'manual' ? { twdMode: 'manual', twd: Number.isFinite(st.twd) ? st.twd : Math.round(S.twd) % 360 } : { twdMode: m, ...(m === 'auto' ? { twdBase: null } : {}) }); };
+  $('#hdg-mode').onclick = (e) => { const h = e.target.dataset.h; if (!h || h === (st.hdgMode || 'auto')) return; setSettings({ hdgMode: h }); };
   $('#twd-set').onclick = () => { const v = $('#twd-in').value; if (v === '') return toast('Bitte eine Windrichtung eingeben (0–359°)'); setSettings({ twdMode: 'manual', twd: ((+v % 360) + 360) % 360 }); };
   const ws = $('#twd-sug'); if (ws) ws.onclick = () => setSettings({ twdMode: 'manual', twd: S.windSuggest });
   const tf = $('#twd-follow'); if (tf) tf.onchange = () => setSettings({ twdFollow: tf.checked });

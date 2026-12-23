@@ -338,6 +338,7 @@
         <li><b>Ohne Krängung</b> (nur Uhr-Daten) ist die Schätzung unsicherer. Die App bietet dann Alternativen zum Antippen an – wähle die, die zu deiner Erinnerung passt.</li>
         <li><b>Windstärke</b> – manuell eintragen, damit Sessions später vergleichbar sind.</li>
         <li><b>Krängungs-Nullpunkt</b> – gleicht einen schief montierten Atlas aus. Der Vorschlag ist das Mittel der Am-Wind-Krängung beider Bugs.</li>
+        <li><b>Bootsrichtung</b> – woher die Richtung des Bugs kommt. <b>Automatisch</b> prüft, ob der Kompass des Atlas bei Fahrt dem GPS-Kurs folgt. Tut er das nicht (Kompass nicht kalibriert oder durch Metall/Magnet gestört), wird der GPS-Kurs verwendet und ein Hinweis angezeigt; ein fester Versatz (Logger quer eingebaut) wird abgezogen. Mit <b>Kompass</b> bzw. <b>GPS-Kurs</b> lässt sich die Quelle fest wählen.</li>
         <li><b>Verlust-Fenster</b> – Zeitraum vor/nach dem Manöver, über den die verlorenen Meter berechnet werden (Standard −10 s … +20 s).</li>
       </ul>
 
@@ -435,6 +436,7 @@
         <li><b>Windrichtung offensichtlich falsch:</b> Unter Wind &amp; Kalibrierung eine Alternative wählen oder den Wind manuell eintragen.</li>
         <li><b>Keine Manöver erkannt:</b> Bei Uhr-Daten die Aufzeichnung auf „Jede Sekunde“ stellen.</li>
         <li><b>Krängung dauerhaft schief:</b> Vorschlag beim Krängungs-Nullpunkt übernehmen.</li>
+        <li><b>Keine oder kaum Wenden erkannt, Boot auf der Karte zeigt in falsche Richtung:</b> meist ein gestörter Kompass. Bei „Bootsrichtung“ steht dann ein Hinweis, und automatisch wird der GPS-Kurs genommen. Den Atlas danach in der Vakaros-App neu kalibrieren.</li>
         <li><b>Karte ohne Seekarte:</b> Die Kartenkacheln brauchen Internet; bereits angesehene Gebiete bleiben offline verfügbar.</li>
       </ul>
       <p class="muted small" style="margin-top:28px">Alle Daten bleiben lokal auf diesem Gerät. Kartendaten © OpenStreetMap-Mitwirkende.</p>
