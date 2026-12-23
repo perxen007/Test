@@ -1559,10 +1559,12 @@ function renderSpeedTest(items, names, colors) {
     <p class="muted small">Gewinn = wie viele Meter <b>${nB}</b> pro Minute gegenüber <b>${nA}</b> gutmacht – in Windrichtung (VMG), nach vorne (Speed) und quer zum Kurs nach Luv (Höhe). Positiv / grün = ${nB} besser. Gewertet werden nur Zeiten, in denen beide nah beieinander auf gleichem Kurs und Bug segeln, ohne Manöver.</p>
     <div class="st-legend"><span><i style="background:#22c55e"></i>Vorsprung ${nB} in Windrichtung</span><span><i style="background:${colors[ib]}"></i>vorne (+) / hinten (−)</span><span><i style="background:#a855f7"></i>Luv (+) / Lee (−)</span><span class="muted">Meter relativ zu ${nA}, nur in Test-Abschnitten</span></div>
     <div id="st-chart" class="ladder"></div>
+    <details class="st-segs" id="st-segs" ${localStore('stsegs') === '1' ? 'open' : ''}><summary>📋 Alle ${r.segments.length} Test-Abschnitte (Kurse) einzeln</summary>
     <div class="table-card" style="margin-top:8px"><table class="data compact" id="st-table"><thead><tr><th>Zeit</th><th>Dauer</th><th>Kurs</th><th>Abstand</th><th>Speed ${nA} | ${nB}</th><th>TWA</th><th>Krängung</th><th>VMG-Gewinn</th><th>vorne</th><th>Höhe</th></tr></thead><tbody>${
       r.segments.map((s, k) => `<tr data-s="${k}"><td>${fmt.time(s.t0).slice(0, 5)}</td><td>${Math.round(s.dur)} s</td><td><span class="pill ${s.course}">${courseName[s.course]}</span> ${s.side < 0 ? 'Stb' : 'Bb'}</td><td>${n1(s.dist, 0)} m</td>
         <td>${n1(s.sogA, 2)} | ${n1(s.sogB, 2)}</td><td>${n1(s.twaA, 0)}° | ${n1(s.twaB, 0)}°</td><td>${n1(s.heelA, 0)}° | ${n1(s.heelB, 0)}°</td><td>${g(s.gainVmg, '')}</td><td>${g(s.gainFwd, '')}</td><td>${g(s.gainHeight, '')}</td></tr>`).join('')}</tbody></table></div>
-    <p class="muted small">Zeile antippen = Abschnitt auf der Karte zeigen. Werte in m/min.</p>`;
+    <p class="muted small">Zeile antippen = Abschnitt auf der Karte zeigen. Werte in m/min.</p></details>`;
+  $('#st-segs').addEventListener('toggle', (e) => localStore('stsegs', e.target.open ? '1' : '0'));
   stChart = charts.ladderChart($('#st-chart'), r.xs, [r.vmg, r.fwd, r.hgt], [`${nB}: Vorsprung in Windrichtung`, 'vorne (+) / hinten (−)', 'Luv (+) / Lee (−)'], ['#22c55e', colors[ib], '#a855f7']);
   cmpCharts.push(stChart);
   const stSeg = (s) => [{ A: items[ia].A, colorKey: 'none', widthKey: 'none', fixedColor: colors[ia], baseWidth: 4, i0: s.iA[0], i1: s.iA[1] },

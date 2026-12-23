@@ -445,3 +445,11 @@ body[data-view="home"] .home-btn { display: none !important; }
 .smv { position: relative; background: #000; border-radius: 8px; overflow: hidden; aspect-ratio: 16 / 9; }
 .smv video { width: 100%; height: 100%; object-fit: contain; display: block; }
 @media (max-width: 800px) { .submap-body.with-vid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Speedtest: Abschnitte zum Ausklappen */
+.st-segs { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.st-segs > summary { cursor: pointer; padding: 10px 12px; font-weight: 600; list-style: none; user-select: none; min-height: 44px; display: flex; align-items: center; gap: 6px; }
+.st-segs > summary::-webkit-details-marker { display: none; }
+.st-segs > summary::before { content: '▸'; transition: transform .15s; display: inline-block; }
+.st-segs[open] > summary::before { transform: rotate(90deg); }
+.st-segs > .table-card, .st-segs > p { margin-left: 10px; margin-right: 10px; }
