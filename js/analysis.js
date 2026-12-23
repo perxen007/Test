@@ -20,6 +20,10 @@ export const DEFAULTS = {
   downwindMin: 115,       // |TWA| > 115° = Vorwind
 };
 
+// Fenster für verlorene Meter in den sinnvollen Grenzen halten; leer/0 = Standardwert
+const LOSS_LIMITS = { lossPre: [3, 30], lossPost: [5, 60] };
+export const lossWindow = (key, v) => (v > 0 ? Math.max(LOSS_LIMITS[key][0], Math.min(LOSS_LIMITS[key][1], +v)) : DEFAULTS[key]);
+
 // ---------- Hilfsfunktionen ----------
 function circMean(arr, w) {
   if (!arr.length) return NaN; // sonst käme „0° = Nord“ heraus
@@ -394,6 +398,7 @@ function chooseAxisWithoutHeel(P, base, st) {
 // ---------- Hauptfunktion ----------
 export function analyze(track, settings = {}) {
   const st = { ...DEFAULTS, ...settings };
+  for (const k of ['lossPre', 'lossPost']) st[k] = lossWindow(k, st[k]);
   const P = prepare(track, st);
   const sensor = windFromSensor(track, P);
   let baseTWD = estimateTWDFromHeadings(P);

@@ -5,6 +5,10 @@ import { helpers, wrap } from './analysis.js';
 
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const axis = (extra = {}) => ({ stroke: css('--muted'), grid: { stroke: css('--grid'), width: 1 }, ticks: { stroke: css('--grid'), width: 1 }, font: '11px system-ui', ...extra });
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+// größter/kleinster Wert ohne Math.max(...liste): die Zahl der Argumente ist begrenzt (Safari 65536), lange Sessions haben mehr Punkte
+const maxOf = (a, start = -Infinity) => { let m = start; for (const v of a) if (v > m) m = v; return m; };
+const minOf = (a, start = Infinity) => { let m = start; for (const v of a) if (v < m) m = v; return m; };
 export const C = { speed: '#3b82f6', vmg: '#a855f7', heel: '#eab308', twd: '#14b8a6', target: '#22c55e', hr: '#f43f5e' };
 
 function sizeOf(el) { const r = el.getBoundingClientRect(); return { width: Math.max(200, r.width), height: Math.max(120, r.height) }; }
@@ -127,7 +131,7 @@ export function timeline(el, A, { onCursor, onRange, onTap, showTwd = true, simp
           for (const o of L.members) if (o !== u) o.setCursor({ left: o.valToPos(x, 'x'), top: 20 });
           L.busy = false; if (L.onTime) L.onTime(x, u);
         }
-        const i = u.cursor.idx; if (i != null && onCursor) onCursor(Math.min(P.n - 1, i * step));
+        const i = u.cursor.idx; if (i != null && onCursor && !u._prog && u.cursor.left <= u.over.clientWidth) onCursor(Math.min(P.n - 1, i * step));
       }],
       setScale: [(u, key) => {
         if (key !== 'x') return;
@@ -164,7 +168,10 @@ export function linkTimelines(list, onTime = null) {
   for (const u of L.members) u._link = L;
   return L;
 }
-export function setTimelineCursor(u, idx) { if (!u) return; const i = Math.round(idx / u._step); const x = u.data[0][i]; if (x == null) return; u.setCursor({ left: u.valToPos(x, 'x'), top: 20 }); }
+export function setTimelineCursor(u, idx) { if (!u) return; const i = Math.round(idx / u._step); const x = u.data[0][i]; if (x == null) return;
+  // von der App gesetzt: nicht zurückmelden – liegt die Stelle außerhalb des gezoomten Bereichs, käme sonst eine falsche zurück
+  u._prog = true; try { u.setCursor({ left: u.valToPos(x, 'x'), top: 20 }); } finally { u._prog = false; }
+}
 
 // ---------- Pulsverlauf aller Personen (Speed als Hintergrund) ----------
 export function hrTimeline(el, A) {
@@ -193,8 +200,8 @@ export function bioScatter(canvas, A, { x = 'heel' } = {}) {
   const m = { l: 48, r: 12, t: 24, b: 30 };
   const sets = A.bio.map((b) => ({ color: b.color, pts: b.pts.filter((p) => x !== 'heel' || Math.abs(p[3]) < A.settings.upwindMax).map((p) => [x === 'heel' ? Math.abs(p[0]) : x === 'speed' ? p[2] : Math.abs(p[3]), p[1]]) }));
   const all = sets.flatMap((s) => s.pts); if (!all.length) return;
-  const xmax = x === 'heel' ? 40 : x === 'twa' ? 180 : Math.ceil(Math.max(...all.map((p) => p[0])));
-  const ys = all.map((p) => p[1]), y0 = Math.floor(Math.min(...ys) / 10) * 10, y1 = Math.ceil(Math.max(...ys) / 10) * 10;
+  const xmax = x === 'heel' ? 40 : x === 'twa' ? 180 : Math.ceil(maxOf(all.map((p) => p[0])));
+  const ys = all.map((p) => p[1]), y0 = Math.floor(minOf(ys) / 10) * 10, y1 = Math.ceil(maxOf(ys) / 10) * 10;
   const X = (v) => m.l + v / xmax * (W - m.l - m.r), Y = (v) => H - m.b - (v - y0) / (y1 - y0 || 1) * (H - m.t - m.b);
   ctx.strokeStyle = css('--grid'); ctx.fillStyle = css('--muted'); ctx.font = '11px system-ui';
   const xs = x === 'heel' ? 5 : x === 'twa' ? 30 : 1, unit = x === 'speed' ? ' kn' : '°';
@@ -241,7 +248,7 @@ export function polar(canvas, A, { colorBy = 'heel', polar: PL = null } = {}) {
   const dpr = window.devicePixelRatio || 1, r0 = canvas.getBoundingClientRect();
   const W = r0.width, H = r0.height; canvas.width = W * dpr; canvas.height = H * dpr;
   const ctx = canvas.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-  const pts = A.polar.pts, maxV = Math.ceil(Math.max(4, ...pts.map((p) => p[1])) );
+  const pts = A.polar.pts, maxV = Math.ceil(maxOf(pts.map((p) => p[1]), 4));
   const cx = W / 2, cy = H * 0.5, R = Math.min(W / 2 - 20, H / 2 - 20);
   const pos = (twa, v) => { const a = twa * Math.PI / 180; return [cx + Math.sin(a) * v / maxV * R, cy - Math.cos(a) * v / maxV * R]; };
   ctx.strokeStyle = css('--grid'); ctx.fillStyle = css('--muted'); ctx.font = '11px system-ui'; ctx.lineWidth = 1;
@@ -282,7 +289,7 @@ export function heelScatter(canvas, A, { y = 'speed', course = 'up', mask = null
     if (course === 'up' ? at > A.settings.upwindMax : at < A.settings.downwindMin) continue;
     pts.push([P.heel[i], y === 'speed' ? P.sog[i] : Math.abs(A.vmg[i]), A.twa[i] < 0]);
   }
-  const ymax = Math.ceil(Math.max(2, ...pts.map((p) => p[1])));
+  const ymax = Math.ceil(maxOf(pts.map((p) => p[1]), 2));
   const X = (h) => m.l + (h + 40) / 80 * (W - m.l - m.r), Y = (v) => H - m.b - v / ymax * (H - m.t - m.b);
   ctx.strokeStyle = css('--grid'); ctx.fillStyle = css('--muted'); ctx.font = '11px system-ui';
   for (let h = -40; h <= 40; h += 10) { ctx.beginPath(); ctx.moveTo(X(h), m.t); ctx.lineTo(X(h), H - m.b); ctx.stroke(); ctx.fillText(h + '°', X(h) - 9, H - 12); }
@@ -315,7 +322,7 @@ export function stripPlot(values, colors, names, unit, { lowerIsBetter = true } 
     const md = helpers.median(vals);
     const dots = vals.filter(Number.isFinite).map((v) => `<circle cx="${X(v)}%" cy="12" r="4" fill="${colors[k]}" fill-opacity=".55"/>`).join('');
     const medLine = Number.isFinite(md) ? `<line x1="${X(md)}%" x2="${X(md)}%" y1="2" y2="22" stroke="var(--fg)" stroke-width="3"/>` : '';
-    return `<div class="strip-row"><span class="strip-name" style="color:${colors[k]}">${names[k]}</span><svg class="strip-svg">${dots}${medLine}</svg><span class="strip-med">${Number.isFinite(md) ? md.toFixed(1).replace('.', ',') : '–'} ${unit}</span></div>`;
+    return `<div class="strip-row"><span class="strip-name" style="color:${colors[k]}">${esc(names[k])}</span><svg class="strip-svg">${dots}${medLine}</svg><span class="strip-med">${Number.isFinite(md) ? md.toFixed(1).replace('.', ',') : '–'} ${unit}</span></div>`;
   }).join('');
   return `<div class="strip">${rows}<div class="strip-axis"><span>${lo.toFixed(0)} ${unit}</span><span>${lowerIsBetter ? '← besser' : 'besser →'}</span><span>${hi.toFixed(0)} ${unit}</span></div></div>`;
 }

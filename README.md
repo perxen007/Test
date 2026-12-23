@@ -6,7 +6,7 @@ Es wird **kein Apple-Entwickler-Account** benötigt, und es gibt keinen Server: 
 
 ## Funktionen
 
-- **Import**: `.vkx` (Originaldatei vom Atlas, Format v1.4) und `.csv` (Export aus Vakaros Connect).
+- **Import**: `.vkx` (Originaldatei vom Atlas, Format v1.4) und `.csv` (Export aus Vakaros Connect, auch mit Semikolon/Dezimalkomma aus Excel). Einzelne GPS-Sprünge, falsche Datumsangaben und Speed-Spitzen werden beim Auswerten ignoriert.
   Mac: per Drag & Drop oder Dateiauswahl. iPad: über die Dateien-App bzw. iCloud Drive.
 - **Archiv**: Sessions werden lokal gespeichert (IndexedDB, mit Originaldatei) und lassen sich mit Name, Boot, Revier,
   Tags und Notizen versehen. Ein **Backup** sichert alles als JSON-Datei; auf iPad/Mac über das Teilen-Menü direkt in die Dateien-App (iCloud Drive) oder per AirDrop aufs andere Gerät.

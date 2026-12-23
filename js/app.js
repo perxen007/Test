@@ -1,6 +1,6 @@
 // Vakaros Analyse – App-Steuerung (Ansichten, Import, Sessions, Synchronisation Karte ↔ Zeitstrahl)
 import { parseFile } from './parsers.js';
-import { analyze, fmt, wrap, lowerBound, helpers, DEFAULTS, sections, subsetStats } from './analysis.js';
+import { analyze, fmt, wrap, lowerBound, helpers, DEFAULTS, lossWindow, sections, subsetStats } from './analysis.js';
 import { db, exportBackup, importBackup } from './db.js';
 import { MapView, METRICS, GRADIENT_CSS, BOAT_COLORS, rangeOf } from './map.js';
 import * as charts from './charts.js';
@@ -13,6 +13,8 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const n1 = (v, d = 1) => fmt.n(v, d);
+// Zahl mit Vorzeichen: „+3“, „-2“, „0“
+const signed = (v, d = 0) => { if (!Number.isFinite(v)) return '–'; const r = +v.toFixed(d) || 0; return (r > 0 ? '+' : '') + n1(r, d); };
 
 const state = {
   view: 'sessions', sessions: [], cur: null, // cur: { rec, track, A }
@@ -137,9 +139,25 @@ async function expandZips(files, target = null) {
   return { files: out, msgs };
 }
 
+// Ist genau diese Datei schon importiert (auch unter anderem Namen)? Rückgabe: vorhandene Session.
+// Verglichen wird der Inhalt: gleiche Start-/Endzeiten allein genügen nicht (z. B. auf dieselbe Wettfahrt zugeschnittene Exporte mehrerer Boote)
+async function findImported(rec) {
+  const same = (a, b) => {
+    if (typeof a === 'string' || typeof b === 'string') return a === b;
+    if (a?.byteLength !== b?.byteLength) return false;
+    const x = new Uint8Array(a), y = new Uint8Array(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false; return true;
+  };
+  for (const s of state.sessions) {
+    if (s.fileType !== rec.fileType || (s.start !== rec.start && s.fileName !== rec.fileName)) continue;
+    if (s.fileName === rec.fileName && s.start === rec.start) return s;
+    const old = await db.get(s.id); if (old && same(old.raw, rec.raw)) return old;
+  }
+  return null;
+}
+
 async function importFiles(picked) {
   const { files, msgs: zipMsgs } = await expandZips(picked);
-  const fit = [], vak = [], mergedMsgs = [], newRecs = []; let mergedInto = null;
+  const fit = [], vak = [], vakMsgs = [], mergedMsgs = [], newRecs = []; let mergedInto = null;
   for (const f of files) ((FITNESS_RE.test(f.name) || await isHrCsv(f)) ? fit : vak).push(f);
   let ok = 0;
   for (const f of vak) {
@@ -158,10 +176,11 @@ async function importFiles(picked) {
         warning: track.meta.warning || null,
       };
       // Duplikat?
-      if ([...state.sessions, ...newRecs].some((s) => s.fileName === f.name && s.start === rec.start)) { toast(`${f.name} ist bereits importiert`); continue; }
-      await db.put(rec); ok++; newRecs.push(rec);
-      if (track.meta.warning) toast(track.meta.warning, 6000);
-    } catch (e) { console.error(e); toast(`Fehler bei ${f.name}: ${errText(e)}`, 6000); }
+      const dup = await findImported(rec);
+      if (dup) { vakMsgs.push(`${f.name} ist bereits importiert${dup.fileName === f.name ? '' : ` („${dup.name}“)`}`); continue; }
+      await db.put(rec); ok++; newRecs.push(rec); state.sessions = await db.list(); // nächste Datei muss diese schon kennen
+      if (track.meta.warning) vakMsgs.push(track.meta.warning);
+    } catch (e) { console.error(e); vakMsgs.push(`Fehler bei ${f.name}: ${errText(e)}`); }
   }
   if (vak.length) await refreshSessions();
   // bereits importierte Uhr-Sessions (Garmin mit GPS) den neuen Booten zuordnen – bei zeitgleichen Booten per GPS-Abstand
@@ -186,7 +205,7 @@ async function importFiles(picked) {
     }
     await refreshSessions();
   }
-  const msgs = [...zipMsgs, ...mergedMsgs];
+  const msgs = [...(newRecs.length && (vakMsgs.length || zipMsgs.length || mergedMsgs.length || fit.length) ? [`${newRecs.length} Datei(en) importiert`] : []), ...vakMsgs, ...zipMsgs, ...mergedMsgs];
   for (const f of fit) { busy(true, `Lese ${f.name} …`); await nextFrame(); try { msgs.push(await attachFitness(f, null)); ok++; } catch (e) { console.error(e); msgs.push(`${f.name}: ${errText(e)}`); } state.sessions = await db.list(); /* nächste Uhr muss diese schon kennen (Dubletten, gleiche Crew) */ }
   busy(false);
   await refreshSessions();
@@ -349,7 +368,7 @@ async function mergeWatchSession(watchId, targetId) {
     const notes = w.notes?.trim() ? [t.notes, `(aus „${w.name}“) ${w.notes}`].filter(Boolean).join('\n\n') : t.notes;
     return { extras, notes, spot: t.spot || w.spot || '', tags: [...new Set([...(t.tags || []), ...(w.tags || []).filter((x) => x !== 'Uhr')])], videos: [...(t.videos || []), ...(w.videos || [])] };
   });
-  await db.remove(watchId); state.compare.delete(watchId); state.cache.delete(watchId); state.cache.delete(targetId);
+  await db.remove(watchId); state.cache.delete(watchId); state.cache.delete(targetId);
   if (state.cur?.rec.id === watchId || state.cur?.rec.id === targetId) { state.cur = null; $('#current-label').textContent = ''; updateTabs(); }
   return `❤️ ${f.device} → „${rec.name}“ zusammengeführt`;
 }
@@ -405,7 +424,14 @@ async function attachFitness(file, targetId) {
 
 const importSafe = safe((files) => importFiles(files));
 
-async function refreshSessions() { state.sessions = await db.list(); renderSessions(); renderComparePick(); }
+const saveCompare = () => localStore('compare', JSON.stringify([...state.compare]));
+async function refreshSessions() {
+  state.sessions = await db.list();
+  // gelöschte Sessions aus der Vergleichs-Auswahl nehmen (sonst verschieben sich die Bootsfarben)
+  const gone = [...state.compare].filter((id) => !state.sessions.some((s) => s.id === id));
+  if (gone.length) { gone.forEach((id) => state.compare.delete(id)); saveCompare(); }
+  renderSessions(); renderComparePick();
+}
 
 async function openSession(id, view = 'map') {
   if (!id) return;
@@ -527,7 +553,7 @@ function homeGo(go) {
   if (go === 'compare-ov' && state.cur) { // zeitgleiche Boote automatisch anhaken
     const ids = overlapping(state.cur), cur = state.cur.rec.id;
     if (!state.compare.has(cur) || ![...state.compare].some((id) => id !== cur && ids.includes(id))) {
-      state.compare = new Set([cur, ...ids.filter((id) => id !== cur)]); localStore('compare', JSON.stringify([...state.compare])); renderSessions(); renderComparePick();
+      state.compare = new Set([cur, ...ids.filter((id) => id !== cur)]); saveCompare(); renderSessions(); renderComparePick();
     }
     go = 'compare';
   }
@@ -543,11 +569,11 @@ function renderSessions() {
   el.innerHTML = list.map((s) => {
     const S = s.summary || {};
     const poly = (s.thumb || []).map((p) => p.join(',')).join(' ');
-    return `<div class="s-card ${state.cur?.rec.id === s.id ? 'current' : ''}" data-id="${s.id}">
+    return `<div class="s-card ${state.cur?.rec.id === s.id ? 'current' : ''}" data-id="${esc(s.id)}">
       <svg class="s-thumb" viewBox="0 0 100 100"><polyline points="${poly}"/></svg>
       <div class="s-body">
         <div class="s-title">${esc(s.name)}</div>
-        <div class="s-meta">${fmt.date(s.start)} · ${new Date(s.start).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ${esc(s.boat || '–')}${s.spot ? ' · ' + esc(s.spot) : ''} · ${s.fileType.toUpperCase()}</div>
+        <div class="s-meta">${fmt.date(s.start)} · ${new Date(s.start).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ${esc(s.boat || '–')}${s.spot ? ' · ' + esc(s.spot) : ''} · ${esc(String(s.fileType || '').toUpperCase())}</div>
         <div class="s-stats"><span><b>${fmt.dur(S.duration || 0)}</b></span><span>${n1((S.distance || 0) / 1852, 1)} sm</span><span>Ø <b class="c-speed">${n1(S.avgSpeed, 1)}</b> kn</span><span>max ${n1(S.maxSpeed)} kn</span><span>VMG↑ <b class="c-vmg">${n1(S.vmgUp, 2)}</b></span><span><span class="c-tack">●</span> ${S.nTacks ?? '–'} <span class="c-gybe">●</span> ${S.nGybes ?? '–'}</span><span>Wind ${n1(S.twd, 0)}°${Number.isFinite(S.tws) ? ' / ' + n1(S.tws, 0) + ' kn' : ''}${S.hasWindSensor ? ' 🌬️' : ''}</span></div>
         <div>${(s.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}${(s.extras || []).map((e) => `<span class="tag hr-tag" title="${esc(e.device)}">❤️ ${esc(e.label)}${e.hasStrap ? ' · Gurt' : ''}</span>`).join('')}</div>
         <div class="s-actions">
@@ -564,12 +590,12 @@ function renderSessions() {
 async function sessionAction(id, act, target) {
   if (act === 'open') return openSession(id);
   if (act === 'hr') { state.attachTarget = id; return $('#hr-input').click(); }
-  if (act === 'cmp') { target.checked ? state.compare.add(id) : state.compare.delete(id); localStore('compare', JSON.stringify([...state.compare])); renderComparePick(); return; }
+  if (act === 'cmp') { target.checked ? state.compare.add(id) : state.compare.delete(id); saveCompare(); renderComparePick(); return; }
   if (act === 'del') {
     const s = state.sessions.find((x) => x.id === id);
     if (!confirm(`Session „${s?.name}“ wirklich löschen? Die Originaldatei wird aus der App entfernt.`)) return;
     for (const v of s?.videos || []) db.removeVideo(v.id).catch(() => {});
-    await db.remove(id); state.compare.delete(id);
+    await db.remove(id);
     if (state.cur?.rec.id === id) { state.cur = null; $('#current-label').textContent = ''; updateTabs(); }
     return refreshSessions();
   }
@@ -684,7 +710,7 @@ function renderAnalysis(fresh) {
     kpi('Verlust je Halse', n1(S.gybeLoss), 'm', 'c-gybe', 'Median · negativ = besser als Ø', true),
     ...(hasHeel(c) ? [kpi('Max. Krängung', n1(Math.abs(S.maxHeel)), '°', 'c-heel', '', true),
       kpi('Überschießen Wende', n1(S.tackOvershoot), '°', 'c-heel', 'Krängungsspitze − stabil', true)] : []),
-    ...A.bio.map((b) => kpi(`❤️ Ø Puls · ${esc(b.label)}`, n1(b.avg, 0), 'bpm', 'c-hr', `max ${n1(b.max, 0)} · am Wind ${n1(b.course.up_all?.hr, 0)} · Wende +${n1(b.tackDhr, 0)}`)),
+    ...A.bio.map((b) => kpi(`❤️ Ø Puls · ${esc(b.label)}`, n1(b.avg, 0), 'bpm', 'c-hr', `max ${n1(b.max, 0)} · am Wind ${n1(b.course.up_all?.hr, 0)} · Wende ${signed(b.tackDhr)}`)),
   ].join('');
   if (c.track.meta?.warning) $('#kpis').insertAdjacentHTML('beforeend', `<div class="kpi" style="grid-column:1/-1"><div class="k-sub">⌚ ${esc(c.track.meta.warning)}</div></div>`);
   if (!hasHeel(c) && state.width === 'heel') state.width = 'none';
@@ -750,8 +776,8 @@ function renderWindPanel() {
   $('#tws-in').onchange = (e) => setSettings({ tws: e.target.value === '' ? null : +e.target.value });
   $('#heel-in').onchange = (e) => setSettings({ heelOffset: +e.target.value || 0 });
   const hs = $('#heel-sug'); if (hs) hs.onclick = () => setSettings({ heelOffset: Math.round(sug * 2) / 2 });
-  $('#lp-in').onchange = (e) => setSettings({ lossPre: +e.target.value });
-  $('#lq-in').onchange = (e) => setSettings({ lossPost: +e.target.value });
+  $('#lp-in').onchange = (e) => setSettings({ lossPre: lossWindow('lossPre', +e.target.value) });
+  $('#lq-in').onchange = (e) => setSettings({ lossPost: lossWindow('lossPost', +e.target.value) });
 }
 
 function renderManList() {
@@ -801,14 +827,17 @@ function startPlay({ from = null, until = null, factor = null } = {}) {
   stopPlay();
   const A = state.cur?.A; if (!A) return;
   playOpt = { until: until ?? A.P.n - 1, factor };
-  if (from != null) setCursor(from, 'play');
+  const atEnd = from == null && A.P.s[playOpt.until] - A.P.s[state.cursor] < 1; // steht am Ende → von vorn
+  if (atEnd && !state.sync) charts.setTimelineRange(tl, null, null, tl?._shade); // evtl. auf das Ende gezoomt
+  if (from != null || atEnd) setCursor(from ?? 0, 'play');
   $('#play-btn').textContent = '⏸';
   let last = performance.now(), tPlay = A.P.s[state.cursor]; // eigene Abspieluhr (Sekunden), unabhängig von der Datenrate
   const tick = (now) => {
     const f = playOpt?.factor || +$('#play-speed').value, dt = Math.max(0, Math.min(0.25, (now - last) / 1000)); last = now;
     tPlay += dt * f;
     let i = lowerBound(A.P.s, tPlay); if (i > 0 && A.P.s[i] > tPlay) i--;
-    if (i >= (playOpt?.until ?? A.P.n - 1)) return stopPlay();
+    const until = playOpt?.until ?? A.P.n - 1;
+    if (i >= until) { setCursor(until, 'play'); return stopPlay(); }
     if (i !== state.cursor) setCursor(i, 'play');
     playH = requestAnimationFrame(tick);
   };
@@ -841,7 +870,7 @@ function renderManeuvers() {
     kpi('90 % Speed nach', n1(med('t90')), 's'),
     kpi('Krängungsspitze', n1(med('heelPeak'), 0), '°', 'c-heel', `Überschießen ${n1(med('overshoot'), 0)}°`),
     kpi('Drehdauer', n1(med('turnTime')), 's'),
-    A.bio.length ? kpi(`❤️ Puls-Anstieg · ${esc(A.bio[0].label)}`, '+' + n1(med('dHr'), 0), 'bpm', 'c-hr', `Spitze ${n1(med('hrPeak'), 0)} bpm`) : '',
+    A.bio.length ? kpi(`❤️ Puls-Anstieg · ${esc(A.bio[0].label)}`, signed(med('dHr')), 'bpm', 'c-hr', `Spitze ${n1(med('hrPeak'), 0)} bpm`) : '',
     best.length ? kpi('Bestes', fmt.time(best[0].t).slice(0, 5), '', 'c-good', `${n1(best[0].metersLost)} m`) : '',
     best.length > 1 ? kpi('Schlechtestes', fmt.time(best[best.length - 1].t).slice(0, 5), '', 'c-bad', `${n1(best[best.length - 1].metersLost)} m`) : '',
   ].join('');
@@ -860,7 +889,7 @@ function renderManeuvers() {
     ['metersLostPolar', 'vs. Ziel', (m) => n1(m.metersLostPolar)], ['metersLostLocal', 'vs. vorher/nachher', (m) => n1(m.metersLostLocal)],
     ['heelPeak', 'Kräng.-Spitze', (m) => n1(m.heelPeak, 0) + '°'], ['overshoot', 'Überschießen', (m) => n1(m.overshoot, 0) + '°'],
     ['heelPost', 'Kräng. danach', (m) => n1(m.heelPost, 0) + '°'], ['turnTime', 'Drehdauer', (m) => n1(m.turnTime) + ' s'],
-    ...(A.bio.length ? [['dHr', '❤️ Anstieg', (m) => '+' + n1(m.dHr, 0)], ['hrPeak', '❤️ Spitze', (m) => n1(m.hrPeak, 0)]] : []),
+    ...(A.bio.length ? [['dHr', '❤️ Anstieg', (m) => signed(m.dHr)], ['hrPeak', '❤️ Spitze', (m) => n1(m.hrPeak, 0)]] : []),
   ];
   const sk = state.manSort || 't', dir = state.manSortDir || 1;
   const sorted = [...list].sort((a, b) => { const x = a[sk], y = b[sk]; return (typeof x === 'string' ? x.localeCompare(y) : (Number.isFinite(x) ? x : 1e9) - (Number.isFinite(y) ? y : 1e9)) * dir; });
@@ -994,10 +1023,10 @@ function renderFitness() {
         ${kpi('HFmax', b.hfmax, 'bpm', '', b.hfmaxEstimated ? 'aus Daten geschätzt – unter „Bearbeiten“ setzen' : 'eingetragen')}
         ${kpi('Am Wind', n1(b.course.up_all?.hr, 0), 'bpm', 'c-hr', `Stb ${n1(b.course.up_stb?.hr, 0)} · Bb ${n1(b.course.up_bb?.hr, 0)}`)}
         ${kpi('Vorwind', n1(b.course.down_all?.hr, 0), 'bpm', 'c-hr', `Stb ${n1(b.course.down_stb?.hr, 0)} · Bb ${n1(b.course.down_bb?.hr, 0)}`)}
-        ${kpi('Anstieg je Wende', '+' + n1(b.tackDhr, 0), 'bpm', 'c-tack', `je Halse +${n1(b.gybeDhr, 0)} bpm`)}
+        ${kpi('Anstieg je Wende', signed(b.tackDhr), 'bpm', 'c-tack', `je Halse ${signed(b.gybeDhr)} bpm`)}
         ${kpi('≥ 80 % HFmax', n1(b.highShare * 100, 0), '%', '', 'Anteil Zone 4–5')}
         ${kpi('TRIMP', n1(b.trimp, 0), '', '', `${n1(b.trimpPerHour, 0)} pro Stunde (Edwards)`)}
-        ${kpi('Ermüdung am Wind', (b.drift > 0 ? '+' : '') + n1(b.drift, 0), 'bpm', '', 'letztes vs. erstes Drittel')}
+        ${kpi('Ermüdung am Wind', signed(b.drift), 'bpm', '', 'letztes vs. erstes Drittel')}
         ${b.rmssd ? kpi('HRV (RMSSD)', n1(b.rmssd, 0), 'ms', '', 'aus RR-Intervallen des Gurts') : ''}
       </div>${zoneBar(b)}</div>`).join('');
   const legRows = A.legs.map((l, k) => `<tr data-i="${l.i0}"><td>${k + 1}</td><td><span class="pill ${l.course}">${courseName[l.course]}</span></td><td>${sideName[l.side]}</td><td>${Math.round(l.dur)} s</td><td class="c-speed">${n1(l.speed)}</td><td class="c-vmg">${l.course === 'reach' ? '–' : n1(l.vmg, 2)}</td>${hasHeel(c) ? `<td>${n1(l.heel, 0)}°</td>` : ''}${bio.map((b) => `<td style="color:${b.color}">${n1(b.legs[k], 0)}</td>`).join('')}</tr>`).join('');
@@ -1037,7 +1066,7 @@ async function removeExtra(extraId) {
 function renderComparePick() {
   const el = $('#compare-pick'); if (!el) return;
   const ids = [...state.compare];
-  el.innerHTML = state.sessions.length ? state.sessions.map((s) => { const k = ids.indexOf(s.id); return `<label><input type="checkbox" data-id="${s.id}" ${k >= 0 ? 'checked' : ''}>${k >= 0 ? `<span class="swatch" style="background:${BOAT_COLORS[k % BOAT_COLORS.length]}"></span>` : ''}${esc(s.boat && state.sessions.filter((o) => o.boat === s.boat).length < 2 ? s.boat : s.name)} <span class="muted small">${fmt.date(s.start)}</span></label>`; }).join('') : '<span class="muted">Erst Sessions importieren.</span>';
+  el.innerHTML = state.sessions.length ? state.sessions.map((s) => { const k = ids.indexOf(s.id); return `<label><input type="checkbox" data-id="${esc(s.id)}" ${k >= 0 ? 'checked' : ''}>${k >= 0 ? `<span class="swatch" style="background:${BOAT_COLORS[k % BOAT_COLORS.length]}"></span>` : ''}${esc(s.boat && state.sessions.filter((o) => o.boat === s.boat).length < 2 ? s.boat : s.name)} <span class="muted small">${fmt.date(s.start)}</span></label>`; }).join('') : '<span class="muted">Erst Sessions importieren.</span>';
 }
 
 let cmpMap = null, cmpCharts = [];
@@ -1434,7 +1463,7 @@ function bind() {
     renderPolar();
   };
   $('#scatter-seg').onclick = (e) => { if (e.target.dataset.c) { state.scatterCourse = e.target.dataset.c; renderPolar(); } };
-  $('#compare-pick').onchange = (e) => { const id = e.target.dataset.id; if (!id) return; e.target.checked ? state.compare.add(id) : state.compare.delete(id); localStore('compare', JSON.stringify([...state.compare])); renderSessions(); renderCompare(); };
+  $('#compare-pick').onchange = (e) => { const id = e.target.dataset.id; if (!id) return; e.target.checked ? state.compare.add(id) : state.compare.delete(id); saveCompare(); renderSessions(); renderCompare(); };
   $('#theme-btn').onclick = () => { const r = document.documentElement; const t = r.dataset.theme === 'light' ? 'dark' : 'light'; r.dataset.theme = t; localStore('theme', t); setView(state.view, false); };
   window.addEventListener('resize', () => { if (state.view === 'polar') renderPolar(); });
 }
@@ -1500,7 +1529,7 @@ async function addVideos(files, all = false) {
       if (dup) {
         const v = dup.videos.find((x) => sameVideo(x, f, m.start)), missing = !(await db.hasVideo(v.id));
         if (missing) await storeVideo(dup.id, { ...v }, f);
-        done.push({ id: v.id, sid: dup.id }); msgs.push(`🎬 ${f.name}: ${missing ? 'Datei nachgetragen' : 'schon vorhanden'} („${dup.boat || dup.name}“)`); continue;
+        done.push({ id: v.id, sid: dup.id }); msgs.push(`🎬 ${f.name}: ${missing ? 'Datei nachgetragen' : 'schon vorhanden'} („${boatName(dup)}“)`); continue;
       }
       const duration = m.duration || await probeDuration(f);
       // Ziel-Session: die aktuelle oder (bei „Alle Videos“) die, deren Zeitraum die Aufnahme am besten abdeckt
@@ -1513,14 +1542,14 @@ async function addVideos(files, all = false) {
         }
         if (!hits.length) { skipped.push(`${f.name} (${m.start ? fmt.date(m.start) + ' ' + fmt.time(m.start + (plausibleFixes(m)[0] || 0) * 1000).slice(0, 5) : 'ohne Zeit'})`); continue; }
         const top = hits.filter((h) => h.ov >= hits[0].ov * 0.95), pick = top.find((h) => h.s.id === c?.rec.id) || top[0];
-        sid = pick.s.id; S = pick.s.summary; fix = pick.fx; also = top.filter((h) => h !== pick).map((h) => h.s.boat || h.s.name);
+        sid = pick.s.id; S = pick.s.summary; fix = pick.fx; also = top.filter((h) => h !== pick).map((h) => boatName(h.s));
       }
       const v = { id: newId(), name: f.name, size: f.size, type: f.type, start: m.start, duration, offsetSec: fix, source: m.source, make: m.make, stored: true, added: Date.now() };
       busy(true, `Speichere ${f.name} (${Math.round(f.size / 1048576)} MB) …`); await nextFrame();
       const rec = await storeVideo(sid, v, f);
       done.push({ id: v.id, sid });
       const ov = overlap(vTime(v, 0), vTime(v, duration || 1), S.start, S.end);
-      msgs.push(`🎬 ${f.name}${all ? ` → ${rec.boat || rec.name}` : ''}: ${ov > 0 ? `${fmt.time(vTime(v, 0)).slice(0, 5)}–${fmt.time(vTime(v, duration)).slice(0, 5)}` : 'liegt außerhalb der Session – bitte „Synchronisieren“'}${fix ? ` (Kamera-Uhr um ${offText(fix)} korrigiert)` : ''}${also.length ? ` – zeitgleich auch ${also.join(', ')}: falls falsch, dort hinzufügen` : ''}${v.stored ? '' : ' – Speicher voll, Video nur bis zum Schließen verfügbar'}`);
+      msgs.push(`🎬 ${f.name}${all ? ` → ${boatName(rec)}` : ''}: ${ov > 0 ? `${fmt.time(vTime(v, 0)).slice(0, 5)}–${fmt.time(vTime(v, duration)).slice(0, 5)}` : 'liegt außerhalb der Session – bitte „Synchronisieren“'}${fix ? ` (Kamera-Uhr um ${offText(fix)} korrigiert)` : ''}${also.length ? ` – zeitgleich auch ${also.join(', ')}: falls falsch, dort hinzufügen` : ''}${v.stored ? '' : ' – Speicher voll, Video nur bis zum Schließen verfügbar'}`);
     } catch (e) { console.error(e); msgs.push(`${f.name}: ${errText(e)}`); }
     state.sessions = await db.list();
   }
@@ -1580,7 +1609,8 @@ async function renderVideo() {
   $$('#video-win-seg button').forEach((b) => b.classList.toggle('active', (b.dataset.s === '1') === state.vWin));
   renderVideoBoats();
   vManKey = null; if (!vids.length) $('#video-man').hidden = true;
-  if (vmc.open && !vids.length) closeVideoCompare();
+  // Vergleich gehört zur Session, in der er geöffnet wurde: nach Sessionwechsel, neuer Auswertung oder Löschen schließen
+  if (vmc.open && (!vids.length || vmc.forA !== A || !vmc.slots.every((s) => state.sessions.some((x) => x.id === s.c.rec.id)))) closeVideoCompare(false);
   if (state.vWin) setTimeout(videoSyncFromMap, 300);
   if (!vids.length) { vCur = null; if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; } return; }
   const v = vids.find((x) => x.id === state.videoId) || vids[0];
@@ -1655,7 +1685,7 @@ function setVideoWin(on) {
 }
 
 function onVideoTime() {
-  const v = vCur, c = state.cur, el = vEl(); if (!v || !c || !vMap) return;
+  const v = vCur, c = state.cur, el = vEl(); if (!v || !c || !vMap || vBase?.A !== c.A) return; // Session gewechselt, Karte noch nicht neu gezeichnet
   const T = vTime(v, el.currentTime || 0), t = c.A.track.t, A = c.A, P = A.P;
   const hud = $('#video-hud');
   if (T < t[0] || T > t[t.length - 1]) { videoTrackUntil(T < t[0] ? 0 : P.n - 1, true); hud.innerHTML = `<b>${fmt.time(T)}</b><br><span style="opacity:.8">außerhalb der Session</span>`; return; }
@@ -1686,12 +1716,22 @@ function videoHover(T) {
 
 // ---------- Video: Kennzahlen des Manövers, das gerade im Video läuft ----------
 let vManKey = null;
+const VM_LEAD = 8000; // ◀ ▶ springen 8 s vor das Manöver
 const VM_PRE = 15000, VM_POST = 30000; // Manöver gilt von −15 s bis +30 s um „Bug durch den Wind“
 function maneuverAt(A, T) {
   let best = null, bd = Infinity;
   for (const m of A.maneuvers) { const d = T - m.t; if (d >= -VM_PRE && d <= VM_POST && Math.abs(d) < bd) { bd = Math.abs(d); best = m; } }
   return best;
 }
+// Mit ◀ ▶ angesprungenes Manöver gilt, bis es im Video vorbei ist – sonst gewänne bei zwei rasch aufeinanderfolgenden immer das andere
+let vManSel = null;
+function currentMan(A, T) {
+  const m = vManSel;
+  if (m && A.maneuvers.includes(m) && T >= m.t - VM_LEAD - 500 && T <= m.t) return m;
+  vManSel = null;
+  return maneuverAt(A, T);
+}
+function seekToMan(m) { vManSel = m; vEl().currentTime = Math.max(0, (m.t - VM_LEAD - vTime(vCur, 0)) / 1000); }
 const videoCovers = (v, m) => v && v.duration && m.t >= vTime(v, 0) && m.t <= vTime(v, v.duration);
 // passendes Manöver eines anderen Boots: gleicher Typ, zeitlich am nächsten (max. 60 s)
 function pairManeuver(A, m, maxMs = 60000) { let best = null, bd = maxMs; for (const x of A.maneuvers) { const d = Math.abs(x.t - m.t); if (x.type === m.type && d < bd) { bd = d; best = x; } } return best; }
@@ -1705,7 +1745,7 @@ function manCard(m, name, color, other = null) {
 }
 function updateVideoMan(T, force = false) {
   const c = state.cur, box = $('#video-man'); if (!c || !box) return;
-  const v = vCur, m = maneuverAt(c.A, T);
+  const v = vCur, m = currentMan(c.A, T);
   const inVid = c.A.maneuvers.filter((x) => videoCovers(v, x));
   const next = !m && inVid.find((x) => x.t > T);
   const key = `${c.rec.id}|${v?.id}|${m ? m.t : 'n' + (next ? next.t : '')}|${vOth.map((o) => o.c.rec.id).join(',')}`;
@@ -1714,7 +1754,7 @@ function updateVideoMan(T, force = false) {
   if (box.hidden) return;
   const nav = `<span class="vm-nav"><button class="btn sm" data-vmn="-1" title="Vorheriges Manöver im Video">◀</button><button class="btn sm" data-vmn="1" title="Nächstes Manöver im Video">▶</button></span>`;
   if (!m) { box.innerHTML = `<div class="vm-bar"><span class="muted small">Gerade kein Manöver im Video${next ? ` – nächstes: <b>${next.label} ${fmt.time(next.t)}</b>` : ''}</span>${nav}</div>`; return; }
-  const own = c.rec.boat || c.rec.name, others = vOth.map((o) => ({ o, x: pairManeuver(o.c.A, m) })).filter((p) => p.x);
+  const own = boatName(c.rec), others = vOth.map((o) => ({ o, x: pairManeuver(o.c.A, m) })).filter((p) => p.x);
   box.innerHTML = `<div class="vm-bar"><span class="muted small">Manöver im Video (−15 … +30 s)</span>${nav}
       <button class="btn sm" data-vmplay title="Video 8 s vor dem Manöver starten">▶ Ab −8 s abspielen</button>
       <button class="btn sm primary" data-vmcmp title="Dieses Manöver mit einem anderen Manöver mit Video nebeneinander vergleichen">⚖ Mit anderem Manöver vergleichen</button></div>
@@ -1749,10 +1789,10 @@ async function renderVideoBoats() {
   const ids = [...state.vOthers].filter((id) => cand.some((s) => s.id === id));
   const color = (k) => BOAT_COLORS[(k + 1) % BOAT_COLORS.length];
   const el = $('#video-boats'); el.hidden = !cand.length;
-  el.innerHTML = cand.length ? '<span class="muted small">Weitere Boote:</span>' + cand.map((s) => { const k = ids.indexOf(s.id); return `<label class="btn sm"><input type="checkbox" data-vb="${esc(s.id)}" ${k >= 0 ? 'checked' : ''}>${k >= 0 ? `<span class="swatch" style="background:${color(k)}"></span>` : ''}${esc(s.boat || s.name)}</label>`; }).join('') : '';
+  el.innerHTML = cand.length ? '<span class="muted small">Weitere Boote:</span>' + cand.map((s) => { const k = ids.indexOf(s.id); return `<label class="btn sm"><input type="checkbox" data-vb="${esc(s.id)}" ${k >= 0 ? 'checked' : ''}>${k >= 0 ? `<span class="swatch" style="background:${color(k)}"></span>` : ''}${esc(boatName(s))}</label>`; }).join('') : '';
   const list = [];
   for (const [k, id] of ids.entries()) {
-    try { const o = await cachedSession(id); list.push({ c: o, name: o.rec.boat || o.rec.name, color: color(k) }); } catch (e) { toast(e.message); }
+    try { const o = await cachedSession(id); list.push({ c: o, name: boatName(o.rec), color: color(k) }); } catch (e) { toast(e.message); }
   }
   if (run !== vBoatsRun || state.cur !== c) return; // inzwischen neu ausgelöst
   for (const o of list) o.base = { A: o.c.A, colorKey: 'none', widthKey: 'none', fixedColor: o.color, shade: { range: rangeOf(o.c.A, 'speed') }, baseWidth: 3 };
@@ -1808,47 +1848,54 @@ function applyPendingSeek() {
 }
 function playManeuverVideo(m) {
   const v = videoCovering(m.t); if (!v) return toast('Kein Video zu diesem Manöver');
-  state.videoId = v.id; vPending = m.t - 8000;
+  if (vmc.open) closeVideoCompare(false); // sonst liefe das Video unsichtbar hinter dem Vergleich
+  state.videoId = v.id; vPending = m.t - VM_LEAD; vManSel = m;
   setView('video');
 }
 
 // ---------- Video: zwei Manöver nebeneinander (Video + Track + Kennzahlen) ----------
-const vmc = { open: false, slots: [null, null], r: -10, playing: false, raf: null, maps: [null, null], urls: [null, null], shift: [0, 0] };
+const vmc = { open: false, slots: [null, null], r: -10, playing: false, raf: null, maps: [null, null], urls: [null, null], shift: [0, 0], forA: null };
 const vmcEl = (k) => $('#vmc-v' + k);
 // Manöver einer Session, zu denen es ein Video gibt: [{ m, v }]
 const mansWithVideo = (c) => c.A.maneuvers.map((m) => ({ m, v: (c.rec.videos || []).find((v) => videoCovers(v, m)) })).filter((x) => x.v);
+const vmcSession = async (id) => (state.cur?.rec.id === id ? state.cur : cachedSession(id));
 async function openVideoCompare(seed) {
   const c = state.cur; if (!c) return;
   const own = mansWithVideo(c);
-  const m0 = seed || maneuverAt(c.A, vCur ? vTime(vCur, vEl().currentTime || 0) : 0) || own[0]?.m;
+  const m0 = seed || currentMan(c.A, vCur ? vTime(vCur, vEl().currentTime || 0) : 0) || own[0]?.m;
   const s0 = own.find((x) => x.m === m0) || own[0];
   if (!s0) return toast('In dieser Session gibt es kein Manöver mit Video');
   pauseVideo();
   // zweites Manöver: zeitgleiches Boot mit Video (gleicher Typ, am nächsten) – sonst nächstes gleiches Manöver dieser Session
-  let s1 = null;
+  // nur Sessions laden, die um diese Zeit ein Video haben – jede muss komplett ausgewertet werden
+  let s1 = null; const near = (v) => v.duration && s0.m.t > vTime(v, 0) - 120000 && s0.m.t < vTime(v, v.duration) + 120000;
+  busy(true, 'Lade Vergleich …'); await nextFrame();
   for (const s of state.sessions) {
-    if (s.id === c.rec.id || !(s.videos || []).length) continue;
+    if (s.id === c.rec.id || !(s.videos || []).some(near)) continue;
     const o = await cachedSession(s.id).catch(() => null); if (!o) continue;
     const x = mansWithVideo(o).filter((q) => q.m.type === s0.m.type).sort((a, b) => Math.abs(a.m.t - s0.m.t) - Math.abs(b.m.t - s0.m.t))[0];
     if (x && Math.abs(x.m.t - s0.m.t) < 120000 && (!s1 || Math.abs(x.m.t - s0.m.t) < Math.abs(s1.m.t - s0.m.t))) s1 = { c: o, ...x };
   }
+  busy(false);
+  if (state.cur !== c || state.view !== 'video') return;
   if (!s1) { const k = own.indexOf(s0), x = [...own.slice(k + 1), ...own.slice(0, k)].find((q) => q.m.type === s0.m.type && q !== s0) || own.find((q) => q !== s0); if (x) s1 = { c, ...x }; }
   if (!s1) return toast('Für einen Vergleich braucht es zwei Manöver mit Video – z. B. ein zweites Video oder ein zweites Boot mit Video');
-  vmc.slots = [{ c, ...s0 }, s1]; vmc.r = -10; vmc.shift = [0, 0]; vmc.open = true;
+  vmc.slots = [{ c, ...s0 }, s1]; vmc.r = -10; vmc.shift = [0, 0]; vmc.open = true; vmc.forA = c.A;
   $('#view-video').classList.add('cmpmode'); $('#vmc').hidden = false;
   for (const k of [0, 1]) await vmcLoad(k);
   vmcRender(); for (const k of [0, 1]) vmcSetShift(k, 0); vmcSeek(-10);
 }
-function closeVideoCompare() {
+function closeVideoCompare(refresh = true) {
   vmcPause(); vmc.open = false;
   for (const k of [0, 1]) { const el = vmcEl(k); el.removeAttribute('src'); el.load(); if (vmc.urls[k]) { URL.revokeObjectURL(vmc.urls[k]); vmc.urls[k] = null; } }
   $('#view-video').classList.remove('cmpmode'); $('#vmc').hidden = true;
-  vMap?.invalidate(); onVideoTime();
+  vMap?.invalidate(); if (refresh) onVideoTime();
 }
 async function vmcLoad(k) {
   const s = vmc.slots[k], el = vmcEl(k);
   let blob = videoMem.get(s.v.id);
   if (!blob && s.v.stored !== false) { try { blob = (await db.getVideo(s.v.id))?.blob; } catch (e) { console.warn(e); } }
+  if (!vmc.open || vmc.slots[k] !== s) return; // inzwischen geschlossen oder anders gewählt
   if (vmc.urls[k]) { URL.revokeObjectURL(vmc.urls[k]); vmc.urls[k] = null; }
   if (!blob) { el.removeAttribute('src'); el.load(); toast(`Video „${s.v.name}“ ist auf diesem Gerät nicht gespeichert`); }
   else { vmc.urls[k] = URL.createObjectURL(blob); el.src = vmc.urls[k]; el.playbackRate = +$('#vmc-rate').value || 1; }
@@ -1872,9 +1919,9 @@ function vmcRender() {
       <span class="muted small">${esc(s.v.name)}</span>`;
   }
   const [a, b] = vmc.slots;
-  const head = (s, k) => `${esc(s.c.rec.boat || s.c.rec.name)}`;
-  $('#vmc-p0').innerHTML = manCard(a.m, head(a, 0), colors[0], b.m);
-  $('#vmc-p1').innerHTML = manCard(b.m, head(b, 1), colors[1], a.m);
+  const head = (s) => boatName(s.c.rec); // maskiert wird in manCard
+  $('#vmc-p0').innerHTML = manCard(a.m, head(a), colors[0], b.m);
+  $('#vmc-p1').innerHTML = manCard(b.m, head(b), colors[1], a.m);
 }
 // Zeit r (s relativ zum Manöver) → beide Videos, Karten, Einblendungen
 function vmcShow(r, seekVideos) {
@@ -1888,7 +1935,7 @@ function vmcShow(r, seekVideos) {
     const i = Math.max(0, Math.min(P.n - 1, lowerBound(t, T)));
     vmc.maps[k]?.setCursor([{ lat: A.track.lat[i], lon: A.track.lon[i], hdg: P.hdg[i], color: k ? '#f97316' : '#ffffff' }]);
     const twa = A.twa[i];
-    $('#vmc-h' + k).innerHTML = `<b>${esc(s.c.rec.boat || s.c.rec.name)} · ${s.m.label}</b> <span style="opacity:.8">${r < 0 ? '−' : '+'}${n1(Math.abs(r))} s${vmc.shift[k] ? ` (Versatz ${vmc.shift[k] > 0 ? '+' : '−'}${n1(Math.abs(vmc.shift[k]))} s)` : ''}</span><br><span class="big">${n1(P.sog[i])}</span> kn · VMG ${n1(Math.abs(A.vmg[i]))}<br>${hasHeel(s.c) ? `Krängung ${n1(Math.abs(P.heel[i]), 0)}° · ` : ''}TWA ${n1(Math.abs(twa), 0)}°${A.bio.map((bb) => `<br>❤️ ${esc(bb.label)} ${n1(bb.hr[i], 0)}`).join('')}`;
+    $('#vmc-h' + k).innerHTML = `<b>${esc(boatName(s.c.rec))} · ${s.m.label}</b> <span style="opacity:.8">${r < 0 ? '−' : '+'}${n1(Math.abs(r))} s${vmc.shift[k] ? ` (Versatz ${vmc.shift[k] > 0 ? '+' : '−'}${n1(Math.abs(vmc.shift[k]))} s)` : ''}</span><br><span class="big">${n1(P.sog[i])}</span> kn · VMG ${n1(Math.abs(A.vmg[i]))}<br>${hasHeel(s.c) ? `Krängung ${n1(Math.abs(P.heel[i]), 0)}° · ` : ''}TWA ${n1(Math.abs(twa), 0)}°${A.bio.map((bb) => `<br>❤️ ${esc(bb.label)} ${n1(bb.hr[i], 0)}`).join('')}`;
   });
 }
 // ein einzelnes Video gegenüber dem anderen verschieben (das andere bleibt stehen)
@@ -1905,9 +1952,15 @@ async function vmcSaveShift(k) {
   const s = vmc.slots[k], sh = vmc.shift[k]; if (!s || !sh) return toast('Kein Versatz eingestellt');
   const off = Math.round(((s.v.offsetSec || 0) - sh) * 10) / 10;
   const rec = await db.update(s.c.rec.id, (r) => ({ videos: (r.videos || []).map((x) => (x.id === s.v.id ? { ...x, offsetSec: off } : x)) }));
-  syncVideos(rec); s.c.rec.videos = rec.videos.map((x) => ({ ...x }));
-  s.v = s.c.rec.videos.find((x) => x.id === s.v.id) || { ...s.v, offsetSec: off };
+  if (!rec) return toast('Session nicht gefunden – Versatz nicht gespeichert');
+  syncVideos(rec);
+  // Zeigen beide Seiten Manöver aus demselben Video, gilt der neue Versatz für beide. Eine dort schon eingestellte
+  // Verschiebung bleibt im Bild erhalten; ohne eigene Verschiebung übernimmt die andere Seite die Korrektur.
+  const o = vmc.slots[1 - k], both = o?.v.id === s.v.id;
+  for (const x of vmc.slots) if (x?.c.rec.id === rec.id) { x.c.rec.videos = rec.videos.map((y) => ({ ...y })); x.v = x.c.rec.videos.find((y) => y.id === x.v.id) || x.v; }
+  if (vCur) vCur = state.cur?.rec.videos?.find((x) => x.id === vCur.id) || vCur;
   await refreshSessions();
+  if (both && vmc.shift[1 - k]) vmcSetShift(1 - k, vmc.shift[1 - k] - sh);
   vmcSetShift(k, 0);
   toast(`Video „${s.v.name}“: Versatz gespeichert (${off >= 0 ? '+' : '−'}${Math.abs(off) < 60 ? n1(Math.abs(off)) + ' s' : offText(Math.abs(off))})`);
 }
@@ -1951,7 +2004,12 @@ function bindVideoCompare() {
   $('#vmc').addEventListener('input', (e) => { const k = e.target.dataset.shr; if (k != null) vmcSetShift(+k, +e.target.value); });
   $('#vmc').onchange = safe(async (e) => {
     const ks = e.target.dataset.vs, km = e.target.dataset.vm;
-    if (ks != null) { const o = await cachedSession(e.target.value); const s = vmc.slots[+ks], list = mansWithVideo(o); if (!list.length) return toast('Diese Session hat kein Manöver mit Video');
+    if (ks != null) {
+      const s = vmc.slots[+ks]; let list = [], o;
+      busy(true); await nextFrame();
+      try { o = await vmcSession(e.target.value); list = mansWithVideo(o); }
+      finally { busy(false); if (!list.length) vmcRender(); } // Auswahl wieder auf die gezeigte Session stellen
+      if (!list.length) return toast('Diese Session hat kein Manöver mit Video');
       const x = list.filter((q) => q.m.type === s.m.type).sort((a, b) => Math.abs(a.m.t - s.m.t) - Math.abs(b.m.t - s.m.t))[0] || list[0];
       vmc.slots[+ks] = { c: o, ...x }; vmc.shift[+ks] = 0; vmcPause(); await vmcLoad(+ks); }
     else if (km != null) { const s = vmc.slots[+km], x = mansWithVideo(s.c)[+e.target.value]; if (!x) return; vmc.slots[+km] = { c: s.c, ...x }; vmc.shift[+km] = 0; vmcPause(); await vmcLoad(+km); }
@@ -1963,11 +2021,11 @@ function bindVideoCompare() {
     const box = $('#video-man'), c = state.cur, v = vCur; if (!c || !v) return;
     const T = vTime(v, vEl().currentTime || 0);
     const nb = e.target.closest('[data-vmn]');
-    if (nb) { const inVid = c.A.maneuvers.filter((x) => videoCovers(v, x)), cur = maneuverAt(c.A, T), d = +nb.dataset.vmn;
+    if (nb) { const inVid = c.A.maneuvers.filter((x) => videoCovers(v, x)), cur = currentMan(c.A, T), d = +nb.dataset.vmn;
       const tgt = d > 0 ? inVid.find((x) => x.t > (cur ? cur.t : T)) : [...inVid].reverse().find((x) => x.t < (cur ? cur.t : T));
       if (!tgt) return toast(d > 0 ? 'Kein weiteres Manöver in diesem Video' : 'Kein früheres Manöver in diesem Video');
-      vEl().currentTime = Math.max(0, (tgt.t - 8000 - vTime(v, 0)) / 1000); return onVideoTime(); }
-    if (e.target.closest('[data-vmplay]') && box._m) { vEl().currentTime = Math.max(0, (box._m.t - 8000 - vTime(v, 0)) / 1000); vEl().play().catch(() => {}); return; }
+      seekToMan(tgt); return onVideoTime(); }
+    if (e.target.closest('[data-vmplay]') && box._m) { seekToMan(box._m); vEl().play().catch(() => {}); return; }
     if (e.target.closest('[data-vmcmp]') && box._m) safe(openVideoCompare)(box._m);
   };
 }

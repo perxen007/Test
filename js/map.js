@@ -129,9 +129,10 @@ export class MapView {
   }
 
   // Zeitfenster [i0, i1]: dieser Abschnitt kräftig, der Rest des Tracks blass (null = alles normal)
-  setWindow(w) { this.window = w; this._drawTracks(); }
+  // Das Fenster gilt nur für den Track, für den es gesetzt wurde – nach dem Öffnen einer anderen Session passt es nicht mehr
+  setWindow(w) { this.window = w; this.windowA = this.tracks?.[0]?.A; this._drawTracks(); }
   _drawTracks() {
-    const ts = this.tracks || [], w = this.window;
+    const ts = this.tracks || [], w = ts[0]?.A === this.windowA ? this.window : null;
     this.track.setTracks(w && ts.length === 1 ? [{ ...ts[0], alpha: 0.18 }, { ...ts[0], i0: w[0], i1: w[1] }] : ts);
   }
   // nur die Track-Linien neu setzen (schnell, Marker bleiben) – z. B. beim Video-Abspielen

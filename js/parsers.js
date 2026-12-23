@@ -75,7 +75,9 @@ export function parseVKX(buffer) {
 export function parseCSV(text) {
   const lines = text.split(/\r?\n/).filter((l) => l.trim().length);
   if (!lines.length) throw new Error('Leere Datei');
-  const head = lines[0].split(/[,;]/).map((h) => h.trim().toLowerCase());
+  // Trennzeichen aus der Kopfzeile: „;“ (deutsches Excel), Tabulator oder Komma
+  const h0 = lines[0].replace(/^\ufeff/, ''), sep = h0.includes(';') ? ';' : h0.includes('\t') ? '\t' : ',';
+  const head = splitLine(h0, sep).map((h) => h.toLowerCase());
   const col = (...names) => { for (const nm of names) { const k = head.indexOf(nm); if (k >= 0) return k; } return -1; };
   const c = {
     t: col('timestamp', 'time', 'utc'), lat: col('latitude', 'lat'), lon: col('longitude', 'lon', 'lng'),
@@ -84,33 +86,93 @@ export function parseCSV(text) {
     awa: col('awa', 'wind_angle', 'apparent_wind_angle'), aws: col('aws_kts', 'aws', 'wind_speed'),
   };
   if (c.t < 0 || c.lat < 0 || c.lon < 0) throw new Error('CSV-Spalten timestamp/latitude/longitude fehlen');
-  const sep = lines[0].includes(';') && !lines[0].includes(',') ? ';' : ',';
   const rec = { t: [], lat: [], lon: [], sog: [], cog: [], hdg: [], heel: [], trim: [] };
   const wind = { t: [], awa: [], aws: [] };
   for (let k = 1; k < lines.length; k++) {
-    const f = lines[k].split(sep);
+    const f = splitLine(lines[k], sep), val = (j) => (j >= 0 ? toNum(f[j]) : NaN);
     const t = parseTime(f[c.t]);
-    const lat = +f[c.lat], lon = +f[c.lon];
+    const lat = val(c.lat), lon = val(c.lon);
     if (!isFinite(t) || !isFinite(lat) || !isFinite(lon) || (lat === 0 && lon === 0)) continue;
     rec.t.push(t); rec.lat.push(lat); rec.lon.push(lon);
-    rec.sog.push(c.sog >= 0 ? +f[c.sog] : NaN);
-    rec.cog.push(c.cog >= 0 ? +f[c.cog] : NaN);
-    rec.hdg.push(c.hdg >= 0 ? +f[c.hdg] : NaN);
-    rec.heel.push(c.heel >= 0 ? +f[c.heel] : 0);
-    rec.trim.push(c.trim >= 0 ? +f[c.trim] : 0);
-    if (c.awa >= 0 && c.aws >= 0 && f[c.awa] !== '' && isFinite(+f[c.awa])) {
-      wind.t.push(t); wind.awa.push(+f[c.awa]); wind.aws.push(+f[c.aws]);
-    }
+    rec.sog.push(val(c.sog)); rec.cog.push(val(c.cog)); rec.hdg.push(val(c.hdg));
+    rec.heel.push(val(c.heel)); rec.trim.push(val(c.trim));
+    const awa = val(c.awa), aws = val(c.aws);
+    if (isFinite(awa) && isFinite(aws)) { wind.t.push(t); wind.awa.push(awa); wind.aws.push(aws); }
   }
   return finish(rec, wind.t.length ? wind : null, null, [], { format: 'csv' }, null);
 }
 
-// ISO-Zeit mit "+0100" (ohne Doppelpunkt) parst Safari nicht – normalisieren.
+// Zeile zerlegen; Werte dürfen in Anführungszeichen stehen
+function splitLine(line, sep) {
+  if (!line.includes('"')) return line.split(sep).map((x) => x.trim());
+  const out = []; let cur = '', q = false;
+  for (const ch of line) { if (ch === '"') q = !q; else if (ch === sep && !q) { out.push(cur.trim()); cur = ''; } else cur += ch; }
+  out.push(cur.trim()); return out;
+}
+// Zahl aus der CSV: leer = kein Wert (nicht 0), Dezimalkomma erlaubt
+function toNum(s) {
+  if (s == null || s === '') return NaN;
+  return +(/^[+-]?\d*,\d+$/.test(s) ? s.replace(',', '.') : s);
+}
+
+// ISO-Zeit mit "+0100" (ohne Doppelpunkt) parst Safari nicht – normalisieren. Reine Zahlen = Unix-Zeit in s oder ms.
 function parseTime(s) {
   if (!s) return NaN;
-  s = s.trim().replace(' ', 'T').replace(/([+-]\d\d)(\d\d)$/, '$1:$2');
-  const v = Date.parse(s);
-  return isFinite(v) ? v : (isFinite(+s) ? +s : NaN);
+  const num = toNum(s);
+  if (isFinite(num)) return num < 1e11 ? num * 1000 : num;
+  const de = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})[ T]+(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,3}))?)?$/); // von Excel umgeschrieben: Ortszeit
+  if (de) return new Date(+de[3], de[2] - 1, +de[1], +de[4], +de[5], +(de[6] || 0), +(de[7] || '0').padEnd(3, '0')).getTime();
+  return Date.parse(s.replace(' ', 'T').replace(/([+-]\d\d)(\d\d)$/, '$1:$2'));
+}
+
+// ---------- Ausreißer ----------
+const MAX_MS = 40; // m/s (~78 kn): schneller „bewegt“ sich nur ein GPS-Fehler
+// Messpunkte, die nicht stimmen können (t aufsteigend). Rückgabe: Indizes der brauchbaren Punkte.
+//  • Zeit: einzelne Punkte mit völlig falschem Datum (GPS-Uhr beim Einschalten noch nicht gestellt)
+//  • Ort: kurze Sprünge weg von der Spur und wieder zurück. Bleibt die Position am neuen Ort, gilt sie.
+export function validPoints(t, lat, lon) {
+  // Normalfall schnell erkennen: aufeinanderfolgende Punkte liegen immer dicht beieinander
+  let clean = t.length > 0 && isFinite(t[0]) && Math.abs(lat[0]) <= 90 && Math.abs(lon[0]) <= 180;
+  for (let i = 1; clean && i < t.length; i++) clean = t[i] - t[i - 1] <= 12 * 3600000 && Math.abs(lat[i] - lat[i - 1]) < 0.0003 && Math.abs(lon[i] - lon[i - 1]) < 0.0003;
+  if (clean) return Array.from(t, (_, i) => i);
+  const all = []; for (let i = 0; i < t.length; i++) if (isFinite(t[i]) && Math.abs(lat[i]) <= 90 && Math.abs(lon[i]) <= 180) all.push(i);
+  const groups = []; // durch mehr als 12 h getrennte Stücke
+  for (const i of all) { const g = groups[groups.length - 1]; if (g && t[i] - t[g[g.length - 1]] <= 12 * 3600000) g.push(i); else groups.push([i]); }
+  const most = Math.max(0, ...groups.map((g) => g.length)), min = Math.min(most, Math.max(20, all.length * 0.01));
+  let idx = groups.filter((g) => g.length >= min).flat();
+  const jump = (a, b) => {
+    const d = Math.hypot((lat[b] - lat[a]) * 111320, (lon[b] - lon[a]) * 111320 * Math.cos(lat[a] * Math.PI / 180));
+    return d > 50 && d > MAX_MS * Math.abs(t[b] - t[a]) / 1000;
+  };
+  const pass = (list) => {
+    const out = [];
+    for (let k = 0; k < list.length; k++) {
+      const p = out[out.length - 1];
+      if (p === undefined || !jump(p, list[k])) { out.push(list[k]); continue; }
+      let j = k + 1; while (j < list.length && Math.abs(t[list[j]] - t[list[k]]) <= 30000 && jump(p, list[j])) j++;
+      const back = j < list.length && Math.abs(t[list[j]] - t[list[k]]) <= 30000;
+      if (back) k = j - 1; // Punkte bis zur Rückkehr auf die Spur weglassen
+      else if (j >= list.length && list.length - k <= 10 && list.length > 50) break; // die letzten paar Punkte
+      else out.push(list[k]); // dauerhaft am neuen Ort (z. B. nach einer Pause)
+    }
+    return out;
+  };
+  idx = pass(idx);
+  return pass(idx.reverse()).reverse(); // rückwärts: falsche Punkte am Anfang
+}
+// einzelne Speed-Spitzen (über 10 kn mehr als die Nachbarn) durch deren Mittelwert (Median) ersetzen
+function despike(t, sog) {
+  const src = Float64Array.from(sog);
+  for (let i = 2; i < src.length - 2; i++) {
+    if (t[i + 2] - t[i - 2] > 8000) continue;
+    const m = [src[i - 2], src[i - 1], src[i + 1], src[i + 2]].filter(isFinite).sort((a, b) => a - b); if (m.length < 4) continue;
+    const md = (m[1] + m[2]) / 2; if (src[i] > md + 10) sog[i] = md;
+  }
+}
+// Lücken in Krängung/Trimm: letzter gültiger Wert; gibt es gar keine Werte: 0
+function fillGaps(a) {
+  let last = a.find((v) => isFinite(v)) ?? 0;
+  for (let i = 0; i < a.length; i++) if (isFinite(a[i])) last = a[i]; else a[i] = last;
 }
 
 function finish(rec, wind, stw, events, meta, warn) {
@@ -119,14 +181,17 @@ function finish(rec, wind, stw, events, meta, warn) {
   // nach Zeit sortieren & Duplikate entfernen
   const idx = [...Array(n).keys()].sort((a, b) => rec.t[a] - rec.t[b]);
   const keep = idx.filter((k, j) => j === 0 || rec.t[k] > rec.t[idx[j - 1]]);
+  const ok = validPoints(keep.map((k) => rec.t[k]), keep.map((k) => rec.lat[k]), keep.map((k) => rec.lon[k])).map((j) => keep[j]);
+  if (ok.length < 10) throw new Error('Keine brauchbaren GPS-Daten gefunden');
   const out = {};
-  for (const key of Object.keys(rec)) out[key] = Float64Array.from(keep, (k) => rec[key][k]);
+  for (const key of Object.keys(rec)) out[key] = Float64Array.from(ok, (k) => rec[key][k]);
   // fehlende SOG/COG aus Positionen ergänzen
   fillFromPositions(out);
+  despike(out.t, out.sog); fillGaps(out.heel); fillGaps(out.trim);
   return {
     ...out, wind: wind && { t: Float64Array.from(wind.t), awa: Float64Array.from(wind.awa), aws: Float64Array.from(wind.aws) },
     stw: stw && { t: Float64Array.from(stw.t), v: Float64Array.from(stw.v) },
-    events, meta: { ...meta, warning: warn, points: keep.length },
+    events, meta: { ...meta, warning: warn, points: ok.length, dropped: n - ok.length },
   };
 }
 

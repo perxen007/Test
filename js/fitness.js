@@ -3,6 +3,8 @@
 //             device: 'Garmin …', hasGps, hasHr, start, end }
 // Ohne DOM – läuft auch in Node (Tests).
 
+import { validPoints } from './parsers.js';
+
 const MS_TO_KN = 1.943844;
 const FIT_EPOCH = 631065600; // 1989-12-31T00:00:00Z in Unix-Sekunden
 const SEMI = 180 / 2 ** 31;
@@ -218,7 +220,7 @@ export async function parseFitnessFile(name, buffer) {
 // Uhren speichern oft nur alle 1–10 s einen Punkt („intelligente Aufzeichnung“) – deshalb auf 1 Hz
 // umrechnen (Lücken bis 30 s linear interpoliert), damit die Manövererkennung genug Punkte hat.
 export function fitnessToTrack(f) {
-  const keep = []; for (let i = 0; i < f.t.length; i++) if (Number.isFinite(f.lat[i]) && Number.isFinite(f.lon[i])) keep.push(i);
+  const keep = validPoints(f.t, f.lat, f.lon); // nur Punkte mit GPS, ohne Sprünge
   if (keep.length < 10) throw new Error('Zu wenige GPS-Punkte');
   const T = [], LAT = [], LON = [], SP = [];
   for (let k = 0; k < keep.length; k++) {
