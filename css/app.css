@@ -429,3 +429,19 @@ body[data-view="home"] .home-btn { display: none !important; }
 .vday-row.out { opacity: .6; }
 .vday-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .vday-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Vergleich: Video in der Abschnitts-Karte */
+.submap-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 10px 8px; }
+.smv-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 10px 8px; }
+.smv-ctl[hidden] { display: none; }
+.smv-ctl input[type=range] { width: min(280px, 40vw); }
+.smv-ctl select { background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 6px; min-height: 36px; }
+.smv-t { font-variant-numeric: tabular-nums; min-width: 6em; font-size: 13px; }
+.submap-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0 10px; }
+.submap-body .submap-map { margin: 0; }
+.submap-body.with-vid { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+.smv-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; align-content: start; }
+.smv-grid[hidden] { display: none; }
+.smv { position: relative; background: #000; border-radius: 8px; overflow: hidden; aspect-ratio: 16 / 9; }
+.smv video { width: 100%; height: 100%; object-fit: contain; display: block; }
+@media (max-width: 800px) { .submap-body.with-vid { grid-template-columns: minmax(0, 1fr); } }

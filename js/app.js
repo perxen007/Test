@@ -480,6 +480,7 @@ function setView(v, fresh = false) {
   if (!state.cur && ['map', 'maneuvers', 'polar', 'fitness', 'video'].includes(v)) v = state.simple ? 'home' : 'sessions';
   if (v === 'home' && !state.simple) v = state.cur ? 'map' : 'sessions';
   if (v !== 'video') pauseVideo();
+  if (v !== 'compare') subMapsPause();
   state.view = v; document.body.dataset.view = v;
   $$('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + v));
@@ -1156,20 +1157,20 @@ async function renderCompare() {
         ${sI.map((it, k) => `<div class="tl-row"><div class="tl-label"><i style="background:${sC[k]}"></i>${esc(sN[k])}</div><div class="timeline" id="cmp-tl-${k}"></div></div>`).join('')}</div>` : ''}</div>
       <div class="card table-card cmp-kpi" style="margin:0"><h3>Kennzahlen</h3>${table}<p class="muted small">Grün = bester Wert der Reihe.</p></div>
     </div>
-    ${sync ? '<div class="card x-only" style="margin-top:12px"><h3>Ladder: Luv-Abstand zum Referenzboot (+ = weiter in Luv)</h3><div id="cmp-ladder" class="ladder"></div><details class="submap" id="sm-ladder"><summary>🗺 Karte zu diesem Abschnitt</summary><div class="submap-map map"></div><p class="muted small submap-info"></p></details></div>' : ''}
+    ${sync ? '<div class="card x-only" style="margin-top:12px"><h3>Ladder: Luv-Abstand zum Referenzboot (+ = weiter in Luv)</h3><div id="cmp-ladder" class="ladder"></div><details class="submap" id="sm-ladder"><summary>🗺 Karte zu diesem Abschnitt</summary><div class="submap-bar"><button class="btn sm" type="button" data-smv title="Gibt es zu diesem Abschnitt ein Video, läuft es hier neben der Karte – die Boote fahren auf der Karte mit">🎬 Video dazu</button><span class="muted small submap-vinfo"></span></div><div class="smv-ctl" hidden><button class="btn sm" type="button" data-smv-back title="An den Anfang des Abschnitts">⏮</button><button class="btn sm primary" type="button" data-smv-pp>▶ Abspielen</button><input type="range" data-smv-pos min="0" max="60" step="0.1" value="0"><span class="smv-t"></span><select data-smv-rate title="Abspielgeschwindigkeit"><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div><div class="submap-body"><div class="smv-grid" hidden></div><div class="submap-map map"></div></div><p class="muted small submap-info"></p></details></div>' : ''}
     ${sync ? `<div class="card" style="margin-top:12px" id="st-card"><h3>⏱️ Speedtest – wer ist schneller, wenn beide nebeneinander segeln?</h3>
       <div class="st-ctl">Boot <select id="st-b">${sN.map((nm, k) => `<option value="${k}" ${k === 1 ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
         gegen Referenz <select id="st-a">${sN.map((nm, k) => `<option value="${k}" ${k === 0 ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
         <span class="muted small">max. Abstand <input id="st-dist" type="number" min="50" max="2000" step="50" value="${state.stDist || 400}"> m</span></div>
-      <div id="st-body"></div><details class="submap" id="sm-st"><summary>🗺 Karte zu diesem Abschnitt</summary><div class="submap-map map"></div><p class="muted small submap-info"></p></details></div>` : ''}
-    <div class="card x-only" style="margin-top:12px" id="mc-card"><h3>🔄 Wendenvergleich – zwei Manöver direkt nebeneinander</h3><div class="st-ctl" id="mc-ctl"></div><div id="mc-body"></div><details class="submap" id="sm-mc"><summary>🗺 Karte zu diesem Abschnitt</summary><div class="submap-map map"></div><p class="muted small submap-info"></p></details></div>
+      <div id="st-body"></div><details class="submap" id="sm-st"><summary>🗺 Karte zu diesem Abschnitt</summary><div class="submap-bar"><button class="btn sm" type="button" data-smv title="Gibt es zu diesem Abschnitt ein Video, läuft es hier neben der Karte – die Boote fahren auf der Karte mit">🎬 Video dazu</button><span class="muted small submap-vinfo"></span></div><div class="smv-ctl" hidden><button class="btn sm" type="button" data-smv-back title="An den Anfang des Abschnitts">⏮</button><button class="btn sm primary" type="button" data-smv-pp>▶ Abspielen</button><input type="range" data-smv-pos min="0" max="60" step="0.1" value="0"><span class="smv-t"></span><select data-smv-rate title="Abspielgeschwindigkeit"><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div><div class="submap-body"><div class="smv-grid" hidden></div><div class="submap-map map"></div></div><p class="muted small submap-info"></p></details></div>` : ''}
+    <div class="card x-only" style="margin-top:12px" id="mc-card"><h3>🔄 Wendenvergleich – zwei Manöver direkt nebeneinander</h3><div class="st-ctl" id="mc-ctl"></div><div id="mc-body"></div><details class="submap" id="sm-mc"><summary>🗺 Karte zu diesem Abschnitt</summary><div class="submap-bar"><button class="btn sm" type="button" data-smv title="Gibt es zu diesem Abschnitt ein Video, läuft es hier neben der Karte – die Boote fahren auf der Karte mit">🎬 Video dazu</button><span class="muted small submap-vinfo"></span></div><div class="smv-ctl" hidden><button class="btn sm" type="button" data-smv-back title="An den Anfang des Abschnitts">⏮</button><button class="btn sm primary" type="button" data-smv-pp>▶ Abspielen</button><input type="range" data-smv-pos min="0" max="60" step="0.1" value="0"><span class="smv-t"></span><select data-smv-rate title="Abspielgeschwindigkeit"><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div><div class="submap-body"><div class="smv-grid" hidden></div><div class="submap-map map"></div></div><p class="muted small submap-info"></p></details></div>
     <div class="cmp-grid x-only">
       <div class="card"><h3>Verlorene Meter je Wende</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.metersLost)), colors, names, 'm')}
         <h3>Wendewinkel</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.angle)), colors, names, '°')}
         <h3>Überschießende Krängung</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.overshoot)), colors, names, '°')}
         <h3>Zeit bis 90 % Speed</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.t90)), colors, names, 's')}</div>
       <div class="card"><h3>Wende-Steckbrief (Median je Boot)</h3><div id="cmp-fp-speed" class="fp"></div><div id="cmp-fp-heel" class="fp"></div>${items.some((it) => it.A.bio.length) ? '<div id="cmp-fp-hr" class="fp"></div>' : ''}</div>
-      <div class="card" style="grid-column:1/-1"><details class="submap" id="sm-tacks"><summary>🗺 Karte: alle ausgewerteten Wenden</summary><div class="submap-map map"></div><p class="muted small submap-info"></p></details></div>
+      <div class="card" style="grid-column:1/-1"><details class="submap" id="sm-tacks"><summary>🗺 Karte: alle ausgewerteten Wenden</summary><div class="submap-bar"><button class="btn sm" type="button" data-smv title="Gibt es zu diesem Abschnitt ein Video, läuft es hier neben der Karte – die Boote fahren auf der Karte mit">🎬 Video dazu</button><span class="muted small submap-vinfo"></span></div><div class="smv-ctl" hidden><button class="btn sm" type="button" data-smv-back title="An den Anfang des Abschnitts">⏮</button><button class="btn sm primary" type="button" data-smv-pp>▶ Abspielen</button><input type="range" data-smv-pos min="0" max="60" step="0.1" value="0"><span class="smv-t"></span><select data-smv-rate title="Abspielgeschwindigkeit"><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></div><div class="submap-body"><div class="smv-grid" hidden></div><div class="submap-map map"></div></div><p class="muted small submap-info"></p></details></div>
     </div>`;
   // Karte (nur sinnvoll, wenn die Reviere nah beieinander liegen)
   subMapsReset();
@@ -1222,7 +1223,7 @@ async function renderCompare() {
   subMap('sm-tacks', () => {
     const segs = []; items.forEach((it, k) => tacks[k].forEach((m) => segs.push(manSeg(it, m, colors[k]))));
     return farKm(items) > 20 ? { tracks: [], info: 'Die Sessions liegen in verschiedenen Revieren – keine gemeinsame Karte.' }
-      : { tracks: segs, info: `${segs.length} Wenden (je 15 s davor bis 30 s danach), Farbe = Boot · wie in den Diagrammen oben` };
+      : { tracks: segs, clips: items.map((it, k) => ({ it, color: colors[k], name: names[k], a: it.A.summary.start, b: it.A.summary.end })), info: `${segs.length} Wenden (je 15 s davor bis 30 s danach), Farbe = Boot · wie in den Diagrammen oben` };
   });
   // Steckbrief
   const groups = items.map((it, k) => ({ name: names[k], list: tacks[k] })).filter((g) => g.list.length);
@@ -1246,7 +1247,7 @@ async function renderCompare() {
     cmpCharts.push(lad);
     subMap('sm-ladder', () => {
       const a = Math.max(t0, (lad.scales.x.min ?? t0 / 1000) * 1000), b = Math.min(t1, (lad.scales.x.max ?? t1 / 1000) * 1000);
-      return { tracks: sI.map((it, k) => boatSeg(it, sC[k], a, b)), info: `${fmt.time(a).slice(0, 5)}–${fmt.time(b).slice(0, 5)} · wie im Ladder-Diagramm (aufziehen = zoomen, Doppelklick = alles)` };
+      return { tracks: sI.map((it, k) => boatSeg(it, sC[k], a, b)), clips: sI.map((it, k) => ({ it, color: sC[k], name: sN[k], a, b })), info: `${fmt.time(a).slice(0, 5)}–${fmt.time(b).slice(0, 5)} · wie im Ladder-Diagramm (aufziehen = zoomen, Doppelklick = alles)` };
     });
     chartLinkSubMap(lad, 'sm-ladder', () => sI.map((it, k) => [it, sC[k]]));
     const run = () => renderSpeedTest(sI, sN, sC);
@@ -1333,14 +1334,112 @@ function setCmpWin(on) {
 const subMaps = new Map();
 const boatSeg = (it, color, a, b) => ({ A: it.A, colorKey: 'none', widthKey: 'none', fixedColor: color, baseWidth: 3, i0: idxAt(it.A, a), i1: idxAt(it.A, b) });
 const manSeg = (it, m, color) => { const s = it.A.P.s; return { A: it.A, colorKey: 'none', widthKey: 'none', fixedColor: color, baseWidth: 4, i0: lowerBound(s, m.s - 15), i1: Math.min(it.A.P.n - 1, lowerBound(s, m.s + 30)) }; };
-function subMapsReset() { for (const o of subMaps.values()) { clearTimeout(o.tm); o.map?.map.remove(); } subMaps.clear(); }
+function subMapsReset() { for (const o of subMaps.values()) { smvClose(o); clearTimeout(o.tm); o.map?.map.remove(); o.map = null; } subMaps.clear(); }
+function subMapsPause() { for (const o of subMaps.values()) smvPause(o); }
+// ---- Video in der Abschnitts-Karte ----
+// bestes Video eines Boots für den Abschnitt [a, b] (größte Überlappung)
+function clipVideo(c) {
+  let best = null, bo = 0;
+  for (const v of c.it.rec.videos || []) { if (!v.duration) continue; const o = overlap(vTime(v, 0), vTime(v, v.duration), c.a, c.b); if (o > bo) { bo = o; best = v; } }
+  return best;
+}
+function smvUpdate(o) {
+  const n = o.clips.filter((c) => c.v).length, btn = o.det.querySelector('[data-smv]'), info = o.det.querySelector('.submap-vinfo');
+  btn.disabled = !n && !o.vid; btn.classList.toggle('active', !!o.vid);
+  btn.textContent = o.vid ? '🎬 Video schließen' : n ? `🎬 Video dazu (${n})` : '🎬 Video dazu';
+  info.textContent = n ? '' : 'Kein Video zu diesem Abschnitt';
+  if (o.vid) { const key = o.clips.map((c) => `${c.v?.id}|${c.a}|${c.b}`).join(';'); if (key !== o.vid.key) smvOpen(o); }
+}
+async function smvOpen(o) {
+  smvClose(o, true);
+  const clips = o.clips.filter((c) => c.v).slice(0, 4); if (!clips.length) return smvClose(o);
+  const grid = o.det.querySelector('.smv-grid'), ctl = o.det.querySelector('.smv-ctl');
+  const V = o.vid = { key: o.clips.map((c) => `${c.v?.id}|${c.a}|${c.b}`).join(';'), players: [], r: 0, playing: false, raf: null,
+    len: Math.max(...o.clips.map((c) => (c.b - c.a) / 1000)), absolute: o.clips.every((c) => c.a === o.clips[0].a) };
+  grid.innerHTML = clips.map((c, k) => `<div class="smv"><video playsinline muted preload="auto"></video><div class="video-hud" data-h="${k}"></div><div class="vmc-nov" hidden>kein Video zu diesem Zeitpunkt</div></div>`).join('');
+  grid.hidden = false; ctl.hidden = false; o.det.querySelector('.submap-body').classList.add('with-vid');
+  for (const [k, c] of clips.entries()) {
+    const box = grid.children[k], el = box.querySelector('video'), blob = await videoBlob(c.v);
+    if (o.vid !== V) return; // inzwischen geschlossen
+    const p = { c, el, box, url: blob ? URL.createObjectURL(blob) : null };
+    if (p.url) { el.src = p.url; el.addEventListener('loadedmetadata', () => { if (o.vid === V) smvShow(o, V.r, true); }); }
+    else box.querySelector('.vmc-nov').textContent = `Video „${c.v.name}“ ist auf diesem Gerät nicht gespeichert`;
+    V.players.push(p);
+  }
+  const pos = ctl.querySelector('[data-smv-pos]'); pos.max = Math.round(V.len * 10) / 10;
+  // Start: erster Moment, zu dem ein Video läuft
+  V.r = Math.max(0, Math.min(...clips.map((c) => (vTime(c.v, 0) - c.a) / 1000)));
+  smvShow(o, V.r, true); smvUpdate(o);
+  subMapFit(o);
+}
+function smvClose(o, keepCtl = false) {
+  const V = o.vid; if (!V && keepCtl) return;
+  smvPause(o);
+  if (V) for (const p of V.players) { p.el.removeAttribute('src'); p.el.load(); if (p.url) URL.revokeObjectURL(p.url); }
+  o.vid = null;
+  if (!keepCtl) {
+    const grid = o.det.querySelector('.smv-grid'); grid.innerHTML = ''; grid.hidden = true;
+    o.det.querySelector('.smv-ctl').hidden = true; o.det.querySelector('.submap-body').classList.remove('with-vid');
+    o.map?.setCursor([]); subMapFit(o);
+    if (o.clips) smvUpdate(o);
+  }
+}
+// Zeit r (s ab Abschnittsbeginn) → Videos, Einblendungen, Boote auf der Karte
+function smvShow(o, r, seek) {
+  const V = o.vid; if (!V) return;
+  V.r = r = Math.max(0, Math.min(V.len, r));
+  const ctl = o.det.querySelector('.smv-ctl');
+  ctl.querySelector('[data-smv-pos]').value = r;
+  ctl.querySelector('.smv-t').textContent = V.absolute ? fmt.time(o.clips[0].a + r * 1000) : `${n1(r - 15)} s zum Manöver`;
+  for (const p of V.players) {
+    const T = p.c.a + r * 1000, sec = (T - vTime(p.c.v, 0)) / 1000, ok = !!p.url && sec >= 0 && sec <= p.c.v.duration;
+    p.box.querySelector('.vmc-nov').hidden = ok;
+    if (ok && p.el.readyState >= 1 && (seek || Math.abs(p.el.currentTime - sec) > 0.35)) p.el.currentTime = sec;
+    if (!ok && !p.el.paused) p.el.pause();
+    const A = p.c.it.A, i = idxAt(A, T);
+    p.box.querySelector('.video-hud').innerHTML = `<b><i class="vm-dot" style="background:${p.c.color}"></i> ${esc(p.c.name)}${p.c.label ? ' · ' + p.c.label : ''}</b><br>${fmt.time(T)}<br><span class="big">${n1(A.P.sog[i])}</span> kn · VMG ${n1(Math.abs(A.vmg[i]))}`;
+  }
+  o.map?.setCursor(o.clips.map((c) => { const T = c.a + r * 1000, t = c.it.track.t; if (T < t[0] || T > t[t.length - 1]) return null; const i = idxAt(c.it.A, T); return { lat: c.it.track.lat[i], lon: c.it.track.lon[i], hdg: c.it.A.P.hdg[i], color: c.color }; }).filter(Boolean));
+}
+function smvPlay(o) {
+  const V = o.vid; if (!V) return;
+  if (V.r >= V.len - 0.1) smvShow(o, 0, true);
+  const ctl = o.det.querySelector('.smv-ctl'), rate = +ctl.querySelector('[data-smv-rate]').value || 1, r0 = V.r, t0 = performance.now();
+  V.playing = true; ctl.querySelector('[data-smv-pp]').textContent = '⏸ Pause';
+  for (const p of V.players) p.el.playbackRate = rate;
+  const step = () => {
+    if (!V.playing || o.vid !== V) return;
+    const r = r0 + (performance.now() - t0) / 1000 * rate;
+    if (r >= V.len) { smvPause(o); return smvShow(o, V.len, true); }
+    smvShow(o, r, false);
+    for (const p of V.players) if (p.url && p.box.querySelector('.vmc-nov').hidden && p.el.paused) p.el.play().catch(() => {});
+    V.raf = requestAnimationFrame(step);
+  };
+  V.raf = requestAnimationFrame(step);
+}
+function smvPause(o) {
+  const V = o.vid; if (!V) return;
+  V.playing = false; if (V.raf) cancelAnimationFrame(V.raf); V.raf = null;
+  for (const p of V.players) if (!p.el.paused) p.el.pause();
+  const b = o.det.querySelector('[data-smv-pp]'); if (b) b.textContent = '▶ Abspielen';
+}
+function bindSubMapVideo(o) {
+  const d = o.det;
+  d.querySelector('[data-smv]').onclick = () => (o.vid ? smvClose(o) : smvOpen(o));
+  d.querySelector('[data-smv-pp]').onclick = () => (o.vid?.playing ? smvPause(o) : smvPlay(o));
+  d.querySelector('[data-smv-back]').onclick = () => { smvPause(o); smvShow(o, 0, true); };
+  d.querySelector('[data-smv-pos]').oninput = (e) => { smvPause(o); smvShow(o, +e.target.value, true); };
+  d.querySelector('[data-smv-rate]').onchange = () => { if (o.vid?.playing) { smvPause(o); smvPlay(o); } };
+  d.addEventListener('toggle', () => { if (!d.open) smvPause(o); });
+}
 // get() → { tracks, info }; Karte wird erst beim Aufklappen gebaut
 function subMap(id, get) {
   const det = $('#' + id); if (!det) return;
   let o = subMaps.get(id);
   if (!o || o.det !== det) {
     if (o) o.map?.map.remove();
-    o = { det, map: null, get, tm: 0 }; subMaps.set(id, o);
+    o = { det, map: null, get, tm: 0, clips: [], vid: null }; subMaps.set(id, o);
+    bindSubMapVideo(o);
     if (state.subOpen.has(id)) det.open = true;
     det.addEventListener('toggle', () => {
       if (det.open) state.subOpen.add(id); else state.subOpen.delete(id);
@@ -1355,13 +1454,21 @@ function subMapDraw(id) {
   const o = subMaps.get(id); if (!o || !o.det.open || !o.det.isConnected) return;
   const r = o.get() || { tracks: [] }, el = o.det.querySelector('.submap-map');
   o.det.querySelector('.submap-info').innerHTML = r.info || '';
+  o.clips = (r.clips || []).map((c) => ({ ...c, v: clipVideo(c) }));
+  smvUpdate(o);
   const tracks = r.tracks.filter((t) => t.i1 > t.i0);
   el.hidden = !tracks.length; if (!tracks.length) return;
   if (!o.map) o.map = new MapView(el);
   o.map.setCursor([]);
   o.map.show(tracks, { fit: false });
+  o.tracks = tracks; subMapFit(o);
+}
+function subMapFit(o) {
+  if (!o.map || !o.tracks?.length) return;
+  const tracks = o.tracks;
   clearTimeout(o.tm);
   o.tm = setTimeout(() => {
+    if (!o.map || !o.det.isConnected) return;
     o.map.map.invalidateSize();
     const b = L.latLngBounds([]);
     for (const T of tracks) { const st = Math.max(1, Math.floor((T.i1 - T.i0) / 300)); for (let i = T.i0; i <= T.i1; i += st) b.extend([T.A.track.lat[i], T.A.track.lon[i]]); b.extend([T.A.track.lat[T.i1], T.A.track.lon[T.i1]]); }
@@ -1377,6 +1484,7 @@ function chartLinkSubMap(u, id, boats) {
     const o = subMaps.get(id); if (!o?.map || !o.det.open) return;
     const k = uu.cursor.idx; if (k == null) return o.map.setCursor([]);
     const T = uu.data[0][k] * 1000;
+    if (o.vid) { if (!o.vid.playing && o.vid.absolute) smvShow(o, (T - o.clips[0].a) / 1000, true); return; }
     o.map.setCursor(boats().map(([it, color]) => { const t = it.track.t; if (T < t[0] || T > t[t.length - 1]) return null; const i = idxAt(it.A, T); return { lat: it.track.lat[i], lon: it.track.lon[i], hdg: it.A.P.hdg[i], color }; }).filter(Boolean));
   });
 }
@@ -1420,7 +1528,8 @@ function renderManCompare(items, names, colors, sync) {
         return `<tr><td class="muted">${t}</td><td>${cell(a, d, u)}</td><td>${cell(b, d, u)}</td><td class="${cls}">${Number.isFinite(df) ? (cls ? (df > 0 ? '+' : '') + n1(df, d) : '±0') + u : '–'}</td></tr>`; }).join('')}
       </tbody></table><p class="muted small">Differenz = rechts − links; grün = rechtes Manöver besser.</p></div>
       <div><div id="mc-fp-speed" class="fp"></div><div id="mc-fp-heel" class="fp"></div><div id="mc-fp-vmg" class="fp"></div></div></div>`;
-  subMap('sm-mc', () => ({ tracks: [manSeg(items[mc.a], mA, cA), manSeg(items[mc.b], mB, cB)], info: `${esc(lA)} und ${esc(lB)} · je 15 s davor bis 30 s danach` }));
+  subMap('sm-mc', () => ({ tracks: [manSeg(items[mc.a], mA, cA), manSeg(items[mc.b], mB, cB)],
+    clips: [{ it: items[mc.a], color: cA, name: lA, a: mA.t - 15000, b: mA.t + 30000, label: mA.label }, { it: items[mc.b], color: cB, name: lB, a: mB.t - 15000, b: mB.t + 30000, label: mB.label }], info: `${esc(lA)} und ${esc(lB)} · je 15 s davor bis 30 s danach` }));
   const groups = [{ name: lA, list: [mA] }, { name: lB, list: [mB] }];
   for (const [k, title, unit] of [['speed', 'Speed (kn)', ''], ['heel', 'Krängung (°, + = neue Leeseite)', '°'], ['vmg', 'VMG in Kursrichtung (kn)', '']]) mcCharts.push(charts.fingerprint($('#mc-fp-' + k), groups, k, { title, unit, colors: [cA, cB], medianOnly: true }));
   $('#mc-map').onclick = () => {
@@ -1459,10 +1568,11 @@ function renderSpeedTest(items, names, colors) {
   const stSeg = (s) => [{ A: items[ia].A, colorKey: 'none', widthKey: 'none', fixedColor: colors[ia], baseWidth: 4, i0: s.iA[0], i1: s.iA[1] },
     { A: items[ib].A, colorKey: 'none', widthKey: 'none', fixedColor: colors[ib], baseWidth: 4, i0: s.iB[0], i1: s.iB[1] }];
   subMap('sm-st', () => {
-    if (sel != null) { const s = r.segments[sel]; return { tracks: stSeg(s), info: `Abschnitt ${fmt.time(s.t0).slice(0, 5)} · ${Math.round(s.dur)} s – nochmal antippen = alle Abschnitte` }; }
+    const stClips = (a, b) => [[ia, a, b], [ib, a, b]].map(([k]) => ({ it: items[k], color: colors[k], name: names[k], a, b }));
+    if (sel != null) { const s = r.segments[sel]; return { tracks: stSeg(s), clips: stClips(s.t0, s.t0 + s.dur * 1000), info: `Abschnitt ${fmt.time(s.t0).slice(0, 5)} · ${Math.round(s.dur)} s – nochmal antippen = alle Abschnitte` }; }
     const x = stChart?.scales.x, a = (x?.min ?? -Infinity) * 1000, b = (x?.max ?? Infinity) * 1000;
     const segs = r.segments.filter((s) => s.t0 + s.dur * 1000 >= a && s.t0 <= b);
-    return { tracks: segs.flatMap(stSeg), info: `${segs.length} von ${r.segments.length} Test-Abschnitten (wie im Diagramm; Zeile antippen = nur diesen)` };
+    return { tracks: segs.flatMap(stSeg), clips: segs.length ? stClips(segs[0].t0, Math.max(...segs.map((s) => s.t0 + s.dur * 1000))) : [], info: `${segs.length} von ${r.segments.length} Test-Abschnitten (wie im Diagramm; Zeile antippen = nur diesen)` };
   });
   chartLinkSubMap(stChart, 'sm-st', () => [[items[ia], colors[ia]], [items[ib], colors[ib]]]);
   $('#st-table').onclick = (e) => {

@@ -134,7 +134,8 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
   (verknüpft, nicht kopiert – die Datei wird erst gelöscht, wenn keine Session sie mehr nutzt).
   Darin „＋ Weitere Videos hochladen“: beliebig viele Clips auf einmal, jeder wird automatisch der Session zugeordnet, zu deren Zeit er aufgenommen wurde.
 - Vergleich: „✂ Nur Zeitleisten-Bereich“ zeigt auf der Karte nur den auf den Zeitleisten sichtbaren Zeitraum; unter Ladder, Speedtest,
-  Wendenvergleich und Wenden-Diagrammen je eine ausklappbare Karte mit genau dem dort gezeigten Abschnitt (Cursor folgt dem Diagramm).
+  Wendenvergleich und Wenden-Diagrammen je eine ausklappbare Karte mit genau dem dort gezeigten Abschnitt (Cursor folgt dem Diagramm);
+  „🎬 Video dazu“ spielt vorhandene Videos dieses Abschnitts synchron daneben (Boote fahren auf der Karte mit).
 - „🎞 Nur Video-Bereich“: Karte zeigt nur den Track-Abschnitt (aller Boote) und die Manöver, die das aktuelle Video abdeckt.
 - Weitere Boote: Karte hält beim Abspielen alle Boote im Bild; Hover/Wischen auf den Zeitleisten zeigt alle Boote an dieser Stelle.
 - Manöver im Video: Kennzahlen der laufenden Wende/Halse (−15 … +30 s) unter der Zeitleiste, mit passendem Manöver der weiteren Boote.
