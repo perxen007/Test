@@ -23,6 +23,7 @@ const state = {
   compare: new Set(JSON.parse(localStore('compare') || '[]')),
   cache: new Map(),
   sync: localStore('sync') === '1', // Zeitleiste an Kartenausschnitt gekoppelt
+  vOnly: localStore('vonly') === '1', // Video: Karte zeigt nur den Abschnitt, den das Video abdeckt
   vFuture: localStore('vfuture') !== '0', // Video: kommender Track grau
   pselMode: localStore('pselmode') || 'sec',
   cmpWin: localStore('cmpwin') === '1', // Vergleich: Zeitleisten an Kartenausschnitt gekoppelt
@@ -1612,7 +1613,7 @@ async function renderVideo() {
   const fresh = vMap._A !== A; vMap._A = A;
   vBase = { A, colorKey: state.color, widthKey: 'none', baseWidth: 3 };
   vMap.show([vBase], { fit: fresh, maneuvers: A.maneuvers }); // berechnet vBase.colorRange
-  vLastTrack = { i: -1, t: 0 };
+  vLastTrack = { i: -1, t: 0 }; vOnlyKey = '';
   vMap.invalidate();
   if (!vtl || vtl._A !== A) {
     charts.destroy(vtl);
@@ -1783,12 +1784,34 @@ function videoTrackUntil(i, now = false) {
   vLastTrack = { i, t };
   const n = vBase.A.P.n, T = vBase.A.track.t[Math.min(i, n - 1)];
   // weitere Boote: Index zum gleichen Zeitpunkt
-  const parts = [[vBase, i, n], ...vOth.map((o) => { const ot = o.c.A.track.t, N = o.c.A.P.n; return [o.base, T < ot[0] ? 0 : Math.min(N - 1, lowerBound(ot, T)), N]; })];
-  if (!state.vFuture) { vMap.setTrackList(parts.map(([b]) => b)); return; }
+  // [Track, Index jetzt, Anfang, Ende] – Anfang/Ende = ganzer Track oder (Schalter „Nur Video-Bereich“) der Abschnitt des Videos
+  const win = videoOnlyWindow();
+  const clip = (A) => { const N = A.P.n; if (!win) return [0, N - 1]; const t = A.track.t; return [Math.min(N - 1, lowerBound(t, win[0])), Math.min(N - 1, lowerBound(t, win[1]))]; };
+  const parts = [[vBase, i], ...vOth.map((o) => { const ot = o.c.A.track.t, N = o.c.A.P.n; return [o.base, T < ot[0] ? -1 : Math.min(N - 1, lowerBound(ot, T))]; })]
+    .map(([b, k]) => [b, k, ...clip(b.A)]).filter(([, , a, e]) => e > a);
+  videoOnlyMarkers(win, parts);
+  if (!state.vFuture) { vMap.setTrackList(parts.map(([b, , a, e]) => ({ ...b, i0: a, i1: e }))); return; }
   vMap.setTrackList([
-    ...parts.map(([b, k, N]) => ({ ...b, colorKey: 'none', fixedColor: '#b4bdca', shade: null, alpha: 0.7, baseWidth: 3, i0: Math.min(k, N - 1), i1: N - 1 })),
-    ...parts.map(([b, k]) => ({ ...b, i0: 0, i1: k })),
+    ...parts.filter(([, k, , e]) => k < e).map(([b, k, a, e]) => ({ ...b, colorKey: 'none', fixedColor: '#b4bdca', shade: null, alpha: 0.7, baseWidth: 3, i0: Math.max(k, a), i1: e })),
+    ...parts.filter(([, k, a]) => k > a).map(([b, k, a, e]) => ({ ...b, i0: a, i1: Math.min(k, e) })),
   ]);
+}
+// Zeitbereich des aktuellen Videos (ms) – nur wenn „Nur Video-Bereich“ an ist
+function videoOnlyWindow() {
+  const v = vCur; if (!state.vOnly || !v || !v.duration) return null;
+  return [vTime(v, 0), vTime(v, v.duration)];
+}
+// Manöver-Punkte passend zum Bereich; beim Einschalten / Videowechsel auf den Video-Abschnitt zoomen
+let vOnlyKey = '';
+function videoOnlyMarkers(win, parts) {
+  const A = vBase.A, key = `${A.summary.start}|${win ? win.join('-') : 'all'}|${parts.length}`;
+  if (key === vOnlyKey) return; vOnlyKey = key;
+  vMap.setManeuvers(win ? A.maneuvers.filter((m) => m.t >= win[0] && m.t <= win[1]) : A.maneuvers, A);
+  if (win && parts.length) {
+    const b = L.latLngBounds([]);
+    for (const [bb, , a, e] of parts) { const st = Math.max(1, Math.floor((e - a) / 300)); for (let j = a; j <= e; j += st) b.extend([bb.A.track.lat[j], bb.A.track.lon[j]]); }
+    if (b.isValid()) { vQuietUntil = Date.now() + 800; vMap.map.fitBounds(b, { padding: [30, 30], maxZoom: 18, animate: false }); }
+  }
 }
 
 // ---------- Video: weitere Boote (zeitgleiche Sessions) ----------
@@ -2065,6 +2088,10 @@ function bindVideo() {
   $('#video-sync-btn').onclick = () => setVideoSync(!state.vSync);
   $('#video-tl-toggle').onclick = () => { state.vTlOpen = !state.vTlOpen; localStore('vtlopen', state.vTlOpen ? '1' : '0'); renderVideoBoats(); };
   $('#video-boats').onchange = (e) => { const id = e.target.dataset.vb; if (!id) return; state.vOthers ||= new Set(); e.target.checked ? state.vOthers.add(id) : state.vOthers.delete(id); renderVideoBoats(); };
+  const ob = $('#video-only'); ob.classList.toggle('active', state.vOnly);
+  ob.onclick = () => { state.vOnly = !state.vOnly; localStore('vonly', state.vOnly ? '1' : '0'); ob.classList.toggle('active', state.vOnly); vLastTrack = { i: -1, t: 0 }; vOnlyKey = '';
+    if (!state.vOnly && vBase) vMap.show([vBase], { fit: true, maneuvers: vBase.A.maneuvers });
+    onVideoTime(); if (!vCur) videoTrackUntil(0, true); };
   const fb = $('#video-future'); fb.classList.toggle('active', state.vFuture);
   fb.onclick = () => { state.vFuture = !state.vFuture; localStore('vfuture', state.vFuture ? '1' : '0'); fb.classList.toggle('active', state.vFuture); vLastTrack = { i: -1, t: 0 }; onVideoTime(); };
   $('#video-sync-cancel').onclick = () => setVideoSync(false);

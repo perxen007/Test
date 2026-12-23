@@ -117,6 +117,12 @@ export class MapView {
       for (const T of tracks) { const i0 = T.i0 ?? 0, i1 = Math.min(T.i1 ?? T.A.P.n - 1, T.A.P.n - 1), st = Math.max(1, Math.floor((i1 - i0) / 300)); for (let i = i0; i <= i1; i += st) b.extend([T.A.track.lat[i], T.A.track.lon[i]]); b.extend([T.A.track.lat[i1], T.A.track.lon[i1]]); }
       if (b.isValid()) this.map.fitBounds(b, { padding: [30, 30] });
     }
+    this.setManeuvers(maneuvers, A, selected);
+    if (ladder) this.drawLadder(A);
+    this.setWind(A.summary.twd, A.summary.tws);
+  }
+  setManeuvers(maneuvers, A, selected = null) {
+    this.markers.clearLayers();
     if (maneuvers) for (const m of maneuvers) {
       const fill = m.rounding ? '#94a3b8' : m.type === 'tack' ? '#f5b301' : '#ef4444', sel = m === selected;
       const mk = L.circleMarker([A.track.lat[m.idx], A.track.lon[m.idx]], { radius: sel ? 10 : 6, color: sel ? '#ffffff' : '#0b1220', weight: sel ? 3 : 1.5, fillColor: fill, fillOpacity: 1 });
@@ -124,8 +130,6 @@ export class MapView {
       mk.on('click', (e) => { L.DomEvent.stop(e); this.onPick && this.onPick({ index: m.idx, maneuver: m, A }); });
       mk.addTo(this.markers);
     }
-    if (ladder) this.drawLadder(A);
-    this.setWind(A.summary.twd, A.summary.tws);
   }
 
   // Zeitfenster [i0, i1]: dieser Abschnitt kräftig, der Rest des Tracks blass (null = alles normal)
