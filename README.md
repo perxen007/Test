@@ -130,7 +130,9 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
 - Weitere Boote (zeitgleiche Sessions) per Haken einblenden: Track in Bootsfarbe (Helligkeit = Speed), Werte in der Einblendung, Zeitleisten gekoppelt darunter.
 - Track auf der Karte: gefahrener Teil bunt, kommender grau; Schalter „◐ Zukunft grau“ blendet das aus.
 - „🔗 Kartenausschnitt“: Zeitleiste ↔ Video-Karte gekoppelt (wie in Karte und Vergleich).
-- „＋ Alle Videos einfügen“: beliebig viele Clips auf einmal, jeder wird automatisch der Session zugeordnet, zu deren Zeit er aufgenommen wurde.
+- „🎬 Videos dieses Tages“: alle zu Sessions dieses Tages hochgeladenen Videos auflisten und per Haken in die aktuelle Session übernehmen
+  (verknüpft, nicht kopiert – die Datei wird erst gelöscht, wenn keine Session sie mehr nutzt).
+  Darin „＋ Weitere Videos hochladen“: beliebig viele Clips auf einmal, jeder wird automatisch der Session zugeordnet, zu deren Zeit er aufgenommen wurde.
 - Vergleich: „✂ Nur Zeitleisten-Bereich“ zeigt auf der Karte nur den auf den Zeitleisten sichtbaren Zeitraum; unter Ladder, Speedtest,
   Wendenvergleich und Wenden-Diagrammen je eine ausklappbare Karte mit genau dem dort gezeigten Abschnitt (Cursor folgt dem Diagramm).
 - „🎞 Nur Video-Bereich“: Karte zeigt nur den Track-Abschnitt (aller Boote) und die Manöver, die das aktuelle Video abdeckt.

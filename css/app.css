@@ -419,3 +419,13 @@ body[data-view="home"] .home-btn { display: none !important; }
 .submap[open] > summary::before { transform: rotate(90deg); }
 .submap-map { height: clamp(240px, 40vh, 420px); margin: 0 10px; border-radius: 8px; }
 .submap-info { margin: 6px 12px 10px; }
+
+/* Video: Videos dieses Tages */
+#vday-dlg { width: min(620px, 94vw); }
+#vday-dlg h3 { text-transform: none; letter-spacing: 0; font-size: 16px; color: var(--fg); }
+.vday-list { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow-y: auto; margin: 8px 0; }
+.vday-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); cursor: pointer; min-height: 48px; }
+.vday-row input { width: 22px; height: 22px; flex: none; }
+.vday-row.out { opacity: .6; }
+.vday-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.vday-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

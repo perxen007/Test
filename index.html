@@ -186,7 +186,7 @@
         <div class="video-bar">
           <select id="video-select" title="Video wählen"></select>
           <label class="btn sm primary" title="Videos zu dieser Session">＋ Video hinzufügen<input id="video-input" type="file" accept="video/*,.mp4,.mov,.m4v" multiple hidden></label>
-          <label class="btn sm" title="Viele Videos auf einmal wählen – jedes wird automatisch der Session (dem Boot) zugeordnet, zu deren Zeit es aufgenommen wurde">＋ Alle Videos einfügen<input id="video-input-all" type="file" accept="video/*,.mp4,.mov,.m4v" multiple hidden></label>
+          <button class="btn sm" id="video-day-btn" title="Alle Videos, die zu Sessions dieses Tages hochgeladen wurden – auswählen, welche in dieser Session laufen">🎬 Videos dieses Tages</button>
           <select id="video-rate" title="Abspielgeschwindigkeit"><option value="0.25">0,25×</option><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select>
           <button class="btn sm" id="video-sync-btn">📍 Synchronisieren</button>
           <button class="btn sm" id="video-cmp-btn" title="Zwei Manöver mit Video nebeneinander vergleichen – Video, Track und Kennzahlen">⚖ Manöver-Vergleich</button>
@@ -194,7 +194,7 @@
           <span id="video-boats" class="video-boats" hidden></span>
         </div>
         <div id="video-empty" class="empty video-empty">
-          <b>Noch kein Video in dieser Session.</b><br>Über „＋ Video hinzufügen“ ein Video vom Handy, der GoPro oder einen Insta360-Export (MP4) wählen – oder mit „＋ Alle Videos einfügen“ einen ganzen Ordner voller Clips: jeder landet automatisch in der Session, zu deren Zeit er aufgenommen wurde.
+          <b>Noch kein Video in dieser Session.</b><br>Über „＋ Video hinzufügen“ ein Video vom Handy, der GoPro oder einen Insta360-Export (MP4) wählen – oder über „🎬 Videos dieses Tages“ ein Video wählen, das schon zu einer anderen Session dieses Tages (z. B. einem anderen Boot) hochgeladen wurde.
           Die App liest die Aufnahmezeit aus der Datei und legt das Video automatisch passend zum Track.
         </div>
         <div id="video-stage" class="video-stage" hidden>
@@ -381,7 +381,8 @@
       <h2 id="h-video">Video</h2>
       <ul>
         <li>Reiter <b>🎬 Video</b> → <b>＋ Video hinzufügen</b>: Videos vom Handy (MOV/MP4), von der GoPro (MP4) oder aus der Insta360-App (als MP4 exportiert – die 360°-Rohdateien .insv kann der Browser nicht abspielen).</li>
-        <li><b>＋ Alle Videos einfügen</b>: viele Clips auf einmal wählen (z. B. alle Videos eines Trainingstags). Jedes Video landet automatisch in der Session, zu deren Uhrzeit es aufgenommen wurde – auch wenn gerade eine andere Session offen ist. Fahren mehrere Boote zeitgleich, gewinnt die gerade geöffnete Session; also vorher das eigene Boot öffnen. Videos ohne passende Session werden gemeldet, bereits vorhandene nicht doppelt gespeichert.</li>
+        <li><b>🎬 Videos dieses Tages</b>: zeigt alle Videos, die zu Sessions dieses Tages hochgeladen wurden – mit Uhrzeit, Länge und aus welcher Session/welchem Boot sie stammen. Haken setzen = das Video läuft auch in dieser Session (die Datei wird nicht kopiert, belegt also keinen zusätzlichen Speicher); Haken entfernen = nur aus dieser Session nehmen. ▶ spielt es sofort ab. Videos, die zeitlich nicht in diese Session fallen, sind blass markiert.</li>
+        <li><b>＋ Weitere Videos hochladen</b> (im Fenster „Videos dieses Tages“): viele Clips auf einmal wählen (z. B. alle Videos eines Trainingstags). Jedes Video landet automatisch in der Session, zu deren Uhrzeit es aufgenommen wurde – auch wenn gerade eine andere Session offen ist. Fahren mehrere Boote zeitgleich, gewinnt die gerade geöffnete Session; also vorher das eigene Boot öffnen. Videos ohne passende Session werden gemeldet, bereits vorhandene nicht doppelt gespeichert.</li>
         <li>Die App liest die <b>Aufnahmezeit aus der Videodatei</b> und legt das Video passend zum Track. iPhone-Videos enthalten die Zeitzone und passen meist sofort. GoPros speichern die Ortszeit – das wird automatisch um die Zeitzone korrigiert. Stimmt die Uhr der Kamera nicht, die Session öffnen, das Video mit „＋ Video hinzufügen“ laden und mit ±1 h bzw. „📍 Synchronisieren“ anpassen.</li>
         <li>Beim Abspielen zeigt die Einblendung im Video Uhrzeit, Speed, VMG, Krängung, Windwinkel und Puls; das Boot fährt auf der Karte mit. Der schon gefahrene Track ist bunt, der noch kommende grau. Mit <b>◐ Zukunft grau</b> (rechts neben dem Feinabgleich) lässt sich das abschalten – dann ist der ganze Track bunt.</li>
         <li><b>🎞 Nur Video-Bereich</b>: Die Karte zeigt nur den Teil der Tracks (auch der weiteren Boote), der zur Zeit des Videos gesegelt wurde, und nur die Manöver darin – die übrigen Kurslinien verschwinden, die Karte zoomt auf diesen Abschnitt. Gilt beim Videowechsel automatisch für das neue Video; nochmal tippen zeigt wieder alles.</li>
@@ -486,6 +487,16 @@
     <p id="boat-dlg-text" class="muted small"></p>
     <div id="boat-dlg-list" class="boat-list"></div>
     <div class="dlg-actions"><button class="btn" value="own" id="boat-dlg-own" hidden>⛵ Eigenes Boot</button><button class="btn" value="none" id="boat-dlg-none">Keinem zuordnen</button></div>
+  </form>
+</dialog>
+<dialog id="vday-dlg">
+  <form method="dialog" class="dlg vday">
+    <h3>🎬 Videos dieses Tages</h3>
+    <p id="vday-text" class="muted small"></p>
+    <div id="vday-list" class="vday-list"></div>
+    <div class="dlg-actions">
+      <label class="btn sm" title="Viele Videos auf einmal wählen – jedes wird automatisch der Session (dem Boot) zugeordnet, zu deren Zeit es aufgenommen wurde">＋ Weitere Videos hochladen<input id="video-input-all" type="file" accept="video/*,.mp4,.mov,.m4v" multiple hidden></label>
+      <button class="btn primary" value="ok">Fertig</button></div>
   </form>
 </dialog>
 <div id="toast" class="toast"></div>

@@ -603,8 +603,8 @@ async function sessionAction(id, act, target) {
   if (act === 'del') {
     const s = state.sessions.find((x) => x.id === id);
     if (!confirm(`Session „${s?.name}“ wirklich löschen? Die Originaldatei wird aus der App entfernt.`)) return;
-    for (const v of s?.videos || []) db.removeVideo(v.id).catch(() => {});
     await db.remove(id);
+    for (const v of s?.videos || []) await dropVideoFile(vKey(v));
     if (state.cur?.rec.id === id) { state.cur = null; $('#current-label').textContent = ''; updateTabs(); }
     return refreshSessions();
   }
@@ -1611,6 +1611,19 @@ function renderTopFlop(list, sorted) {
 let vLoadRun = 0, vMap = null, vtl = null, vRaf = null, vUrl = null, vCur = null, vLastTl = 0, vBase = null, vLastTrack = { i: -1, t: 0 };
 const videoMem = new Map(); // nicht dauerhaft gespeicherte Videos (Speicher voll): nur bis zum Schließen der App
 const vEl = () => $('#video-el');
+// Datei-Schlüssel eines Videos: in eine andere Session übernommene Videos verweisen auf dieselbe Datei (kein zweites Mal speichern)
+const vKey = (v) => v.blobId || v.id;
+async function videoBlob(v) {
+  let blob = videoMem.get(vKey(v));
+  if (!blob && v.stored !== false) { try { blob = (await db.getVideo(vKey(v)))?.blob; } catch (e) { console.warn(e); } }
+  return blob;
+}
+// Datei nur löschen, wenn keine Session mehr darauf verweist
+async function dropVideoFile(key) {
+  const list = await db.list();
+  if (list.some((s) => (s.videos || []).some((x) => vKey(x) === key))) return;
+  await db.removeVideo(key).catch(() => {}); videoMem.delete(key);
+}
 const vTime = (v, sec) => v.start + (v.offsetSec || 0) * 1000 + sec * 1000;
 function videoCovering(t) { return (state.cur?.rec.videos || []).find((v) => v.duration && t >= vTime(v, 0) && t <= vTime(v, v.duration)); }
 function pauseVideo() { const e = vEl(); if (e && !e.paused) e.pause(); stopVideoLoop(); if (typeof vmc !== 'undefined' && vmc.playing) vmcPause(); }
@@ -1636,7 +1649,7 @@ async function addVideos(files, all = false) {
       const own = state.sessions.find((s) => s.id === c?.rec.id && (s.videos || []).some((v) => sameVideo(v, f, m.start)));
       const dup = own || (all && state.sessions.find((s) => (s.videos || []).some((v) => sameVideo(v, f, m.start))));
       if (dup) {
-        const v = dup.videos.find((x) => sameVideo(x, f, m.start)), missing = !(await db.hasVideo(v.id));
+        const v = dup.videos.find((x) => sameVideo(x, f, m.start)), missing = !(await db.hasVideo(vKey(v)));
         if (missing) await storeVideo(dup.id, { ...v }, f);
         done.push({ id: v.id, sid: dup.id }); msgs.push(`🎬 ${f.name}: ${missing ? 'Datei nachgetragen' : 'schon vorhanden'} („${boatName(dup)}“)`); continue;
       }
@@ -1671,13 +1684,65 @@ async function addVideos(files, all = false) {
   if (last && !here && c) return openSession(last.sid, 'video');
   if (state.cur) renderVideo();
 }
+// ---------- Videos dieses Tages: alle Videos der Sessions vom selben Tag, per Haken in diese Session übernehmen ----------
+const dayOf = (ms) => new Date(ms).toDateString();
+function dayVideos() {
+  const c = state.cur; if (!c) return [];
+  const day = dayOf(c.A.summary.start), seen = new Map();
+  for (const s of state.sessions) {
+    if (!s.start || dayOf(s.start) !== day) continue;
+    for (const v of s.videos || []) { const k = vKey(v); if (!seen.has(k) || !v.blobId) seen.set(k, { v, s }); } // Original bevorzugen
+  }
+  return [...seen.values()].sort((a, b) => vTime(a.v, 0) - vTime(b.v, 0));
+}
+function renderDayVideos() {
+  const c = state.cur, box = $('#vday-list'); if (!c) return;
+  const S = c.A.summary, list = dayVideos(), mine = new Set((c.rec.videos || []).map(vKey));
+  $('#vday-text').textContent = `${fmt.date(S.start)} · ${list.length} Video${list.length === 1 ? '' : 's'} in den Sessions dieses Tages. Haken = läuft in „${boatName(c.rec)}“ (Datei wird nicht kopiert).`;
+  box.innerHTML = list.length ? list.map(({ v, s }) => {
+    const k = vKey(v), a = vTime(v, 0), e = vTime(v, v.duration || 0), ov = overlap(a, e || a + 1, S.start, S.end) > 0;
+    const from = s.id === c.rec.id ? 'diese Session' : boatName(s);
+    return `<label class="vday-row ${ov ? '' : 'out'}"><input type="checkbox" data-vk="${esc(k)}" ${mine.has(k) ? 'checked' : ''}>
+      <span class="vday-main"><b>${esc(v.name)}</b><span class="muted small">${fmt.time(a).slice(0, 5)}–${v.duration ? fmt.time(e).slice(0, 5) : '?'} · ${v.duration ? fmt.dur(v.duration) : '–'}${v.size ? ` · ${Math.round(v.size / 1048576)} MB` : ''} · aus ${esc(from)}${ov ? '' : ' · ⚠️ außerhalb dieser Session'}</span></span>
+      ${mine.has(k) ? `<button class="btn sm" type="button" data-vplay="${esc(k)}" title="Dieses Video jetzt abspielen">▶</button>` : ''}</label>`;
+  }).join('') : '<p class="muted">An diesem Tag wurden noch keine Videos hochgeladen.</p>';
+}
+async function toggleDayVideo(key, on) {
+  const c = state.cur; if (!c) return;
+  const src = dayVideos().find((x) => vKey(x.v) === key); if (!src) return;
+  if (on) {
+    if ((c.rec.videos || []).some((x) => vKey(x) === key)) return;
+    const v = { ...src.v, id: newId(), blobId: key, linkedFrom: src.s.id, added: Date.now() };
+    syncVideos(await db.update(c.rec.id, (r) => ({ videos: [...(r.videos || []), v] })));
+    state.videoId = v.id;
+  } else {
+    const v = (c.rec.videos || []).find((x) => vKey(x) === key); if (!v) return;
+    if (vCur && vKey(vCur) === key) { pauseVideo(); vCur = null; state.videoId = null; if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; } vEl().removeAttribute('src'); vEl().load(); }
+    syncVideos(await db.update(c.rec.id, (r) => ({ videos: (r.videos || []).filter((x) => x.id !== v.id) })));
+    await dropVideoFile(key);
+  }
+  state.sessions = await db.list();
+  await refreshSessions(); updateStorageInfo(); renderVideo(); renderDayVideos();
+}
+function bindDayVideos() {
+  const dlg = $('#vday-dlg');
+  $('#video-day-btn').onclick = () => { if (!state.cur) return; renderDayVideos(); dlg.showModal(); };
+  $('#vday-list').onchange = safe(async (e) => { const k = e.target.dataset.vk; if (k != null) await toggleDayVideo(k, e.target.checked); });
+  $('#vday-list').onclick = (e) => {
+    const b = e.target.closest('[data-vplay]'); if (!b) return; e.preventDefault();
+    const v = (state.cur?.rec.videos || []).find((x) => vKey(x) === b.dataset.vplay); if (!v) return;
+    state.videoId = v.id; dlg.close(); renderVideo();
+  };
+  $('#video-input-all').addEventListener('change', () => dlg.open && dlg.close());
+}
+
 // Video-Datei speichern und in der Session eintragen – immer beides, damit nie eine unsichtbare Datei den Speicher füllt
 async function storeVideo(sid, v, f) {
   v.stored = true;
-  try { await db.putVideo({ id: v.id, sessionId: sid, blob: f }); } catch (e) { console.warn(e); v.stored = false; videoMem.set(v.id, f); }
+  try { await db.putVideo({ id: vKey(v), sessionId: sid, blob: f }); } catch (e) { console.warn(e); v.stored = false; videoMem.set(vKey(v), f); }
   let rec;
   try { rec = await db.update(sid, (r) => { const l = r.videos || []; return { videos: l.some((x) => x.id === v.id) ? l.map((x) => (x.id === v.id ? { ...x, stored: v.stored } : x)) : [...l, v] }; }); }
-  catch (e) { if (v.stored) await db.removeVideo(v.id).catch(() => {}); throw e; }
+  catch (e) { if (v.stored && !v.blobId) await db.removeVideo(v.id).catch(() => {}); throw e; }
   syncVideos(rec);
   return rec;
 }
@@ -1732,8 +1797,7 @@ async function loadVideo(v) {
   if (vCur?.id === v.id && vUrl) { vCur = v; updateVideoInfo(); applyPendingSeek(); return; }
   const run = ++vLoadRun;
   stopVideoLoop(); vCur = v; state.videoId = v.id;
-  let blob = videoMem.get(v.id);
-  if (!blob && v.stored !== false) { try { blob = (await db.getVideo(v.id))?.blob; } catch (e) { console.warn(e); } }
+  const blob = await videoBlob(v);
   if (run !== vLoadRun) return; // inzwischen anderes Video gewählt
   if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; }
   $('#video-missing').hidden = !!blob;
@@ -2024,8 +2088,7 @@ function closeVideoCompare(refresh = true) {
 }
 async function vmcLoad(k) {
   const s = vmc.slots[k], el = vmcEl(k);
-  let blob = videoMem.get(s.v.id);
-  if (!blob && s.v.stored !== false) { try { blob = (await db.getVideo(s.v.id))?.blob; } catch (e) { console.warn(e); } }
+  const blob = await videoBlob(s.v);
   if (!vmc.open || vmc.slots[k] !== s) return; // inzwischen geschlossen oder anders gewählt
   if (vmc.urls[k]) { URL.revokeObjectURL(vmc.urls[k]); vmc.urls[k] = null; }
   if (!blob) { el.removeAttribute('src'); el.load(); toast(`Video „${s.v.name}“ ist auf diesem Gerät nicht gespeichert`); }
@@ -2170,6 +2233,7 @@ function setVideoSync(on) {
 
 function bindVideo() {
   const el = vEl();
+  bindDayVideos();
   bindVideoCompare();
   $('#video-input').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; safe(addVideos)(f); };
   $('#video-input-all').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; safe(addVideos)(f, true); };
@@ -2203,8 +2267,9 @@ function bindVideo() {
   $('#video-del').onclick = safe(async () => {
     const v = vCur, c = state.cur; if (!v || !c) return;
     if (!confirm(`Video „${v.name}“ aus dieser Session entfernen?`)) return;
-    pauseVideo(); await db.removeVideo(v.id).catch(() => {}); videoMem.delete(v.id);
+    pauseVideo();
     vCur = null; state.videoId = null; syncVideos(await db.update(c.rec.id, (r) => ({ videos: (r.videos || []).filter((x) => x.id !== v.id) })));
+    await dropVideoFile(vKey(v));
     if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; } el.removeAttribute('src'); el.load();
     await refreshSessions(); updateStorageInfo(); renderVideo();
   });
