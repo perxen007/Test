@@ -410,3 +410,12 @@ body[data-view="home"] .home-btn { display: none !important; }
 .vmc-shift { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .vmc-shr { width: min(220px, 36vw); }
 .vmc-shv { font-variant-numeric: tabular-nums; min-width: 8.5em; font-size: 13px; }
+
+/* Vergleich: ausklappbare Karte unter jeder Auswertung */
+.submap { margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.submap > summary { cursor: pointer; padding: 10px 12px; font-weight: 600; list-style: none; user-select: none; min-height: 44px; display: flex; align-items: center; gap: 6px; }
+.submap > summary::-webkit-details-marker { display: none; }
+.submap > summary::before { content: '▸'; transition: transform .15s; display: inline-block; }
+.submap[open] > summary::before { transform: rotate(90deg); }
+.submap-map { height: clamp(240px, 40vh, 420px); margin: 0 10px; border-radius: 8px; }
+.submap-info { margin: 6px 12px 10px; }

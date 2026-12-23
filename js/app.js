@@ -23,7 +23,9 @@ const state = {
   compare: new Set(JSON.parse(localStore('compare') || '[]')),
   cache: new Map(),
   sync: localStore('sync') === '1', // Zeitleiste an Kartenausschnitt gekoppelt
-  vOnly: localStore('vonly') === '1', // Video: Karte zeigt nur den Abschnitt, den das Video abdeckt
+  vOnly: localStore('vonly') === '1',
+  cmpOnly: localStore('cmponly') === '1', // Vergleich: Karte zeigt nur den Zeitleisten-Bereich
+  subOpen: new Set((localStore('subopen') || '').split(',').filter(Boolean)), // aufgeklappte Abschnitts-Karten // Video: Karte zeigt nur den Abschnitt, den das Video abdeckt
   vFuture: localStore('vfuture') !== '0', // Video: kommender Track grau
   pselMode: localStore('pselmode') || 'sec',
   cmpWin: localStore('cmpwin') === '1', // Vergleich: Zeitleisten an Kartenausschnitt gekoppelt
@@ -1148,26 +1150,29 @@ async function renderCompare() {
     <div class="cmp-main${items.length > 2 ? ' many' : ''}">
       <div class="card"><h3>Tracks</h3><div id="cmp-map" class="cmp-map"></div><p class="muted small" id="cmp-shade"></p>
         ${sync ? `<div class="timeline-bar cmp-bar x-only"><div class="seg" id="cmp-sync-seg" title="Zeitleisten an den Kartenausschnitt koppeln"><button data-s="0">Ganze Session</button><button data-s="1">🔗 Kartenausschnitt</button></div>
+          <button class="btn sm" id="cmp-only" title="Karte zeigt nur den Teil der Tracks, der auf den Zeitleisten gerade zu sehen ist (Zeitleiste aufziehen = Bereich wählen)">✂ Nur Zeitleisten-Bereich</button>
           <button class="btn sm" id="cmp-future" title="Ab dem Zeitleisten-Cursor kommenden Track grau darstellen">◐ Zukunft grau</button><span class="muted small" id="cmp-sync-info"></span></div>` : ''}
         ${sync ? `<div class="${sI.length > 3 ? 'tl-compact' : ''}"><h3 style="margin-top:12px">Zeitleisten (zeitgleich) <span class="muted small" style="text-transform:none;letter-spacing:0">Finger/Maus auf der Zeitleiste = alle Boote auf der Karte · Aufziehen (iPad: Doppeltipp + wischen oder 2 Finger) = Zoom (alle gleich) · Doppelklick/-tipp = alles</span></h3>
         ${sI.map((it, k) => `<div class="tl-row"><div class="tl-label"><i style="background:${sC[k]}"></i>${esc(sN[k])}</div><div class="timeline" id="cmp-tl-${k}"></div></div>`).join('')}</div>` : ''}</div>
       <div class="card table-card cmp-kpi" style="margin:0"><h3>Kennzahlen</h3>${table}<p class="muted small">Grün = bester Wert der Reihe.</p></div>
     </div>
-    ${sync ? '<div class="card x-only" style="margin-top:12px"><h3>Ladder: Luv-Abstand zum Referenzboot (+ = weiter in Luv)</h3><div id="cmp-ladder" class="ladder"></div></div>' : ''}
+    ${sync ? '<div class="card x-only" style="margin-top:12px"><h3>Ladder: Luv-Abstand zum Referenzboot (+ = weiter in Luv)</h3><div id="cmp-ladder" class="ladder"></div><details class="submap" id="sm-ladder"><summary>🗺 Karte zu diesem Abschnitt</summary><div class="submap-map map"></div><p class="muted small submap-info"></p></details></div>' : ''}
     ${sync ? `<div class="card" style="margin-top:12px" id="st-card"><h3>⏱️ Speedtest – wer ist schneller, wenn beide nebeneinander segeln?</h3>
       <div class="st-ctl">Boot <select id="st-b">${sN.map((nm, k) => `<option value="${k}" ${k === 1 ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
         gegen Referenz <select id="st-a">${sN.map((nm, k) => `<option value="${k}" ${k === 0 ? 'selected' : ''}>${esc(nm)}</option>`).join('')}</select>
         <span class="muted small">max. Abstand <input id="st-dist" type="number" min="50" max="2000" step="50" value="${state.stDist || 400}"> m</span></div>
-      <div id="st-body"></div></div>` : ''}
-    <div class="card x-only" style="margin-top:12px" id="mc-card"><h3>🔄 Wendenvergleich – zwei Manöver direkt nebeneinander</h3><div class="st-ctl" id="mc-ctl"></div><div id="mc-body"></div></div>
+      <div id="st-body"></div><details class="submap" id="sm-st"><summary>🗺 Karte zu diesem Abschnitt</summary><div class="submap-map map"></div><p class="muted small submap-info"></p></details></div>` : ''}
+    <div class="card x-only" style="margin-top:12px" id="mc-card"><h3>🔄 Wendenvergleich – zwei Manöver direkt nebeneinander</h3><div class="st-ctl" id="mc-ctl"></div><div id="mc-body"></div><details class="submap" id="sm-mc"><summary>🗺 Karte zu diesem Abschnitt</summary><div class="submap-map map"></div><p class="muted small submap-info"></p></details></div>
     <div class="cmp-grid x-only">
       <div class="card"><h3>Verlorene Meter je Wende</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.metersLost)), colors, names, 'm')}
         <h3>Wendewinkel</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.angle)), colors, names, '°')}
         <h3>Überschießende Krängung</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.overshoot)), colors, names, '°')}
         <h3>Zeit bis 90 % Speed</h3>${charts.stripPlot(tacks.map((l) => l.map((m) => m.t90)), colors, names, 's')}</div>
       <div class="card"><h3>Wende-Steckbrief (Median je Boot)</h3><div id="cmp-fp-speed" class="fp"></div><div id="cmp-fp-heel" class="fp"></div>${items.some((it) => it.A.bio.length) ? '<div id="cmp-fp-hr" class="fp"></div>' : ''}</div>
+      <div class="card" style="grid-column:1/-1"><details class="submap" id="sm-tacks"><summary>🗺 Karte: alle ausgewerteten Wenden</summary><div class="submap-map map"></div><p class="muted small submap-info"></p></details></div>
     </div>`;
   // Karte (nur sinnvoll, wenn die Reviere nah beieinander liegen)
+  subMapsReset();
   if (cmpMap) { cmpMap.map.remove(); cmpMap = null; }
   cmpX = null;
   const km = farKm(sI);
@@ -1198,12 +1203,27 @@ async function renderCompare() {
     // Schalter Kartenausschnitt / Zukunft grau
     $$('#cmp-sync-seg button').forEach((b) => b.classList.toggle('active', (b.dataset.s === '1') === state.cmpWin));
     $('#cmp-sync-seg').onclick = (e) => { const s = e.target.closest('button')?.dataset.s; if (s) setCmpWin(s === '1'); };
+    const ob = $('#cmp-only'); ob.classList.toggle('active', state.cmpOnly);
+    ob.onclick = () => {
+      state.cmpOnly = !state.cmpOnly; localStore('cmponly', state.cmpOnly ? '1' : '0'); ob.classList.toggle('active', state.cmpOnly);
+      const X = cmpX; if (!X) return;
+      const sx = X.tls?.[0]?.scales.x;
+      if (state.cmpOnly && sx && Number.isFinite(sx.min)) { X.busyUntil = 0; cmpFromTimeline(sx.min, sx.max); }
+      else if (!state.cmpOnly && !state.cmpWin) { X.win = null; X.highlight = false; X.restore = true; X.mapQuietUntil = Date.now() + 500; cmpMap?.show(X.tracks, { fit: true }); X.restore = false; cmpDraw(); }
+      else cmpDraw();
+      cmpInfo();
+    };
     const fb = $('#cmp-future'); fb.classList.toggle('active', state.cmpFuture);
     fb.onclick = () => { state.cmpFuture = !state.cmpFuture; localStore('cmpfuture', state.cmpFuture ? '1' : '0'); fb.classList.toggle('active', state.cmpFuture); if (cmpX) cmpX.highlight = false; cmpDraw(); cmpInfo(); };
     cmpInfo();
     if (state.cmpWin && !state.simple) setTimeout(cmpSyncFromMap, 700);
   }
   renderManCompare(items, names, colors, sync);
+  subMap('sm-tacks', () => {
+    const segs = []; items.forEach((it, k) => tacks[k].forEach((m) => segs.push(manSeg(it, m, colors[k]))));
+    return farKm(items) > 20 ? { tracks: [], info: 'Die Sessions liegen in verschiedenen Revieren – keine gemeinsame Karte.' }
+      : { tracks: segs, info: `${segs.length} Wenden (je 15 s davor bis 30 s danach), Farbe = Boot · wie in den Diagrammen oben` };
+  });
   // Steckbrief
   const groups = items.map((it, k) => ({ name: names[k], list: tacks[k] })).filter((g) => g.list.length);
   if (groups.length) {
@@ -1222,7 +1242,13 @@ async function renderCompare() {
       const up = (it) => { const i = Math.min(it.track.t.length - 1, lowerBound(it.track.t, t)); const x = (it.track.lon[i] - R.lon0) * kx, y = (it.track.lat[i] - R.lat0) * 111320; return x * Math.sin(W) + y * Math.cos(W); };
       const u0 = up(ref); xs.push(t / 1000); sI.forEach((it, k) => series[k].push(up(it) - u0));
     }
-    cmpCharts.push(charts.ladderChart($('#cmp-ladder'), xs, series, sN, sC));
+    const lad = charts.ladderChart($('#cmp-ladder'), xs, series, sN, sC);
+    cmpCharts.push(lad);
+    subMap('sm-ladder', () => {
+      const a = Math.max(t0, (lad.scales.x.min ?? t0 / 1000) * 1000), b = Math.min(t1, (lad.scales.x.max ?? t1 / 1000) * 1000);
+      return { tracks: sI.map((it, k) => boatSeg(it, sC[k], a, b)), info: `${fmt.time(a).slice(0, 5)}–${fmt.time(b).slice(0, 5)} · wie im Ladder-Diagramm (aufziehen = zoomen, Doppelklick = alles)` };
+    });
+    chartLinkSubMap(lad, 'sm-ladder', () => sI.map((it, k) => [it, sC[k]]));
     const run = () => renderSpeedTest(sI, sN, sC);
     $('#st-a').onchange = run; $('#st-b').onchange = run; $('#st-dist').onchange = (e) => { state.stDist = +e.target.value || 400; run(); };
     run();
@@ -1238,7 +1264,7 @@ function cmpDraw() {
   const faint = [], gray = [], col = [];
   for (const b of X.tracks) {
     const A = b.A; let i0 = b.i0 ?? 0, i1 = b.i1 ?? A.P.n - 1;
-    if (X.win) { faint.push({ ...b, alpha: 0.18 }); i0 = Math.max(i0, idxAt(A, X.win[0])); i1 = Math.min(i1, idxAt(A, X.win[1])); if (i1 <= i0) continue; }
+    if (X.win) { if (!state.cmpOnly) faint.push({ ...b, alpha: 0.18 }); i0 = Math.max(i0, idxAt(A, X.win[0])); i1 = Math.min(i1, idxAt(A, X.win[1])); if (i1 <= i0) continue; }
     if (state.cmpFuture && X.T != null) {
       const k = Math.max(i0, Math.min(i1, idxAt(A, X.T)));
       gray.push({ ...b, colorKey: 'none', fixedColor: '#b4bdca', shade: null, alpha: 0.7, i0: k, i1 }); col.push({ ...b, i0, i1: k });
@@ -1251,6 +1277,7 @@ function cmpInfo(txt) {
   const el = $('#cmp-sync-info'); if (!el) return;
   const X = cmpX;
   el.textContent = txt || (state.cmpWin ? (X?.win ? `${fmt.time(X.win[0]).slice(0, 5)}–${fmt.time(X.win[1]).slice(0, 5)} im Ausschnitt` : 'ganzer Track sichtbar – Karte zoomen oder Zeitleiste aufziehen')
+    : state.cmpOnly ? (X?.win ? `nur ${fmt.time(X.win[0]).slice(0, 5)}–${fmt.time(X.win[1]).slice(0, 5)} auf der Karte` : 'Zeitleiste aufziehen = nur diesen Bereich auf der Karte zeigen')
     : (state.cmpFuture ? 'Cursor auf der Zeitleiste bewegen – danach kommender Track grau' : ''));
 }
 // Karte → Zeitleisten: Zeitraum, in dem ein Boot im sichtbaren Ausschnitt ist; Zeiten ohne Boot im Ausschnitt grau
@@ -1274,7 +1301,7 @@ function cmpSyncFromMap() {
 }
 // Zeitleiste aufgezogen → Karte zeigt diesen Zeitraum aller Boote
 function cmpFromTimeline(min, max) {
-  const X = cmpX; if (!X || !state.cmpWin || !cmpMap || Date.now() < X.busyUntil) return;
+  const X = cmpX; if (!X || !(state.cmpWin || state.cmpOnly) || !cmpMap || Date.now() < X.busyUntil) return;
   X.busyUntil = Date.now() + 60; X.highlight = false; X.restore = true;
   const whole = min * 1000 <= X.t0 + 2000 && max * 1000 >= X.t1 - 2000;
   X.win = whole ? null : [min * 1000, max * 1000];
@@ -1300,6 +1327,58 @@ function setCmpWin(on) {
     X.mapQuietUntil = Date.now() + 500; cmpMap?.show(X.tracks, { fit: true }); X.restore = false; cmpDraw();
   }
   cmpInfo();
+}
+
+// ---------- Vergleich: ausklappbare Karte je Auswertung (zeigt genau den Abschnitt der Auswertung) ----------
+const subMaps = new Map();
+const boatSeg = (it, color, a, b) => ({ A: it.A, colorKey: 'none', widthKey: 'none', fixedColor: color, baseWidth: 3, i0: idxAt(it.A, a), i1: idxAt(it.A, b) });
+const manSeg = (it, m, color) => { const s = it.A.P.s; return { A: it.A, colorKey: 'none', widthKey: 'none', fixedColor: color, baseWidth: 4, i0: lowerBound(s, m.s - 15), i1: Math.min(it.A.P.n - 1, lowerBound(s, m.s + 30)) }; };
+function subMapsReset() { for (const o of subMaps.values()) { clearTimeout(o.tm); o.map?.map.remove(); } subMaps.clear(); }
+// get() → { tracks, info }; Karte wird erst beim Aufklappen gebaut
+function subMap(id, get) {
+  const det = $('#' + id); if (!det) return;
+  let o = subMaps.get(id);
+  if (!o || o.det !== det) {
+    if (o) o.map?.map.remove();
+    o = { det, map: null, get, tm: 0 }; subMaps.set(id, o);
+    if (state.subOpen.has(id)) det.open = true;
+    det.addEventListener('toggle', () => {
+      if (det.open) state.subOpen.add(id); else state.subOpen.delete(id);
+      localStore('subopen', [...state.subOpen].join(','));
+      if (det.open) subMapDraw(id);
+    });
+  }
+  o.get = get;
+  subMapDraw(id);
+}
+function subMapDraw(id) {
+  const o = subMaps.get(id); if (!o || !o.det.open || !o.det.isConnected) return;
+  const r = o.get() || { tracks: [] }, el = o.det.querySelector('.submap-map');
+  o.det.querySelector('.submap-info').innerHTML = r.info || '';
+  const tracks = r.tracks.filter((t) => t.i1 > t.i0);
+  el.hidden = !tracks.length; if (!tracks.length) return;
+  if (!o.map) o.map = new MapView(el);
+  o.map.setCursor([]);
+  o.map.show(tracks, { fit: false });
+  clearTimeout(o.tm);
+  o.tm = setTimeout(() => {
+    o.map.map.invalidateSize();
+    const b = L.latLngBounds([]);
+    for (const T of tracks) { const st = Math.max(1, Math.floor((T.i1 - T.i0) / 300)); for (let i = T.i0; i <= T.i1; i += st) b.extend([T.A.track.lat[i], T.A.track.lon[i]]); b.extend([T.A.track.lat[T.i1], T.A.track.lon[T.i1]]); }
+    if (b.isValid()) o.map.map.fitBounds(b, { padding: [24, 24], maxZoom: 18, animate: false });
+  }, 60);
+}
+// Diagramm (uPlot, x = Zeit in s) → Karte: Zoomen zeigt den Bereich, Finger/Maus setzt die Boote auf die Karte
+function chartLinkSubMap(u, id, boats) {
+  if (!u) return;
+  let tm = 0;
+  (u.hooks.setScale ||= []).push((uu, key) => { if (key !== 'x') return; clearTimeout(tm); tm = setTimeout(() => subMapDraw(id), 150); });
+  (u.hooks.setCursor ||= []).push((uu) => {
+    const o = subMaps.get(id); if (!o?.map || !o.det.open) return;
+    const k = uu.cursor.idx; if (k == null) return o.map.setCursor([]);
+    const T = uu.data[0][k] * 1000;
+    o.map.setCursor(boats().map(([it, color]) => { const t = it.track.t; if (T < t[0] || T > t[t.length - 1]) return null; const i = idxAt(it.A, T); return { lat: it.track.lat[i], lon: it.track.lon[i], hdg: it.A.P.hdg[i], color }; }).filter(Boolean));
+  });
 }
 
 // ---------- Wendenvergleich: je Boot ein Manöver wählen ----------
@@ -1329,7 +1408,7 @@ function renderManCompare(items, names, colors, sync) {
   $('#mc-mb').onchange = (e) => { mc.mb = +e.target.value; rer(); };
   mcCharts.forEach(charts.destroy); mcCharts = [];
   const mA = mans(mc.a)[mc.ma], mB = mans(mc.b)[mc.mb], body = $('#mc-body');
-  if (!mA || !mB) { body.innerHTML = '<p class="muted">Keine Manöver erkannt.</p>'; return; }
+  if (!mA || !mB) { body.innerHTML = '<p class="muted">Keine Manöver erkannt.</p>'; subMap('sm-mc', () => ({ tracks: [], info: 'Keine Manöver erkannt.' })); return; }
   const lA = `${names[mc.a]} ${fmt.time(mA.t).slice(0, 5)}`, lB = `${names[mc.b]} ${fmt.time(mB.t).slice(0, 5)}`;
   // Zeilen: [Titel, Wert, Einheit, Nachkommastellen, besser: 1 = größer, -1 = kleiner, 0 = neutral]
   const rows = manRows(mA, mB);
@@ -1341,6 +1420,7 @@ function renderManCompare(items, names, colors, sync) {
         return `<tr><td class="muted">${t}</td><td>${cell(a, d, u)}</td><td>${cell(b, d, u)}</td><td class="${cls}">${Number.isFinite(df) ? (cls ? (df > 0 ? '+' : '') + n1(df, d) : '±0') + u : '–'}</td></tr>`; }).join('')}
       </tbody></table><p class="muted small">Differenz = rechts − links; grün = rechtes Manöver besser.</p></div>
       <div><div id="mc-fp-speed" class="fp"></div><div id="mc-fp-heel" class="fp"></div><div id="mc-fp-vmg" class="fp"></div></div></div>`;
+  subMap('sm-mc', () => ({ tracks: [manSeg(items[mc.a], mA, cA), manSeg(items[mc.b], mB, cB)], info: `${esc(lA)} und ${esc(lB)} · je 15 s davor bis 30 s danach` }));
   const groups = [{ name: lA, list: [mA] }, { name: lB, list: [mB] }];
   for (const [k, title, unit] of [['speed', 'Speed (kn)', ''], ['heel', 'Krängung (°, + = neue Leeseite)', '°'], ['vmg', 'VMG in Kursrichtung (kn)', '']]) mcCharts.push(charts.fingerprint($('#mc-fp-' + k), groups, k, { title, unit, colors: [cA, cB], medianOnly: true }));
   $('#mc-map').onclick = () => {
@@ -1357,9 +1437,11 @@ let stChart = null;
 function renderSpeedTest(items, names, colors) {
   const ia = +$('#st-a').value, ib = +$('#st-b').value, body = $('#st-body');
   charts.destroy(stChart); stChart = null;
-  if (ia === ib) { body.innerHTML = '<p class="muted">Bitte zwei verschiedene Boote wählen.</p>'; return; }
+  if (ia === ib) { body.innerHTML = '<p class="muted">Bitte zwei verschiedene Boote wählen.</p>'; subMap('sm-st', () => ({ tracks: [], info: 'Bitte zwei verschiedene Boote wählen.' })); return; }
   const r = speedTest(items[ia], items[ib], { maxDist: state.stDist || 400, minDur: 20 });
   const nA = esc(names[ia]), nB = esc(names[ib]);
+  let sel = null;
+  if (!r || !r.segments.length) subMap('sm-st', () => ({ tracks: [], info: 'Keine Test-Abschnitte gefunden.' }));
   if (!r || !r.segments.length) { body.innerHTML = `<p class="muted">Keine Abschnitte gefunden, in denen ${nA} und ${nB} näher als ${state.stDist || 400} m auf gleichem Kurs und Bug segeln (ohne Manöver, mind. 20 s). Abstand erhöhen?</p>`; return; }
   const g = (v, unit = ' m/min') => Number.isFinite(v) ? `<span class="${v >= 0 ? 'gain-pos' : 'gain-neg'}">${v > 0 ? '+' : ''}${n1(v, 1)}${unit}</span>` : '–';
   const box = (label, S) => S.n ? `<div class="kpi"><div class="k-label">${label} · ${S.n} Abschnitte · ${fmt.dur(S.dur)}</div><div class="k-val">${g(S.gainVmg, '')}<small>m/min</small></div>
@@ -1374,9 +1456,22 @@ function renderSpeedTest(items, names, colors) {
     <p class="muted small">Zeile antippen = Abschnitt auf der Karte zeigen. Werte in m/min.</p>`;
   stChart = charts.ladderChart($('#st-chart'), r.xs, [r.vmg, r.fwd, r.hgt], [`${nB}: Vorsprung in Windrichtung`, 'vorne (+) / hinten (−)', 'Luv (+) / Lee (−)'], ['#22c55e', colors[ib], '#a855f7']);
   cmpCharts.push(stChart);
+  const stSeg = (s) => [{ A: items[ia].A, colorKey: 'none', widthKey: 'none', fixedColor: colors[ia], baseWidth: 4, i0: s.iA[0], i1: s.iA[1] },
+    { A: items[ib].A, colorKey: 'none', widthKey: 'none', fixedColor: colors[ib], baseWidth: 4, i0: s.iB[0], i1: s.iB[1] }];
+  subMap('sm-st', () => {
+    if (sel != null) { const s = r.segments[sel]; return { tracks: stSeg(s), info: `Abschnitt ${fmt.time(s.t0).slice(0, 5)} · ${Math.round(s.dur)} s – nochmal antippen = alle Abschnitte` }; }
+    const x = stChart?.scales.x, a = (x?.min ?? -Infinity) * 1000, b = (x?.max ?? Infinity) * 1000;
+    const segs = r.segments.filter((s) => s.t0 + s.dur * 1000 >= a && s.t0 <= b);
+    return { tracks: segs.flatMap(stSeg), info: `${segs.length} von ${r.segments.length} Test-Abschnitten (wie im Diagramm; Zeile antippen = nur diesen)` };
+  });
+  chartLinkSubMap(stChart, 'sm-st', () => [[items[ia], colors[ia]], [items[ib], colors[ib]]]);
   $('#st-table').onclick = (e) => {
-    const tr = e.target.closest('tr[data-s]'); if (!tr || !cmpMap) return;
-    const s = r.segments[+tr.dataset.s];
+    const tr = e.target.closest('tr[data-s]'); if (!tr) return;
+    const k = +tr.dataset.s;
+    if (sel === k) { sel = null; tr.classList.remove('sel'); return subMapDraw('sm-st'); }
+    sel = k; subMapDraw('sm-st');
+    if (!cmpMap) return;
+    const s = r.segments[k];
     $$('#st-table tr').forEach((x) => x.classList.toggle('sel', x === tr));
     if (cmpX) { cmpX.highlight = true; cmpInfo('Speedtest-Abschnitt hervorgehoben – „Ganze Session“ zeigt wieder alle Tracks'); }
     cmpMap.show([{ A: items[ia].A, colorKey: 'none', widthKey: 'none', fixedColor: colors[ia], baseWidth: 4, i0: s.iA[0], i1: s.iA[1] },
