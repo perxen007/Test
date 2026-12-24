@@ -9,6 +9,7 @@ import { analyzeBio, overlap, ZONES, estimateOffset, boatDistance } from './bio.
 import { videoMeta, hourFix, plausibleFixes, videoOverlap } from './video.js';
 import { speedTest } from './speedtest.js';
 import { findStarts, startStats, startFleet } from './start.js';
+import { VideoClip, SyncClock } from './player.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -1441,17 +1442,16 @@ async function smvOpen(o) {
   smvClose(o, true);
   const clips = o.clips.filter((c) => c.v).slice(0, 4); if (!clips.length) return smvClose(o);
   const grid = o.det.querySelector('.smv-grid'), ctl = o.det.querySelector('.smv-ctl');
-  const V = o.vid = { key: o.clips.map((c) => `${c.v?.id}|${c.a}|${c.b}`).join(';'), players: [], r: 0, playing: false, raf: null,
+  const V = o.vid = { key: o.clips.map((c) => `${c.v?.id}|${c.a}|${c.b}`).join(';'), players: [], r: 0, clock: null, get playing() { return !!this.clock?.running; },
     len: Math.max(...o.clips.map((c) => (c.b - c.a) / 1000)), absolute: o.clips.every((c) => c.a === o.clips[0].a), focus: clips.length === 1 ? 0 : null };
   grid.classList.remove('focus'); o.det.querySelector('.submap-body').classList.remove('focus'); o.det.querySelector('[data-smv-all]').hidden = true;
   grid.innerHTML = clips.map((c, k) => `<div class="smv" title="${clips.length > 1 ? 'Antippen = nur dieses Video groß' : 'Antippen = Abspielen/Pause'}"><video playsinline muted preload="auto"></video><div class="video-hud" data-h="${k}"></div><div class="vmc-nov" hidden>kein Video zu diesem Zeitpunkt</div></div>`).join('');
   grid.hidden = false; ctl.hidden = false; o.det.querySelector('.submap-body').classList.add('with-vid');
   for (const [k, c] of clips.entries()) {
-    const box = grid.children[k], el = box.querySelector('video'), blob = await videoBlob(c.v);
-    if (o.vid !== V) return; // inzwischen geschlossen
-    const p = { c, el, box, url: blob ? URL.createObjectURL(blob) : null };
-    if (p.url) { el.src = p.url; el.addEventListener('loadedmetadata', () => { if (o.vid === V) smvShow(o, V.r, true); }); }
-    else box.querySelector('.vmc-nov').textContent = `Video „${c.v.name}“ ist auf diesem Gerät nicht gespeichert`;
+    const box = grid.children[k], p = { c, box, clip: new VideoClip(box.querySelector('video'), box.querySelector('.vmc-nov')) };
+    const ok = await p.clip.load(c.v, videoBlob, () => { if (o.vid === V) smvShow(o, V.r, true); });
+    if (o.vid !== V) { p.clip.unload(); return; } // inzwischen geschlossen
+    if (!ok) box.querySelector('.vmc-nov').textContent = `Video „${c.v.name}“ ist auf diesem Gerät nicht gespeichert`;
     V.players.push(p);
   }
   const pos = ctl.querySelector('[data-smv-pos]'); pos.max = Math.round(V.len * 10) / 10;
@@ -1463,7 +1463,7 @@ async function smvOpen(o) {
 function smvClose(o, keepCtl = false) {
   const V = o.vid; if (!V && keepCtl) return;
   smvPause(o);
-  if (V) for (const p of V.players) { p.el.removeAttribute('src'); p.el.load(); if (p.url) URL.revokeObjectURL(p.url); }
+  if (V) for (const p of V.players) p.clip.unload();
   o.vid = null;
   if (!keepCtl) {
     const grid = o.det.querySelector('.smv-grid'); grid.innerHTML = ''; grid.hidden = true; grid.classList.remove('focus');
@@ -1495,11 +1495,9 @@ function smvShow(o, r, seek, from = null) {
   ctl.querySelector('[data-smv-pos]').value = r;
   ctl.querySelector('.smv-t').textContent = V.absolute ? fmt.time(o.clips[0].a + r * 1000) : `${n1(r - 15)} s zum Manöver`;
   for (const [k, p] of V.players.entries()) {
-    if (V.focus != null && k !== V.focus) { if (!p.el.paused) p.el.pause(); continue; } // nur das gewählte Video
-    const T = p.c.a + r * 1000, sec = (T - vTime(p.c.v, 0)) / 1000, ok = !!p.url && sec >= 0 && sec <= p.c.v.duration;
-    p.box.querySelector('.vmc-nov').hidden = ok;
-    if (ok && p.el.readyState >= 1 && (seek || Math.abs(p.el.currentTime - sec) > 0.35)) p.el.currentTime = sec;
-    if (!ok && !p.el.paused) p.el.pause();
+    if (V.focus != null && k !== V.focus) { p.clip.pause(); continue; } // nur das gewählte Video
+    const T = p.c.a + r * 1000;
+    p.clip.show((T - vTime(p.c.v, 0)) / 1000, seek, p.c.v.duration);
     const A = p.c.it.A, i = idxAt(A, T);
     p.box.querySelector('.video-hud').innerHTML = `<b><i class="vm-dot" style="background:${p.c.color}"></i> ${esc(p.c.name)}${p.c.label ? ' · ' + p.c.label : ''}</b><br>${fmt.time(T)}<br><span class="big">${n1(A.P.sog[i])}</span> kn · VMG ${n1(Math.abs(A.vmg[i]))}`;
   }
@@ -1520,23 +1518,17 @@ function smvFocus(o, k) {
 function smvPlay(o) {
   const V = o.vid; if (!V) return;
   if (V.r >= V.len - 0.1) smvShow(o, 0, true);
-  const ctl = o.det.querySelector('.smv-ctl'), rate = +ctl.querySelector('[data-smv-rate]').value || 1, r0 = V.r, t0 = performance.now();
-  V.playing = true; ctl.querySelector('[data-smv-pp]').textContent = '⏸ Pause';
-  for (const p of V.players) p.el.playbackRate = rate;
-  const step = () => {
-    if (!V.playing || o.vid !== V) return;
-    const r = r0 + (performance.now() - t0) / 1000 * rate;
-    if (r >= V.len) { smvPause(o); return smvShow(o, V.len, true); }
-    smvShow(o, r, false);
-    for (const [k, p] of V.players.entries()) if ((V.focus == null || k === V.focus) && p.url && p.box.querySelector('.vmc-nov').hidden && p.el.paused) p.el.play().catch(() => {});
-    V.raf = requestAnimationFrame(step);
-  };
-  V.raf = requestAnimationFrame(step);
+  const ctl = o.det.querySelector('.smv-ctl'), rate = +ctl.querySelector('[data-smv-rate]').value || 1;
+  ctl.querySelector('[data-smv-pp]').textContent = '⏸ Pause';
+  const playAll = (rt) => V.players.forEach((p, k) => { if (V.focus == null || k === V.focus) p.clip.play(rt); });
+  playAll(rate);
+  V.clock ||= new SyncClock((r) => { if (o.vid !== V) return V.clock.stop(); smvShow(o, r, false); playAll(); }, (len) => { smvPause(o); smvShow(o, len, true); });
+  V.clock.start(V.r, rate, V.len);
 }
 function smvPause(o) {
   const V = o.vid; if (!V) return;
-  V.playing = false; if (V.raf) cancelAnimationFrame(V.raf); V.raf = null;
-  for (const p of V.players) if (!p.el.paused) p.el.pause();
+  V.clock?.stop();
+  for (const p of V.players) p.clip.pause();
   const b = o.det.querySelector('[data-smv-pp]'); if (b) b.textContent = '▶ Abspielen';
 }
 function bindSubMapVideo(o) {
@@ -1848,7 +1840,7 @@ function renderTopFlop(list, sorted) {
 }
 
 // ---------- Video ----------
-let vLoadRun = 0, vMap = null, vtl = null, vRaf = null, vUrl = null, vCur = null, vLastTl = 0, vBase = null, vLastTrack = { i: -1, t: 0 };
+let vClipMain = null, vMap = null, vtl = null, vRaf = null, vCur = null, vLastTl = 0, vBase = null, vLastTrack = { i: -1, t: 0 };
 const videoMem = new Map(); // nicht dauerhaft gespeicherte Videos (Speicher voll): nur bis zum Schließen der App
 const vEl = () => $('#video-el');
 // Datei-Schlüssel eines Videos: in eine andere Session übernommene Videos verweisen auf dieselbe Datei (kein zweites Mal speichern)
@@ -1866,6 +1858,8 @@ async function dropVideoFile(key) {
 }
 const vTime = (v, sec) => v.start + (v.offsetSec || 0) * 1000 + sec * 1000;
 function videoCovering(t) { return (state.cur?.rec.videos || []).find((v) => v.duration && t >= vTime(v, 0) && t <= vTime(v, v.duration)); }
+const vClip = () => (vClipMain ||= new VideoClip(vEl()));
+function unloadMainVideo() { vCur = null; vClip().unload(); }
 function pauseVideo() { const e = vEl(); if (e && !e.paused) e.pause(); stopVideoLoop(); if (typeof vmc !== 'undefined' && vmc.playing) vmcPause(); }
 
 function probeDuration(file) {
@@ -1992,7 +1986,7 @@ async function toggleDayVideo(key, on) {
     state.videoId = v.id;
   } else {
     const v = (c.rec.videos || []).find((x) => vKey(x) === key); if (!v) return;
-    if (vCur && vKey(vCur) === key) { pauseVideo(); vCur = null; state.videoId = null; if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; } vEl().removeAttribute('src'); vEl().load(); }
+    if (vCur && vKey(vCur) === key) { pauseVideo(); unloadMainVideo(); state.videoId = null; }
     syncVideos(await db.update(c.rec.id, (r) => ({ videos: (r.videos || []).filter((x) => x.id !== v.id) })));
     await dropVideoFile(key);
   }
@@ -2061,7 +2055,7 @@ async function renderVideo() {
   // Vergleich gehört zur Session, in der er geöffnet wurde: nach Sessionwechsel, neuer Auswertung oder Löschen schließen
   if (vmc.open && (!vids.length || vmc.forA !== A || !vmc.slots.every((s) => state.sessions.some((x) => x.id === s.c.rec.id)))) closeVideoCompare(false);
   if (state.vWin) setTimeout(videoSyncFromMap, 300);
-  if (!vids.length) { vCur = null; if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; } return; }
+  if (!vids.length) { vCur = null; vClip().free(); return; }
   const v = vids.find((x) => x.id === state.videoId) || vids[0];
   $('#video-select').value = v.id;
   await loadVideo(v);
@@ -2069,17 +2063,13 @@ async function renderVideo() {
 
 async function loadVideo(v) {
   const el = vEl();
-  if (vCur?.id === v.id && vUrl) { vCur = v; updateVideoInfo(); applyPendingSeek(); return; }
-  const run = ++vLoadRun;
+  if (vCur?.id === v.id && vClip().loaded) { vCur = v; updateVideoInfo(); applyPendingSeek(); return; }
   stopVideoLoop(); vCur = v; state.videoId = v.id;
-  const blob = await videoBlob(v);
-  if (run !== vLoadRun) return; // inzwischen anderes Video gewählt
-  if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; }
-  $('#video-missing').hidden = !!blob;
-  if (!blob) { el.removeAttribute('src'); el.load(); updateVideoInfo(); return; }
-  vUrl = URL.createObjectURL(blob); el.src = vUrl; el.playbackRate = +$('#video-rate').value || 1;
-  el.addEventListener('loadedmetadata', () => { if (run !== vLoadRun) return; // inzwischen anderes Video gewählt
-    if (!v.duration && Number.isFinite(el.duration)) { v.duration = vCur.duration = el.duration; patchVideo(v.id, { duration: el.duration }).catch(console.warn); } applyPendingSeek(); onVideoTime(); updateVideoInfo(); }, { once: true });
+  const ok = await vClip().load(v, videoBlob, () => {
+    if (!v.duration && Number.isFinite(el.duration)) { v.duration = vCur.duration = el.duration; patchVideo(v.id, { duration: el.duration }).catch(console.warn); } applyPendingSeek(); onVideoTime(); updateVideoInfo(); });
+  if (ok === null) return; // inzwischen anderes Video gewählt
+  $('#video-missing').hidden = ok;
+  if (ok) el.playbackRate = +$('#video-rate').value || 1;
   updateVideoInfo();
 }
 
@@ -2324,8 +2314,9 @@ function playManeuverVideo(m) {
 }
 
 // ---------- Video: zwei Manöver nebeneinander (Video + Track + Kennzahlen) ----------
-const vmc = { open: false, slots: [null, null], r: -10, playing: false, raf: null, maps: [null, null], urls: [null, null], shift: [0, 0], forA: null };
+const vmc = { open: false, slots: [null, null], r: -10, maps: [null, null], clips: [null, null], clock: null, shift: [0, 0], forA: null, get playing() { return !!this.clock?.running; } };
 const vmcEl = (k) => $('#vmc-v' + k);
+const vmcClip = (k) => (vmc.clips[k] ||= new VideoClip(vmcEl(k), $('#vmc-n' + k)));
 // Manöver einer Session, zu denen es ein Video gibt: [{ m, v }]
 // Video zu einem Manöver: zeigt irgendeinen Teil von 15 s davor bis 30 s danach (das mit der größten Überdeckung)
 function manVideo(c, m) {
@@ -2368,17 +2359,15 @@ async function openVideoCompare(seed) {
 }
 function closeVideoCompare(refresh = true) {
   vmcPause(); vmc.open = false;
-  for (const k of [0, 1]) { const el = vmcEl(k); el.removeAttribute('src'); el.load(); if (vmc.urls[k]) { URL.revokeObjectURL(vmc.urls[k]); vmc.urls[k] = null; } }
+  for (const k of [0, 1]) vmcClip(k).unload();
   $('#view-video').classList.remove('cmpmode'); $('#vmc').hidden = true;
   vMap?.invalidate(); if (refresh) onVideoTime();
 }
 async function vmcLoad(k) {
-  const s = vmc.slots[k], el = vmcEl(k);
-  const blob = s.v ? await videoBlob(s.v) : null;
-  if (!vmc.open || vmc.slots[k] !== s) return; // inzwischen geschlossen oder anders gewählt
-  if (vmc.urls[k]) { URL.revokeObjectURL(vmc.urls[k]); vmc.urls[k] = null; }
-  if (!blob) { el.removeAttribute('src'); el.load(); if (s.v) toast(`Video „${s.v.name}“ ist auf diesem Gerät nicht gespeichert`); }
-  else { vmc.urls[k] = URL.createObjectURL(blob); el.src = vmc.urls[k]; el.playbackRate = +$('#vmc-rate').value || 1; }
+  const s = vmc.slots[k], clip = vmcClip(k);
+  const ok = await clip.load(s.v, videoBlob);
+  if (ok === null || !vmc.open || vmc.slots[k] !== s) return; // inzwischen geschlossen oder anders gewählt
+  if (!ok && s.v) toast(`Video „${s.v.name}“ ist auf diesem Gerät nicht gespeichert`);
   // Karte: Track rund um das Manöver (−30 … +45 s), Farbe = Speed
   if (!vmc.maps[k]) vmc.maps[k] = new MapView($('#vmc-m' + k));
   const A = s.c.A, P = A.P, i0 = lowerBound(P.s, s.m.s - 30), i1 = Math.min(P.n - 1, lowerBound(P.s, s.m.s + 45));
@@ -2409,11 +2398,9 @@ function vmcShow(r, seekVideos) {
   vmc.r = r;
   $('#vmc-pos').value = r; $('#vmc-t').textContent = `${r < 0 ? '−' : '+'}${n1(Math.abs(r))} s`;
   vmc.slots.forEach((s, k) => {
-    const T = s.m.t + (r + vmc.shift[k]) * 1000, A = s.c.A, P = A.P, t = A.track.t, el = vmcEl(k);
-    const sec = s.v ? (T - vTime(s.v, 0)) / 1000 : NaN, ok = !!s.v && !!vmc.urls[k] && sec >= 0 && sec <= (s.v.duration || el.duration || 0);
-    $('#vmc-n' + k).hidden = ok;
-    $('#vmc-n' + k).textContent = !s.v ? 'Zu diesem Manöver gibt es kein Video – Track und Kennzahlen siehe Karte und unten' : !vmc.urls[k] ? 'Video auf diesem Gerät nicht gespeichert' : 'kein Video zu diesem Zeitpunkt';
-    if (ok && el.readyState >= 1 && (seekVideos || Math.abs(el.currentTime - sec) > 0.35)) el.currentTime = sec;
+    const T = s.m.t + (r + vmc.shift[k]) * 1000, A = s.c.A, P = A.P, t = A.track.t, clip = vmcClip(k);
+    clip.show(s.v ? (T - vTime(s.v, 0)) / 1000 : NaN, seekVideos);
+    $('#vmc-n' + k).textContent = !s.v ? 'Zu diesem Manöver gibt es kein Video – Track und Kennzahlen siehe Karte und unten' : !clip.loaded ? 'Video auf diesem Gerät nicht gespeichert' : 'kein Video zu diesem Zeitpunkt';
     const i = Math.max(0, Math.min(P.n - 1, lowerBound(t, T)));
     vmc.maps[k]?.setCursor([{ lat: A.track.lat[i], lon: A.track.lon[i], hdg: P.hdg[i], color: k ? '#f97316' : '#ffffff' }]);
     const twa = A.twa[i];
@@ -2451,22 +2438,15 @@ async function vmcSaveShift(k) {
 function vmcSeek(r) { vmcPause(); vmcShow(Math.max(-15, Math.min(30, r)), true); }
 function vmcPlay() {
   if (vmc.r >= 29.9) vmcShow(-10, true);
-  vmc.playing = true; $('#vmc-pp').textContent = '⏸ Pause';
-  const rate = +$('#vmc-rate').value || 1, r0 = vmc.r, t0 = performance.now();
-  for (const k of [0, 1]) { const el = vmcEl(k); el.playbackRate = rate; if (el.src && $('#vmc-n' + k).hidden) el.play().catch(() => {}); }
-  const step = () => {
-    if (!vmc.playing) return;
-    const r = r0 + (performance.now() - t0) / 1000 * rate;
-    if (r >= 30) { vmcPause(); return vmcShow(30, true); }
-    vmcShow(r, false);
-    for (const k of [0, 1]) { const el = vmcEl(k); if (el.src && $('#vmc-n' + k).hidden && el.paused) el.play().catch(() => {}); if (!$('#vmc-n' + k).hidden && !el.paused) el.pause(); }
-    vmc.raf = requestAnimationFrame(step);
-  };
-  vmc.raf = requestAnimationFrame(step);
+  $('#vmc-pp').textContent = '⏸ Pause';
+  const rate = +$('#vmc-rate').value || 1;
+  for (const k of [0, 1]) vmcClip(k).play(rate);
+  vmc.clock ||= new SyncClock((r) => { vmcShow(r, false); for (const k of [0, 1]) vmcClip(k).play(); }, (len) => { vmcPause(); vmcShow(len, true); });
+  vmc.clock.start(vmc.r, rate, 30);
 }
 function vmcPause() {
-  vmc.playing = false; if (vmc.raf) cancelAnimationFrame(vmc.raf); vmc.raf = null;
-  for (const k of [0, 1]) { const el = vmcEl(k); if (el && !el.paused) el.pause(); }
+  vmc.clock?.stop();
+  for (const k of [0, 1]) if (vmcEl(k)) vmcClip(k).pause();
   const pp = $('#vmc-pp'); if (pp) pp.textContent = '▶ Beide abspielen';
 }
 function bindVideoCompare() {
@@ -2566,7 +2546,7 @@ function bindVideo() {
     pauseVideo();
     vCur = null; state.videoId = null; syncVideos(await db.update(c.rec.id, (r) => ({ videos: (r.videos || []).filter((x) => x.id !== v.id) })));
     await dropVideoFile(vKey(v));
-    if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; } el.removeAttribute('src'); el.load();
+    vClip().unload();
     await refreshSessions(); updateStorageInfo(); renderVideo();
   });
   $('#video-relink').onchange = safe(async (e) => {
@@ -2613,7 +2593,7 @@ function bindVideoStore() {
   $('#vstore-list').onclick = safe(async (e) => {
     const files = $('#vstore-list')._files || [], bf = e.target.closest('[data-vfile]'), ba = e.target.closest('[data-vall]');
     const f = files[+(bf || ba)?.dataset[bf ? 'vfile' : 'vall']]; if (!f) return;
-    if (vCur && vKey(vCur) === f.k) { pauseVideo(); vCur = null; if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; } vEl().removeAttribute('src'); vEl().load(); }
+    if (vCur && vKey(vCur) === f.k) { pauseVideo(); unloadMainVideo(); }
     if (bf) {
       if (!confirm(`Datei „${f.v.name}“ (${mb(f.v.size || 0)}) von diesem Gerät löschen? Zuordnung und Versatz bleiben – das Video lässt sich später wieder verknüpfen.`)) return;
       await db.removeVideo(f.k).catch(() => {}); videoMem.delete(f.k);

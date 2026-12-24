@@ -172,5 +172,7 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
 
 ## Speedtest (Vergleich)
 
+- `js/start.js`: Startschüsse (Atlas-Startuhr / von Hand) und Kennzahlen rund um den Start, Positionen zeitgleicher Boote.
+- `js/player.js`: gemeinsamer Video-Baustein (Laden/Freigeben, Springen, „kein Video“-Hinweis, synchrone Uhr) für Video-Reiter, Video-Manöververgleich und die Videos unter den Karten.
 - `js/speedtest.js`: Abschnitte, in denen zwei zeitgleiche Boote < 400 m auseinander auf gleichem Kurs/Bug ohne Manöver segeln (≥ 20 s).
   Gewinn in m/min über lineare Regression der relativen Position – in Windrichtung (VMG), entlang des Kurses (vorne) und quer dazu (Höhe).
