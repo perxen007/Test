@@ -2164,14 +2164,25 @@ function playManeuverVideo(m) {
 const vmc = { open: false, slots: [null, null], r: -10, playing: false, raf: null, maps: [null, null], urls: [null, null], shift: [0, 0], forA: null };
 const vmcEl = (k) => $('#vmc-v' + k);
 // Manöver einer Session, zu denen es ein Video gibt: [{ m, v }]
-const mansWithVideo = (c) => c.A.maneuvers.map((m) => ({ m, v: (c.rec.videos || []).find((v) => videoCovers(v, m)) })).filter((x) => x.v);
+// Video zu einem Manöver: zeigt irgendeinen Teil von 15 s davor bis 30 s danach (das mit der größten Überdeckung)
+function manVideo(c, m) {
+  let best = null, bo = 0;
+  for (const v of c.rec.videos || []) { if (!v.duration) continue; const o = overlap(vTime(v, 0), vTime(v, v.duration), m.t - 15000, m.t + 30000); if (o > bo) { bo = o; best = v; } }
+  return best;
+}
+// alle Manöver einer Session: [{ m, v }] – mit Video zuerst, dann ohne (v = null), jeweils nach Zeit
+const mansAll = (c) => { const l = c.A.maneuvers.map((m) => ({ m, v: manVideo(c, m) })); return [...l.filter((x) => x.v), ...l.filter((x) => !x.v)]; };
+const mansWithVideo = (c) => mansAll(c).filter((x) => x.v);
 const vmcSession = async (id) => (state.cur?.rec.id === id ? state.cur : cachedSession(id));
 async function openVideoCompare(seed) {
   const c = state.cur; if (!c) return;
-  const own = mansWithVideo(c);
+  // für die Vorauswahl zuerst Manöver, deren „Bug durch den Wind“ im Video liegt
+  const full = (l) => [...l.filter((x) => videoCovers(x.v, x.m)), ...l.filter((x) => !videoCovers(x.v, x.m))];
+  const own = full(mansWithVideo(c)), every = mansAll(c);
   const m0 = seed || currentMan(c.A, vCur ? vTime(vCur, vEl().currentTime || 0) : 0) || own[0]?.m;
-  const s0 = own.find((x) => x.m === m0) || own[0];
-  if (!s0) return toast('In dieser Session gibt es kein Manöver mit Video');
+  // ausdrücklich gewähltes Manöver nehmen; sonst das aktuelle nur, wenn es ganz im Video liegt
+  const s0 = (seed ? every.find((x) => x.m === seed) : own.find((x) => x.m === m0 && videoCovers(x.v, x.m))) || own[0] || every[0];
+  if (!s0) return toast('In dieser Session wurden keine Manöver erkannt');
   pauseVideo();
   // zweites Manöver: zeitgleiches Boot mit Video (gleicher Typ, am nächsten) – sonst nächstes gleiches Manöver dieser Session
   // nur Sessions laden, die um diese Zeit ein Video haben – jede muss komplett ausgewertet werden
@@ -2180,13 +2191,13 @@ async function openVideoCompare(seed) {
   for (const s of state.sessions) {
     if (s.id === c.rec.id || !(s.videos || []).some(near)) continue;
     const o = await cachedSession(s.id).catch(() => null); if (!o) continue;
-    const x = mansWithVideo(o).filter((q) => q.m.type === s0.m.type).sort((a, b) => Math.abs(a.m.t - s0.m.t) - Math.abs(b.m.t - s0.m.t))[0];
+    const x = full(mansWithVideo(o)).filter((q) => q.m.type === s0.m.type).sort((a, b) => Math.abs(a.m.t - s0.m.t) - Math.abs(b.m.t - s0.m.t))[0];
     if (x && Math.abs(x.m.t - s0.m.t) < 120000 && (!s1 || Math.abs(x.m.t - s0.m.t) < Math.abs(s1.m.t - s0.m.t))) s1 = { c: o, ...x };
   }
   busy(false);
   if (state.cur !== c || state.view !== 'video') return;
-  if (!s1) { const k = own.indexOf(s0), x = [...own.slice(k + 1), ...own.slice(0, k)].find((q) => q.m.type === s0.m.type && q !== s0) || own.find((q) => q !== s0); if (x) s1 = { c, ...x }; }
-  if (!s1) return toast('Für einen Vergleich braucht es zwei Manöver mit Video – z. B. ein zweites Video oder ein zweites Boot mit Video');
+  for (const pool of [own, every]) { if (s1) break; const k = Math.max(0, pool.indexOf(s0)), x = [...pool.slice(k + 1), ...pool.slice(0, k)].find((q) => q.m.type === s0.m.type && q.m !== s0.m) || pool.find((q) => q.m !== s0.m); if (x) s1 = { c, ...x }; }
+  if (!s1) return toast('Für einen Vergleich braucht es mindestens zwei Manöver');
   vmc.slots = [{ c, ...s0 }, s1]; vmc.r = -10; vmc.shift = [0, 0]; vmc.open = true; vmc.forA = c.A;
   $('#view-video').classList.add('cmpmode'); $('#vmc').hidden = false;
   for (const k of [0, 1]) await vmcLoad(k);
@@ -2200,10 +2211,10 @@ function closeVideoCompare(refresh = true) {
 }
 async function vmcLoad(k) {
   const s = vmc.slots[k], el = vmcEl(k);
-  const blob = await videoBlob(s.v);
+  const blob = s.v ? await videoBlob(s.v) : null;
   if (!vmc.open || vmc.slots[k] !== s) return; // inzwischen geschlossen oder anders gewählt
   if (vmc.urls[k]) { URL.revokeObjectURL(vmc.urls[k]); vmc.urls[k] = null; }
-  if (!blob) { el.removeAttribute('src'); el.load(); toast(`Video „${s.v.name}“ ist auf diesem Gerät nicht gespeichert`); }
+  if (!blob) { el.removeAttribute('src'); el.load(); if (s.v) toast(`Video „${s.v.name}“ ist auf diesem Gerät nicht gespeichert`); }
   else { vmc.urls[k] = URL.createObjectURL(blob); el.src = vmc.urls[k]; el.playbackRate = +$('#vmc-rate').value || 1; }
   // Karte: Track rund um das Manöver (−30 … +45 s), Farbe = Speed
   if (!vmc.maps[k]) vmc.maps[k] = new MapView($('#vmc-m' + k));
@@ -2215,14 +2226,15 @@ async function vmcLoad(k) {
   if (map.windCtl) map.setWind(A.twd[s.m.idx], A.summary.tws);
 }
 function vmcRender() {
-  const sessWithVid = state.sessions.filter((s) => (s.videos || []).length);
+  const sessWithVid = [...state.sessions.filter((s) => (s.videos || []).length), ...state.sessions.filter((s) => !(s.videos || []).length)];
   const colors = ['#ffffff', '#f97316'];
   for (const k of [0, 1]) {
-    const s = vmc.slots[k], list = mansWithVideo(s.c);
+    const s = vmc.slots[k], list = mansAll(s.c), nv = list.filter((q) => q.v).length;
+    const opt = (q, j) => `<option value="${j}" ${q.m === s.m ? 'selected' : ''}>${q.m.label} ${fmt.time(q.m.t)} · ${n1(q.m.metersLost)} m${q.v ? '' : ' · ohne Video'}</option>`;
     $('#vmc-sel' + k).innerHTML = `<i class="vm-dot" style="background:${colors[k]}"></i><b>${k + 1}.</b>
-      <select data-vs="${k}">${sessWithVid.map((x) => `<option value="${esc(x.id)}" ${x.id === s.c.rec.id ? 'selected' : ''}>${esc(x.boat && !x.name.toLowerCase().includes(x.boat.toLowerCase()) ? `${x.boat} – ${x.name}` : x.name)}</option>`).join('')}</select>
-      <select data-vm="${k}">${list.map((q, j) => `<option value="${j}" ${q.m === s.m ? 'selected' : ''}>${q.m.label} ${fmt.time(q.m.t)} · ${n1(q.m.metersLost)} m</option>`).join('')}</select>
-      <span class="muted small">${esc(s.v.name)}</span>`;
+      <select data-vs="${k}">${sessWithVid.map((x) => `<option value="${esc(x.id)}" ${x.id === s.c.rec.id ? 'selected' : ''}>${esc(x.boat && !x.name.toLowerCase().includes(x.boat.toLowerCase()) ? `${x.boat} – ${x.name}` : x.name)}${(x.videos || []).length ? ' 🎬' : ''}</option>`).join('')}</select>
+      <select data-vm="${k}">${nv ? `<optgroup label="Mit Video (${nv})">${list.slice(0, nv).map(opt).join('')}</optgroup>` : ''}${list.length > nv ? `<optgroup label="Ohne Video (${list.length - nv})">${list.slice(nv).map((q, j) => opt(q, j + nv)).join('')}</optgroup>` : ''}</select>
+      <span class="muted small">${s.v ? esc(s.v.name) : 'kein Video zu diesem Manöver'}</span>`;
   }
   const [a, b] = vmc.slots;
   const head = (s) => boatName(s.c.rec); // maskiert wird in manCard
@@ -2235,8 +2247,9 @@ function vmcShow(r, seekVideos) {
   $('#vmc-pos').value = r; $('#vmc-t').textContent = `${r < 0 ? '−' : '+'}${n1(Math.abs(r))} s`;
   vmc.slots.forEach((s, k) => {
     const T = s.m.t + (r + vmc.shift[k]) * 1000, A = s.c.A, P = A.P, t = A.track.t, el = vmcEl(k);
-    const sec = (T - vTime(s.v, 0)) / 1000, ok = sec >= 0 && sec <= (s.v.duration || el.duration || 0);
+    const sec = s.v ? (T - vTime(s.v, 0)) / 1000 : NaN, ok = !!s.v && !!vmc.urls[k] && sec >= 0 && sec <= (s.v.duration || el.duration || 0);
     $('#vmc-n' + k).hidden = ok;
+    $('#vmc-n' + k).textContent = !s.v ? 'Zu diesem Manöver gibt es kein Video – Track und Kennzahlen siehe Karte und unten' : !vmc.urls[k] ? 'Video auf diesem Gerät nicht gespeichert' : 'kein Video zu diesem Zeitpunkt';
     if (ok && el.readyState >= 1 && (seekVideos || Math.abs(el.currentTime - sec) > 0.35)) el.currentTime = sec;
     const i = Math.max(0, Math.min(P.n - 1, lowerBound(t, T)));
     vmc.maps[k]?.setCursor([{ lat: A.track.lat[i], lon: A.track.lon[i], hdg: P.hdg[i], color: k ? '#f97316' : '#ffffff' }]);
@@ -2256,14 +2269,15 @@ function vmcSetShift(k, v) {
 // gefundenen Versatz dauerhaft als Video-Versatz speichern (korrigiert die Video-Uhr überall)
 async function vmcSaveShift(k) {
   const s = vmc.slots[k], sh = vmc.shift[k]; if (!s || !sh) return toast('Kein Versatz eingestellt');
+  if (!s.v) return toast('Zu diesem Manöver gibt es kein Video');
   const off = Math.round(((s.v.offsetSec || 0) - sh) * 10) / 10;
   const rec = await db.update(s.c.rec.id, (r) => ({ videos: (r.videos || []).map((x) => (x.id === s.v.id ? { ...x, offsetSec: off } : x)) }));
   if (!rec) return toast('Session nicht gefunden – Versatz nicht gespeichert');
   syncVideos(rec);
   // Zeigen beide Seiten Manöver aus demselben Video, gilt der neue Versatz für beide. Eine dort schon eingestellte
   // Verschiebung bleibt im Bild erhalten; ohne eigene Verschiebung übernimmt die andere Seite die Korrektur.
-  const o = vmc.slots[1 - k], both = o?.v.id === s.v.id;
-  for (const x of vmc.slots) if (x?.c.rec.id === rec.id) { x.c.rec.videos = rec.videos.map((y) => ({ ...y })); x.v = x.c.rec.videos.find((y) => y.id === x.v.id) || x.v; }
+  const o = vmc.slots[1 - k], both = o?.v?.id === s.v.id;
+  for (const x of vmc.slots) if (x?.c.rec.id === rec.id) { x.c.rec.videos = rec.videos.map((y) => ({ ...y })); if (x.v) x.v = x.c.rec.videos.find((y) => y.id === x.v.id) || x.v; }
   if (vCur) vCur = state.cur?.rec.videos?.find((x) => x.id === vCur.id) || vCur;
   await refreshSessions();
   if (both && vmc.shift[1 - k]) vmcSetShift(1 - k, vmc.shift[1 - k] - sh);
@@ -2313,12 +2327,13 @@ function bindVideoCompare() {
     if (ks != null) {
       const s = vmc.slots[+ks]; let list = [], o;
       busy(true); await nextFrame();
-      try { o = await vmcSession(e.target.value); list = mansWithVideo(o); }
+      try { o = await vmcSession(e.target.value); list = mansAll(o); }
       finally { busy(false); if (!list.length) vmcRender(); } // Auswahl wieder auf die gezeigte Session stellen
-      if (!list.length) return toast('Diese Session hat kein Manöver mit Video');
-      const x = list.filter((q) => q.m.type === s.m.type).sort((a, b) => Math.abs(a.m.t - s.m.t) - Math.abs(b.m.t - s.m.t))[0] || list[0];
+      if (!list.length) return toast('In dieser Session wurden keine Manöver erkannt');
+      const near = (l) => l.filter((q) => q.m.type === s.m.type).sort((a, b) => Math.abs(a.m.t - s.m.t) - Math.abs(b.m.t - s.m.t))[0];
+      const x = near(list.filter((q) => q.v)) || near(list) || list[0];
       vmc.slots[+ks] = { c: o, ...x }; vmc.shift[+ks] = 0; vmcPause(); await vmcLoad(+ks); }
-    else if (km != null) { const s = vmc.slots[+km], x = mansWithVideo(s.c)[+e.target.value]; if (!x) return; vmc.slots[+km] = { c: s.c, ...x }; vmc.shift[+km] = 0; vmcPause(); await vmcLoad(+km); }
+    else if (km != null) { const s = vmc.slots[+km], x = mansAll(s.c)[+e.target.value]; if (!x) return; vmc.slots[+km] = { c: s.c, ...x }; vmc.shift[+km] = 0; vmcPause(); await vmcLoad(+km); }
     else return;
     vmcRender(); for (const k of [0, 1]) vmcSetShift(k, vmc.shift[k]);
   });
