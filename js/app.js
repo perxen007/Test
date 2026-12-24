@@ -2525,6 +2525,7 @@ function setVideoSync(on) {
 function bindVideo() {
   const el = vEl();
   $('#start-add-btn').onclick = safe(addManualStart);
+  bindVideoStore();
   $('#video-offall').onclick = safe(async () => { if (!vCur || !state.cur) return; state.sessions = await db.list(); await offerOffsetAll(vCur, state.cur.rec.id); });
   bindDayVideos();
   bindVideoCompare();
@@ -2576,7 +2577,55 @@ function bindVideo() {
   });
 }
 
-async function updateStorageInfo() { const u = await db.usage(); if (u) $('#storage-info').textContent = `${state.sessions.length} Sessions · ${(u.usage / 1048576).toFixed(1)} MB belegt`; }
+const mb = (b) => (b >= 1073741824 ? `${n1(b / 1073741824, 1)} GB` : `${Math.round(b / 1048576)} MB`);
+// alle Videodateien (eindeutig) mit den Sessions, die sie nutzen
+function allVideoFiles() {
+  const m = new Map();
+  for (const s of state.sessions) for (const v of s.videos || []) { const k = vKey(v); const e = m.get(k) || { k, v, sessions: [] }; if (!v.blobId) e.v = v; e.sessions.push(s); m.set(k, e); }
+  return [...m.values()];
+}
+async function updateStorageInfo() {
+  const u = await db.usage(), el = $('#storage-info'); if (!u) return;
+  const files = allVideoFiles(), vBytes = files.reduce((a, e) => a + (e.v.size || 0), 0);
+  const full = u.quota ? u.usage / u.quota : 0;
+  let persisted = true; try { persisted = await navigator.storage?.persisted?.() ?? true; } catch { /* egal */ }
+  el.innerHTML = `${state.sessions.length} Sessions · ${mb(u.usage)} belegt${files.length ? ` · davon ${files.length} Video${files.length === 1 ? '' : 's'} ≈ ${mb(vBytes)}` : ''}`
+    + (full > 0.8 ? ` · <b class="warn-text">⚠️ Speicher fast voll (${Math.round(full * 100)} %) – Videos aufräumen</b>` : '')
+    + (!persisted && vBytes > 200 * 1048576 ? ' · <span class="warn-text" title="Der Browser darf diese Daten bei Platzmangel löschen. Abhilfe: App zum Home-Bildschirm hinzufügen und regelmäßig ein Backup sichern.">⚠️ Speicher nicht dauerhaft geschützt</span>' : '');
+  $('#vstore-btn').hidden = !files.length;
+}
+async function renderVideoStore() {
+  const files = allVideoFiles();
+  const have = await Promise.all(files.map((e) => (videoMem.has(e.k) ? 'mem' : db.hasVideo(e.k).then((x) => (x ? 'db' : 'none')).catch(() => 'none'))));
+  files.forEach((e, j) => (e.where = have[j]));
+  files.sort((a, b) => (b.where === 'db') - (a.where === 'db') || (b.v.size || 0) - (a.v.size || 0));
+  const onDev = files.filter((e) => e.where === 'db'), bytes = onDev.reduce((a, e) => a + (e.v.size || 0), 0);
+  $('#vstore-text').textContent = `${files.length} Video${files.length === 1 ? '' : 's'}, davon ${onDev.length} auf diesem Gerät gespeichert (≈ ${mb(bytes)}). Größte zuerst.`;
+  $('#vstore-list').innerHTML = files.map((e, j) => `<div class="vday-row" data-vs="${j}">
+    <span class="vday-main"><b>${esc(e.v.name)}</b><span class="muted small">${e.v.size ? mb(e.v.size) : '–'} · ${e.v.start ? fmt.date(vTime(e.v, 0)) + ' ' + fmt.time(vTime(e.v, 0)).slice(0, 5) : 'ohne Zeit'} · ${e.sessions.map((s) => esc(boatName(s))).join(', ')} · ${e.where === 'db' ? 'auf dem Gerät' : e.where === 'mem' ? 'nur bis zum Schließen (Speicher war voll)' : '<span class="warn-text">Datei fehlt</span>'}</span></span>
+    ${e.where === 'db' ? `<button class="btn sm" type="button" data-vfile="${j}" title="Datei löschen, Zuordnung und Versatz behalten">Nur Datei</button>` : ''}
+    <button class="btn sm danger" type="button" data-vall="${j}" title="Video aus allen Sessions löschen">🗑</button></div>`).join('') || '<p class="muted">Keine Videos gespeichert.</p>';
+  $('#vstore-list')._files = files;
+}
+function bindVideoStore() {
+  const dlg = $('#vstore-dlg');
+  $('#vstore-btn').onclick = safe(async () => { state.sessions = await db.list(); await renderVideoStore(); dlg.showModal(); });
+  $('#vstore-list').onclick = safe(async (e) => {
+    const files = $('#vstore-list')._files || [], bf = e.target.closest('[data-vfile]'), ba = e.target.closest('[data-vall]');
+    const f = files[+(bf || ba)?.dataset[bf ? 'vfile' : 'vall']]; if (!f) return;
+    if (vCur && vKey(vCur) === f.k) { pauseVideo(); vCur = null; if (vUrl) { URL.revokeObjectURL(vUrl); vUrl = null; } vEl().removeAttribute('src'); vEl().load(); }
+    if (bf) {
+      if (!confirm(`Datei „${f.v.name}“ (${mb(f.v.size || 0)}) von diesem Gerät löschen? Zuordnung und Versatz bleiben – das Video lässt sich später wieder verknüpfen.`)) return;
+      await db.removeVideo(f.k).catch(() => {}); videoMem.delete(f.k);
+    } else {
+      if (!confirm(`Video „${f.v.name}“ aus ${f.sessions.length === 1 ? 'der Session' : `allen ${f.sessions.length} Sessions`} löschen?`)) return;
+      for (const s of f.sessions) syncVideos(await db.update(s.id, (r) => ({ videos: (r.videos || []).filter((x) => vKey(x) !== f.k) })));
+      await db.removeVideo(f.k).catch(() => {}); videoMem.delete(f.k);
+    }
+    state.sessions = await db.list(); await refreshSessions(); await updateStorageInfo(); await renderVideoStore();
+    if (state.view === 'video') renderVideo();
+  });
+}
 
 // Updates: Der Service Worker lädt eine neue Version vollständig im Hintergrund und wartet damit. Beim App-Start wird sie
 // sofort übernommen, während der Benutzung erst nach Antippen des Hinweises – so laufen nie alte und neue Dateien gemischt.

@@ -63,6 +63,7 @@
     <div id="session-filter" class="filter-row">
       <input id="search" type="search" placeholder="Suchen: Name, Boot, Revier, Tag …">
       <span id="storage-info" class="muted small"></span>
+      <button class="btn sm" id="vstore-btn" title="Alle gespeicherten Videos mit Größe – hier lässt sich Speicher freigeben">🎬 Video-Speicher</button>
     </div>
     <div id="session-list" class="session-grid"></div>
   </section>
@@ -406,6 +407,7 @@
         <li><b>＋ Weitere Videos hochladen</b> (im Fenster „Videos dieses Tages“): viele Clips auf einmal wählen (z. B. alle Videos eines Trainingstags). Jedes Video landet automatisch in der Session, zu deren Uhrzeit es aufgenommen wurde – auch wenn gerade eine andere Session offen ist. Fahren mehrere Boote zeitgleich, gewinnt die gerade geöffnete Session; also vorher das eigene Boot öffnen. Videos ohne passende Session werden gemeldet, bereits vorhandene nicht doppelt gespeichert.</li>
         <li>Die App liest die <b>Aufnahmezeit aus der Videodatei</b> und legt das Video passend zum Track. iPhone-Videos enthalten die Zeitzone und passen meist sofort. GoPros speichern die Ortszeit – das wird automatisch um die Zeitzone korrigiert. Stimmt die Uhr der Kamera nicht, die Session öffnen, das Video mit „＋ Video hinzufügen“ laden und mit ±1 h bzw. „📍 Synchronisieren“ anpassen.</li>
         <li>Beim Abspielen zeigt die Einblendung im Video Uhrzeit, Speed, VMG, Krängung, Windwinkel und Puls; das Boot fährt auf der Karte mit. Der schon gefahrene Track ist bunt, der noch kommende grau. Mit <b>◐ Zukunft grau</b> (rechts neben dem Feinabgleich) lässt sich das abschalten – dann ist der ganze Track bunt.</li>
+        <li><b>🎬 Video-Speicher</b> (unter „Sessions“ neben der Suche): alle gespeicherten Videos mit Größe, größte zuerst. <b>Nur Datei</b> löscht die Videodatei vom Gerät, Zuordnung und Versatz bleiben (später wieder verknüpfbar); 🗑 löscht das Video aus allen Sessions. Ist der Speicher fast voll oder nicht dauerhaft geschützt, steht dort ein ⚠️-Hinweis. Videos sind nicht im Backup.</li>
         <li><b>⇉ Versatz übertragen</b>: Geht die Uhr einer Kamera falsch, dann bei allen ihren Clips um denselben Betrag. Nach dem Synchronisieren (oder über diesen Knopf) bietet die App an, den Versatz auf die anderen Clips dieses Tages zu übertragen – vorausgewählt sind Clips derselben Kamera-Marke vom selben Boot; die Auswahl lässt sich ändern.</li>
         <li><b>🎞 Nur Video-Bereich</b>: Die Karte zeigt nur den Teil der Tracks (auch der weiteren Boote), der zur Zeit des Videos gesegelt wurde, und nur die Manöver darin – die übrigen Kurslinien verschwinden, die Karte zoomt auf diesen Abschnitt. Gilt beim Videowechsel automatisch für das neue Video; nochmal tippen zeigt wieder alles.</li>
         <li><b>Weitere Boote</b>: Beim Abspielen hält die Karte alle angehakten Boote im Bild (zoomt bei Bedarf etwas heraus). Fährst du mit Finger oder Maus über eine Zeitleiste, zeigen alle Boote auf der Karte diese Stelle – das Video bleibt stehen, wo es ist.</li>
@@ -510,6 +512,15 @@
     <p id="boat-dlg-text" class="muted small"></p>
     <div id="boat-dlg-list" class="boat-list"></div>
     <div class="dlg-actions"><button class="btn" value="own" id="boat-dlg-own" hidden>⛵ Eigenes Boot</button><button class="btn" value="none" id="boat-dlg-none">Keinem zuordnen</button></div>
+  </form>
+</dialog>
+<dialog id="vstore-dlg">
+  <form method="dialog" class="dlg vday">
+    <h3>🎬 Video-Speicher</h3>
+    <p id="vstore-text" class="muted small"></p>
+    <div id="vstore-list" class="vday-list"></div>
+    <p class="muted small">Videos stehen nicht im Backup. „Nur Datei“ gibt den Speicher frei, behält aber Zuordnung und Versatz – das Video lässt sich später im Video-Reiter wieder verknüpfen.</p>
+    <div class="dlg-actions"><button class="btn primary" value="ok">Fertig</button></div>
   </form>
 </dialog>
 <dialog id="voff-dlg">

@@ -143,6 +143,7 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
 - Vergleich: „✂ Nur Zeitleisten-Bereich“ zeigt auf der Karte nur den auf den Zeitleisten sichtbaren Zeitraum; unter Ladder, Speedtest,
   Wendenvergleich und Wenden-Diagrammen je eine ausklappbare Karte mit genau dem dort gezeigten Abschnitt (Cursor folgt dem Diagramm);
   „🎬 Video dazu“ spielt vorhandene Videos dieses Abschnitts synchron daneben (Boote fahren auf der Karte mit).
+- „🎬 Video-Speicher“ (Sessions): alle Videodateien mit Größe; nur Datei löschen (Zuordnung bleibt) oder ganz löschen; Warnung bei fast vollem bzw. nicht dauerhaft geschütztem Speicher.
 - „⇉ Versatz übertragen“: Versatz eines synchronisierten Clips auf andere Clips desselben Tages übernehmen (vorausgewählt: gleiche Kamera-Marke, gleiches Boot); wird nach dem Synchronisieren automatisch angeboten.
 - „🎞 Nur Video-Bereich“: Karte zeigt nur den Track-Abschnitt (aller Boote) und die Manöver, die das aktuelle Video abdeckt.
 - Weitere Boote: Karte hält beim Abspielen alle Boote im Bild; Hover/Wischen auf den Zeitleisten zeigt alle Boote an dieser Stelle.
