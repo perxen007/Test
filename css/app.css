@@ -475,3 +475,9 @@ body[data-view="home"] .home-btn { display: none !important; }
 .start-chart { height: 240px; }
 .start-map { height: 280px; border-radius: 10px; }
 @media (max-width: 800px) { .start-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Datenqualität */
+.warn-tag { background: rgba(245, 158, 11, .15); color: #f59e0b; border-color: rgba(245, 158, 11, .4); }
+.quality-bar { background: rgba(245, 158, 11, .12); border: 1px solid rgba(245, 158, 11, .45); color: var(--fg); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.quality-bar[hidden] { display: none; }
+.quality-line { margin-top: 6px; font-size: 13px; color: #f59e0b; }

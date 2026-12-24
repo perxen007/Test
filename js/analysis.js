@@ -488,6 +488,18 @@ export function analyze(track, settings = {}) {
   let maxSog = 0, sumSog = 0, nMov = 0, maxHeel = 0;
   for (let i = 0; i < P.n; i++) { if (P.sog[i] > maxSog) maxSog = P.sog[i]; if (P.moving[i]) { sumSog += P.sog[i]; nMov++; } if (Math.abs(P.heel[i]) > Math.abs(maxHeel)) maxHeel = P.heel[i]; }
   let dist = 0; for (let i = 1; i < P.n; i++) if (P.moving[i]) dist += Math.hypot(P.x[i] - P.x[i - 1], P.y[i] - P.y[i - 1]);
+  // Datenqualität: GPS-Lücken (> 5 s), Sprünge (unmöglich schnell), Kompass, Krängungssensor
+  let gaps = 0, gapMax = 0, jumps = 0;
+  for (let i = 1; i < P.n; i++) {
+    const dt = P.s[i] - P.s[i - 1];
+    if (dt > 5) { gaps++; if (dt > gapMax) gapMax = dt; }
+    else if (dt > 0 && Math.hypot(P.x[i] - P.x[i - 1], P.y[i] - P.y[i - 1]) / dt > 20) jumps++; // > ~39 kn
+  }
+  const quality = { compassBad: !!(P.hdgCheck && !P.hdgCheck.ok), compassPct: P.hdgCheck ? Math.round(P.hdgCheck.R * 100) : null, gaps, gapMax: Math.round(gapMax), jumps, noHeel: !hasHeel && /vkx|csv/i.test(track.meta?.format || track.meta?.type || '') };
+  const issues = [];
+  if (quality.compassBad) issues.push({ key: 'compass', short: 'Kompass unplausibel', text: `Der Kompass folgt dem GPS-Kurs nur zu ${quality.compassPct} % – vermutlich nicht kalibriert oder gestört. Bootsrichtung kommt aus dem GPS-Kurs. Atlas in der Vakaros-App neu kalibrieren.` });
+  if (gaps) issues.push({ key: 'gaps', short: `${gaps} GPS-Lücke${gaps === 1 ? '' : 'n'}`, text: `${gaps} Lücke${gaps === 1 ? '' : 'n'} in der Aufzeichnung (längste ${Math.round(gapMax)} s) – dort fehlen Track und Werte.` });
+  if (jumps >= 3) issues.push({ key: 'jumps', short: `${jumps} GPS-Sprünge`, text: `${jumps} unmögliche Positionssprünge (über 39 kn) – schlechter GPS-Empfang; Max-Speed und Strecke können zu hoch sein.` });
   const tacks = maneuvers.filter((m) => m.type === 'tack' && !m.rounding), gybes = maneuvers.filter((m) => m.type === 'gybe' && !m.rounding);
   const twdMean = circMean(Array.from(twdArr).filter((_, i) => i % 10 === 0));
   let twdMin = 0, twdMax = 0; for (let i = 0; i < P.n; i += 10) { const d = wrap(twdArr[i] - twdMean); twdMin = Math.min(twdMin, d); twdMax = Math.max(twdMax, d); }
@@ -503,7 +515,7 @@ export function analyze(track, settings = {}) {
     twd: twdMean, twdRange: [twdMin, twdMax], baseTWD, windSource, windSuggest, windwardHeel,
     tws: sensor ? mean(Array.from(sensor.tws)) : st.tws, hasWindSensor: !!sensor,
     heelOffsetSuggest, center: [P.lat0, P.lon0], hasHeel,
-    hdgSource: P.hdgSource, hdgCheck: P.hdgCheck, hdgOffset: P.hdgOffset,
+    hdgSource: P.hdgSource, hdgCheck: P.hdgCheck, hdgOffset: P.hdgOffset, quality, issues,
     windAlternatives: axis ? axis.candidates.slice(1).map((c) => c.W) : [], windAmbiguous: axis ? axis.ambiguous : false,
   };
 

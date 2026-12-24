@@ -101,7 +101,7 @@ const hasHeel = (c) => !c.track.meta?.noHeel;
 
 function summaryForStore(A) {
   const S = A.summary;
-  return { start: S.start, end: S.end, duration: S.duration, distance: S.distance, maxSpeed: S.maxSpeed, avgSpeed: S.avgSpeed, nTacks: S.nTacks, nGybes: S.nGybes, tackLoss: S.tackLoss, tackAngle: S.tackAngle, vmgUp: S.vmgUp, vmgDown: S.vmgDown, twd: S.twd, tws: S.tws, hasWindSensor: S.hasWindSensor };
+  return { start: S.start, end: S.end, duration: S.duration, distance: S.distance, maxSpeed: S.maxSpeed, avgSpeed: S.avgSpeed, nTacks: S.nTacks, nGybes: S.nGybes, tackLoss: S.tackLoss, tackAngle: S.tackAngle, vmgUp: S.vmgUp, vmgDown: S.vmgDown, twd: S.twd, tws: S.tws, hasWindSensor: S.hasWindSensor, issues: (S.issues || []).map((x) => ({ key: x.key, short: x.short, text: x.text })) };
 }
 function thumbOf(track) {
   const n = track.t.length, step = Math.max(1, Math.floor(n / 150));
@@ -445,7 +445,7 @@ async function openSession(id, view = 'map') {
     localStore('last', id);
     { // nach Verbesserungen der Auswertung: gespeicherte Kurzwerte (Session-Karte) aktualisieren
       const A = state.cur.A, old = state.cur.rec.summary || {}, nu = summaryForStore(A);
-      if (old.nTacks !== nu.nTacks || old.nGybes !== nu.nGybes || Math.round(old.twd) !== Math.round(nu.twd)) {
+      if (old.nTacks !== nu.nTacks || old.nGybes !== nu.nGybes || Math.round(old.twd) !== Math.round(nu.twd) || JSON.stringify(old.issues || []) !== JSON.stringify(nu.issues)) {
         state.cur.rec.summary = nu; db.update(id, { summary: nu }).then(() => refreshSessions()).catch((e) => console.warn(e));
       }
     }
@@ -547,7 +547,8 @@ function renderHome() {
   }
   const A = c.A, S = A.summary, tu = A.polar.targetUp, bio = A.bio, vids = (c.rec.videos || []).length, ov = overlapping(c).length;
   el.innerHTML = `<div class="home-head"><div class="grow"><div class="eyebrow">Deine Session</div><h1>${esc(c.rec.name)} · ${fmt.date(S.start)}</h1>
-      <div class="meta">${fmt.dur(S.duration)} · ${n1(S.distance / 1852, 2)} sm gesegelt · Wind aus ${n1(S.twd, 0)}°</div></div>
+      <div class="meta">${fmt.dur(S.duration)} · ${n1(S.distance / 1852, 2)} sm gesegelt · Wind aus ${n1(S.twd, 0)}°</div>
+      ${(S.issues || []).map((x) => `<div class="quality-line">⚠️ <b>${esc(x.short)}:</b> ${esc(x.text)}</div>`).join('')}</div>
       <button class="btn" data-go="sessions">Session wechseln</button></div>
     <div class="tiles">
       ${tile({ go: 'map', ico: 'map', color: '#60a5fa', title: 'Karte', q: 'Wo war ich schnell, wo langsam?', val: n1(S.avgSpeed), unit: 'kn Ø', sub: `max. ${n1(S.maxSpeed)} kn` })}
@@ -670,7 +671,7 @@ function renderSessions() {
         <div class="s-title">${esc(s.name)}</div>
         <div class="s-meta">${fmt.date(s.start)} · ${new Date(s.start).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ${esc(s.boat || '–')}${s.spot ? ' · ' + esc(s.spot) : ''} · ${esc(String(s.fileType || '').toUpperCase())}</div>
         <div class="s-stats"><span><b>${fmt.dur(S.duration || 0)}</b></span><span>${n1((S.distance || 0) / 1852, 1)} sm</span><span>Ø <b class="c-speed">${n1(S.avgSpeed, 1)}</b> kn</span><span>max ${n1(S.maxSpeed)} kn</span><span>VMG↑ <b class="c-vmg">${n1(S.vmgUp, 2)}</b></span><span><span class="c-tack">●</span> ${S.nTacks ?? '–'} <span class="c-gybe">●</span> ${S.nGybes ?? '–'}</span><span>Wind ${n1(S.twd, 0)}°${Number.isFinite(S.tws) ? ' / ' + n1(S.tws, 0) + ' kn' : ''}${S.hasWindSensor ? ' 🌬️' : ''}</span></div>
-        <div>${(s.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}${(s.extras || []).map((e) => `<span class="tag hr-tag" title="${esc(e.device)}">❤️ ${esc(e.label)}${e.hasStrap ? ' · Gurt' : ''}</span>`).join('')}</div>
+        <div>${(S.issues || []).map((x) => `<span class="tag warn-tag" title="${esc(x.text)}">⚠️ ${esc(x.short)}</span>`).join('')}${(s.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}${(s.extras || []).map((e) => `<span class="tag hr-tag" title="${esc(e.device)}">❤️ ${esc(e.label)}${e.hasStrap ? ' · Gurt' : ''}</span>`).join('')}</div>
         <div class="s-actions">
           <button class="btn sm" data-act="open">Öffnen</button>
           <button class="btn sm" data-act="edit">Bearbeiten</button>
@@ -792,6 +793,7 @@ function renderAnalysis(fresh) {
   const c = state.cur; if (!c) return;
   ensureMap(); mapView.invalidate();
   const A = c.A, S = A.summary;
+  const qb = $('#quality-bar'); if (qb) { qb.hidden = !S.issues?.length; qb.innerHTML = (S.issues || []).map((x) => `<div>⚠️ <b>${esc(x.short)}:</b> ${esc(x.text)}</div>`).join(''); }
   // KPIs
   const kpi = (label, val, unit, cls = '', sub = '', x = false) => `<div class="kpi${x ? ' x-only' : ''}"><div class="k-label">${label}</div><div class="k-val ${cls}">${val}<small>${unit}</small></div>${sub ? `<div class="k-sub">${sub}</div>` : ''}</div>`;
   $('#kpis').innerHTML = [

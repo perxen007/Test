@@ -73,6 +73,7 @@
       <aside class="side" id="side">
         <button class="side-toggle" id="side-toggle" title="Seitenleiste ein-/ausblenden">⟨</button>
         <div class="side-inner">
+          <div id="quality-bar" class="quality-bar" hidden></div>
           <details class="whatis s-only" data-w="map" open><summary>Was sehe ich hier?</summary>
             <p>Dein Kurs auf dem Wasser. <b>Rot = schnell, blau = langsam.</b> Gelbe Punkte sind Wenden, rote Halsen.
               Tippe auf die Strecke, um zu sehen, was an der Stelle los war. Unten die Zeitleiste: mit dem Finger wischen zeigt den Zeitpunkt auf der Karte, ▶ spielt die Fahrt ab.</p></details>
@@ -461,6 +462,7 @@
         <li><b>Windrichtung offensichtlich falsch:</b> Unter Wind &amp; Kalibrierung eine Alternative wählen oder den Wind manuell eintragen.</li>
         <li><b>Keine Manöver erkannt:</b> Bei Uhr-Daten die Aufzeichnung auf „Jede Sekunde“ stellen.</li>
         <li><b>Krängung dauerhaft schief:</b> Vorschlag beim Krängungs-Nullpunkt übernehmen.</li>
+        <li><b>⚠️ auf der Session-Karte</b>: Hinweis auf die Datenqualität – <i>Kompass unplausibel</i> (Bootsrichtung kommt dann aus dem GPS-Kurs), <i>GPS-Lücken</i> (Aufzeichnung unterbrochen) oder <i>GPS-Sprünge</i> (schlechter Empfang, Max-Speed evtl. zu hoch). Die Erklärung steht beim Antippen bzw. oben in der Karte.</li>
         <li><b>Keine oder kaum Wenden erkannt, Boot auf der Karte zeigt in falsche Richtung:</b> meist ein gestörter Kompass. Bei „Bootsrichtung“ steht dann ein Hinweis, und automatisch wird der GPS-Kurs genommen. Den Atlas danach in der Vakaros-App neu kalibrieren.</li>
         <li><b>Karte ohne Seekarte:</b> Die Kartenkacheln brauchen Internet; bereits angesehene Gebiete bleiben offline verfügbar.</li>
       </ul>
