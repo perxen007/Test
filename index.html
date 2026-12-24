@@ -224,7 +224,7 @@
           <div class="muted small" id="video-sync-sel"></div>
         </div>
         <div class="video-info"><span id="video-sync-info" class="muted small"></span>
-          <span class="video-nudge">Feinabgleich <button class="btn sm" data-vd="-1">−1 s</button><button class="btn sm" data-vd="1">+1 s</button><button class="btn sm" data-vd="-3600">−1 h</button><button class="btn sm" data-vd="3600">+1 h</button><button class="btn sm" id="video-only" title="Auf der Karte nur den Teil der Tracks zeigen, den das Video abdeckt – alle Boote">🎞 Nur Video-Bereich</button><button class="btn sm" id="video-future" title="Noch kommenden Track grau darstellen">◐ Zukunft grau</button></span></div>
+          <span class="video-nudge">Feinabgleich <button class="btn sm" data-vd="-1">−1 s</button><button class="btn sm" data-vd="1">+1 s</button><button class="btn sm" data-vd="-3600">−1 h</button><button class="btn sm" data-vd="3600">+1 h</button><button class="btn sm" id="video-offall" title="Die Uhr einer Kamera geht bei allen Clips gleich falsch: diesen Versatz auf die anderen Clips dieses Tages übertragen">⇉ Versatz übertragen</button><button class="btn sm" id="video-only" title="Auf der Karte nur den Teil der Tracks zeigen, den das Video abdeckt – alle Boote">🎞 Nur Video-Bereich</button><button class="btn sm" id="video-future" title="Noch kommenden Track grau darstellen">◐ Zukunft grau</button></span></div>
       </div>
       <div class="video-side"><div id="video-map" class="map video-map"></div></div>
     </div>
@@ -405,6 +405,7 @@
         <li><b>＋ Weitere Videos hochladen</b> (im Fenster „Videos dieses Tages“): viele Clips auf einmal wählen (z. B. alle Videos eines Trainingstags). Jedes Video landet automatisch in der Session, zu deren Uhrzeit es aufgenommen wurde – auch wenn gerade eine andere Session offen ist. Fahren mehrere Boote zeitgleich, gewinnt die gerade geöffnete Session; also vorher das eigene Boot öffnen. Videos ohne passende Session werden gemeldet, bereits vorhandene nicht doppelt gespeichert.</li>
         <li>Die App liest die <b>Aufnahmezeit aus der Videodatei</b> und legt das Video passend zum Track. iPhone-Videos enthalten die Zeitzone und passen meist sofort. GoPros speichern die Ortszeit – das wird automatisch um die Zeitzone korrigiert. Stimmt die Uhr der Kamera nicht, die Session öffnen, das Video mit „＋ Video hinzufügen“ laden und mit ±1 h bzw. „📍 Synchronisieren“ anpassen.</li>
         <li>Beim Abspielen zeigt die Einblendung im Video Uhrzeit, Speed, VMG, Krängung, Windwinkel und Puls; das Boot fährt auf der Karte mit. Der schon gefahrene Track ist bunt, der noch kommende grau. Mit <b>◐ Zukunft grau</b> (rechts neben dem Feinabgleich) lässt sich das abschalten – dann ist der ganze Track bunt.</li>
+        <li><b>⇉ Versatz übertragen</b>: Geht die Uhr einer Kamera falsch, dann bei allen ihren Clips um denselben Betrag. Nach dem Synchronisieren (oder über diesen Knopf) bietet die App an, den Versatz auf die anderen Clips dieses Tages zu übertragen – vorausgewählt sind Clips derselben Kamera-Marke vom selben Boot; die Auswahl lässt sich ändern.</li>
         <li><b>🎞 Nur Video-Bereich</b>: Die Karte zeigt nur den Teil der Tracks (auch der weiteren Boote), der zur Zeit des Videos gesegelt wurde, und nur die Manöver darin – die übrigen Kurslinien verschwinden, die Karte zoomt auf diesen Abschnitt. Gilt beim Videowechsel automatisch für das neue Video; nochmal tippen zeigt wieder alles.</li>
         <li><b>Weitere Boote</b>: Beim Abspielen hält die Karte alle angehakten Boote im Bild (zoomt bei Bedarf etwas heraus). Fährst du mit Finger oder Maus über eine Zeitleiste, zeigen alle Boote auf der Karte diese Stelle – das Video bleibt stehen, wo es ist.</li>
         <li><b>Manöver im Video</b>: Läuft gerade eine Wende oder Halse (15 s davor bis 30 s danach), stehen unter der Zeitleiste ihre Kennzahlen – Winkel, Speed ein/min, Einbruch, Zeit bis 90 % Speed, verlorene Meter, Krängung, Drehdauer, ggf. Puls. Bei weiteren Booten steht deren passendes Manöver daneben (grün = besser). Mit ◀ ▶ springst du zum vorigen/nächsten Manöver im Video.</li>
@@ -507,6 +508,14 @@
     <p id="boat-dlg-text" class="muted small"></p>
     <div id="boat-dlg-list" class="boat-list"></div>
     <div class="dlg-actions"><button class="btn" value="own" id="boat-dlg-own" hidden>⛵ Eigenes Boot</button><button class="btn" value="none" id="boat-dlg-none">Keinem zuordnen</button></div>
+  </form>
+</dialog>
+<dialog id="voff-dlg">
+  <form method="dialog" class="dlg vday">
+    <h3>⇉ Versatz auf andere Clips übertragen</h3>
+    <p id="voff-text" class="muted small"></p>
+    <div id="voff-list" class="vday-list"></div>
+    <div class="dlg-actions"><button class="btn" value="cancel">Nein danke</button><button class="btn primary" value="ok" id="voff-ok">Übernehmen</button></div>
   </form>
 </dialog>
 <dialog id="vday-dlg">

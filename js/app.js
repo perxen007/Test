@@ -1922,6 +1922,41 @@ async function addVideos(files, all = false) {
   if (last && !here && c) return openSession(last.sid, 'video');
   if (state.cur) renderVideo();
 }
+// ---------- Kamera-Versatz für den ganzen Tag: geht die Kamera-Uhr falsch, dann bei allen Clips gleich ----------
+// Kandidaten: alle anderen Clips (eindeutige Dateien) aus Sessions desselben Tages
+function offsetCandidates(v, sid) {
+  const day = dayOf(vTime(v, 0)), seen = new Map(), key = vKey(v);
+  for (const s of state.sessions) {
+    if (!s.start || dayOf(s.start) !== day) continue;
+    for (const x of s.videos || []) { const k = vKey(x); if (k === key) continue; const e = seen.get(k) || { x, sessions: [], same: false }; e.sessions.push(s); if (s.id === sid) e.same = true; seen.set(k, e); }
+  }
+  // vorausgewählt: gleiche Kamera-Marke und dasselbe Boot (andere Boote haben meist eine eigene Kamera)
+  return [...seen.values()].map((e) => ({ ...e, pre: e.same && (e.x.make || '') === (v.make || '') })).sort((a, b) => vTime(a.x, 0) - vTime(b.x, 0));
+}
+async function offerOffsetAll(v, sid, auto = false) {
+  const list = offsetCandidates(v, sid);
+  if (!list.length) { if (!auto) toast('An diesem Tag gibt es keine weiteren Clips'); return; }
+  if (auto && !list.some((e) => e.pre)) return; // nach dem Synchronisieren nur fragen, wenn es Clips derselben Kamera gibt
+  const off = v.offsetSec || 0, dlg = $('#voff-dlg');
+  $('#voff-text').textContent = `„${v.name}“ hat jetzt den Versatz ${off >= 0 ? '+' : '−'}${Math.abs(off) < 60 ? n1(Math.abs(off)) + ' s' : offText(Math.abs(off))}. Geht die Uhr dieser Kamera falsch, dann bei allen ihren Clips gleich – für welche Clips übernehmen? (Vorausgewählt: gleiche Kamera, gleiches Boot)`;
+  $('#voff-list').innerHTML = list.map((e, j) => `<label class="vday-row"><input type="checkbox" data-oj="${j}" ${e.pre ? 'checked' : ''}>
+    <span class="vday-main"><b>${esc(e.x.name)}</b><span class="muted small">${fmt.time(vTime(e.x, 0)).slice(0, 5)} · ${e.x.make || 'Kamera unbekannt'} · ${e.sessions.map((s) => esc(boatName(s))).join(', ')} · bisher ${e.x.offsetSec ? (e.x.offsetSec > 0 ? '+' : '−') + (Math.abs(e.x.offsetSec) < 60 ? n1(Math.abs(e.x.offsetSec)) + ' s' : offText(Math.abs(e.x.offsetSec))) : 'kein Versatz'}</span></span></label>`).join('');
+  dlg.returnValue = ''; dlg.showModal();
+  await new Promise((res) => dlg.addEventListener('close', res, { once: true }));
+  if (dlg.returnValue !== 'ok') return;
+  const keys = new Set([...$('#voff-list').querySelectorAll('input:checked')].map((i) => vKey(list[+i.dataset.oj].x)));
+  if (!keys.size) return;
+  let n = 0;
+  for (const s of state.sessions) {
+    if (!(s.videos || []).some((x) => keys.has(vKey(x)))) continue;
+    const rec = await db.update(s.id, (r) => ({ videos: (r.videos || []).map((x) => (keys.has(vKey(x)) ? { ...x, offsetSec: off } : x)) }));
+    if (rec) { n++; syncVideos(rec); }
+  }
+  state.sessions = await db.list(); await refreshSessions();
+  if (state.view === 'video') { updateVideoInfo(); onVideoTime(); }
+  toast(`Versatz für ${keys.size} Clip${keys.size === 1 ? '' : 's'} in ${n} Session${n === 1 ? '' : 's'} übernommen`);
+}
+
 // ---------- Videos dieses Tages: alle Videos der Sessions vom selben Tag, per Haken in diese Session übernehmen ----------
 const dayOf = (ms) => new Date(ms).toDateString();
 function dayVideos() {
@@ -2408,6 +2443,7 @@ async function vmcSaveShift(k) {
   await refreshSessions();
   if (both && vmc.shift[1 - k]) vmcSetShift(1 - k, vmc.shift[1 - k] - sh);
   vmcSetShift(k, 0);
+  setTimeout(() => safe(offerOffsetAll)(s.v, s.c.rec.id, true), 600);
   toast(`Video „${s.v.name}“: Versatz gespeichert (${off >= 0 ? '+' : '−'}${Math.abs(off) < 60 ? n1(Math.abs(off)) + ' s' : offText(Math.abs(off))})`);
 }
 function vmcSeek(r) { vmcPause(); vmcShow(Math.max(-15, Math.min(30, r)), true); }
@@ -2487,6 +2523,7 @@ function setVideoSync(on) {
 function bindVideo() {
   const el = vEl();
   $('#start-add-btn').onclick = safe(addManualStart);
+  $('#video-offall').onclick = safe(async () => { if (!vCur || !state.cur) return; state.sessions = await db.list(); await offerOffsetAll(vCur, state.cur.rec.id); });
   bindDayVideos();
   bindVideoCompare();
   $('#video-input').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; safe(addVideos)(f); };
@@ -2516,6 +2553,8 @@ function bindVideo() {
     const offsetSec = Math.round((tTrack - tVideoRaw) / 100) / 10;
     await patchVideo(v.id, { offsetSec }); setVideoSync(false); updateVideoInfo();
     toast(`Video synchronisiert (Versatz ${offsetSec >= 0 ? '+' : '−'}${offText(Math.abs(offsetSec))})`);
+    state.sessions = await db.list();
+    await offerOffsetAll(vCur || { ...v, offsetSec }, c.rec.id, true);
   });
   $$('[data-vd]').forEach((b) => (b.onclick = safe(async () => { const v = vCur; if (!v) return; v.offsetSec = Math.round(((v.offsetSec || 0) + +b.dataset.vd) * 10) / 10; /* gleich hier: schnelle Klicks zählen alle */ await patchVideo(v.id, { offsetSec: v.offsetSec }); updateVideoInfo(); onVideoTime(); })));
   $('#video-del').onclick = safe(async () => {
