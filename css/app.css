@@ -453,3 +453,11 @@ body[data-view="home"] .home-btn { display: none !important; }
 .st-segs > summary::before { content: '▸'; transition: transform .15s; display: inline-block; }
 .st-segs[open] > summary::before { transform: rotate(90deg); }
 .st-segs > .table-card, .st-segs > p { margin-left: 10px; margin-right: 10px; }
+
+/* Abschnitts-Video: ein Video groß */
+.smv { cursor: pointer; }
+.smv[hidden] { display: none; }
+.smv-grid.focus { grid-template-columns: minmax(0, 1fr); }
+.submap-body.with-vid.focus { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.smv-ctl .smv-pos { flex: 1 1 200px; width: auto; min-width: 160px; }
+@media (max-width: 800px) { .submap-body.with-vid.focus { grid-template-columns: minmax(0, 1fr); } }
