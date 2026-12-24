@@ -15,7 +15,7 @@ const GARMIN_PRODUCTS = {
   2697: 'fenix 5', 3110: 'fenix 6 Pro', 3290: 'fenix 6X Pro', 3906: 'fenix 7', 3907: 'fenix 7S', 3908: 'fenix 7X', 4536: 'fenix 8',
   2604: 'quatix 5', 3288: 'quatix 6', 4135: 'quatix 7', 4587: 'quatix 7 Pro',
   3113: 'Forerunner 945', 3652: 'Forerunner 945 LTE', 4315: 'Forerunner 965', 4257: 'Forerunner 265', 3589: 'Forerunner 745', 3076: 'Forerunner 245',
-  3289: 'Instinct', 3888: 'Instinct 2', 4588: 'Instinct 3', 3943: 'epix (Gen 2)', 4313: 'epix Pro', 3851: 'Venu 2', 4260: 'Venu 3', 4061: 'Enduro 2',
+  3289: 'Instinct', 3888: 'Instinct 2', 4588: 'Instinct 3', 3943: 'epix (Gen 2)', 4313: 'epix Pro / quatix 7 Pro', 3851: 'Venu 2', 4260: 'Venu 3', 4061: 'Enduro 2',
 };
 const MANUFACTURERS = { 1: 'Garmin', 123: 'Polar', 69: 'Stryd', 32: 'Wahoo', 263: 'Coros', 294: 'Coros', 255: 'Entwicklung', 15: 'Dynastream' };
 
@@ -41,7 +41,8 @@ function readVal(dv, o, kind, le) {
 
 export function parseFIT(buffer) {
   const dv = new DataView(buffer), n = buffer.byteLength;
-  const rec = { t: [], hr: [], lat: [], lon: [], speed: [], cad: [], temp: [] };
+  const rec = { t: [], hr: [], lat: [], lon: [], speed: [], cad: [], temp: [], bb: [] };
+  const sum = { kcal: 0, restKcal: 0, sweatMl: 0, teAer: NaN, teAna: NaN, load: 0, benefit: null, recoveryMin: NaN, n: 0 };
   const rr = []; // RR-Intervalle (ms) aus HRV-Nachrichten (Brustgurt)
   const devices = [];
   let fileStart = 0, sport = null;
@@ -101,11 +102,24 @@ export function parseFIT(buffer) {
         rec.lat.push(v[0] != null ? v[0] * SEMI : NaN); rec.lon.push(v[1] != null ? v[1] * SEMI : NaN);
         const sp = v[73] ?? v[6]; rec.speed.push(sp != null ? sp / 1000 * MS_TO_KN : NaN);
         rec.cad.push(v[4] ?? NaN); rec.temp.push(v[13] ?? NaN);
+        rec.bb.push(v[143] != null && v[143] <= 100 ? v[143] : NaN); // Body Battery (Garmin, nicht offiziell dokumentiert)
       } else if (d.gnum === 78 && Array.isArray(v[0])) { for (const x of v[0]) rr.push(x); } // hrv.time in 1/1000 s
       else if (d.gnum === 0 || d.gnum === 23) { // file_id / device_info
         const man = v[d.gnum === 0 ? 1 : 2], prod = v[d.gnum === 0 ? 2 : 4], name = d.gnum === 23 ? v[27] : null;
         if (man != null) devices.push(name || `${MANUFACTURERS[man] || 'Hersteller ' + man} ${man === 1 ? GARMIN_PRODUCTS[prod] || prod || '' : prod ?? ''}`.trim());
-      } else if (d.gnum === 12 || d.gnum === 18) { if (v[d.gnum === 12 ? 0 : 5] != null) sport = v[d.gnum === 12 ? 0 : 5]; }
+      } else if (d.gnum === 12 || d.gnum === 18) {
+        if (v[d.gnum === 12 ? 0 : 5] != null) sport = v[d.gnum === 12 ? 0 : 5];
+        if (d.gnum === 18) { // session: Werte, die die Uhr selbst berechnet
+          sum.n++;
+          if (v[11] != null) sum.kcal += v[11];
+          if (v[196] != null) sum.restKcal += v[196];
+          if (v[178] != null) sum.sweatMl += v[178];
+          if (v[24] != null) sum.teAer = Math.max(Number.isFinite(sum.teAer) ? sum.teAer : 0, v[24] / 10);
+          if (v[137] != null) sum.teAna = Math.max(Number.isFinite(sum.teAna) ? sum.teAna : 0, v[137] / 10);
+          if (v[168] != null) sum.load += v[168] / 65536;
+          if (v[188] != null) sum.benefit = v[188];
+        }
+      } else if (d.gnum === 140 && v[9] != null && v[9] > 0 && v[9] < 6000) sum.recoveryMin = v[9]; // Erholungszeit in min (nicht offiziell dokumentiert)
       return o;
     }
   }
@@ -115,6 +129,8 @@ export function parseFIT(buffer) {
   out.device = uniq.slice(0, 3).join(' + ') || 'FIT-Gerät';
   out.hasStrap = uniq.some((d) => /HRM/i.test(d)) || !!out.rr;
   out.sport = sport;
+  if (!out.bb.some(Number.isFinite)) delete out.bb;
+  out.summary = sum.n && sum.kcal > 0 ? { kcal: sum.kcal, restKcal: sum.restKcal || null, sweatMl: sum.sweatMl || null, teAer: sum.teAer, teAna: sum.teAna, load: sum.load || null, benefit: sum.benefit, recoveryMin: sum.recoveryMin } : null;
   return out;
 }
 
@@ -143,7 +159,10 @@ export function parseTCX(text) {
   }
   const out = finishFit(rec, null);
   const name = tag(text, 'Creator') ? tag(tag(text, 'Creator'), 'Name') : null;
-  out.device = name || 'TCX'; return out;
+  out.device = name || 'TCX';
+  let kcal = 0; for (const m of text.matchAll(/<(?:\w+:)?Calories>(\d+)<\/(?:\w+:)?Calories>/g)) kcal += +m[1];
+  out.summary = kcal > 0 ? { kcal } : null;
+  return out;
 }
 
 export function parseGPX(text) {

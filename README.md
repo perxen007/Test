@@ -122,6 +122,11 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
 - Polar nach Windstärke-Klassen, sobald Calypso-Daten vorliegen.
 - Später optional: mit Capacitor als native iPad/Mac-App verpacken (dafür ist ein Apple-Entwickler-Account nötig).
 
+## Kalorien & Co. (Garmin FIT)
+- FIT „session“: Kalorien (11), Ruhekalorien (196), Schweißverlust ml (178), Trainingseffekt aerob/anaerob (24/137, ÷10), Trainingsbelastung (168, ÷65536), Hauptnutzen (188);
+  Nachricht 140 Feld 9: Erholungszeit (min, inoffiziell); record Feld 143: Body Battery (inoffiziell). TCX: Summe `<Calories>`.
+- Anteil für Session/Wettfahrt: Gesamtwert × Anteil der pulsgewichteten Zeit (Verlauf nach Keytel), kein eigenes Schätzen ohne Uhrwert.
+
 ## Start
 - Reiter „🏁 Start“: Startschüsse aus der Atlas-Startuhr (VKX, Timer-Ereignis 3), sonst von Hand gesetzt (`rec.starts`).
 - Je Start: Speed beim Schuss (% Ziel-Speed), Beschleunigung der letzten 10 s, Zeit bis 90 % Ziel-Speed, gutgemachte Höhe nach 30 s / 1 min / 3 min,

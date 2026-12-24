@@ -176,20 +176,21 @@ export function setTimelineCursor(u, idx) { if (!u) return; const i = Math.round
 // ---------- Pulsverlauf aller Personen (Speed als Hintergrund) ----------
 export function hrTimeline(el, A) {
   const P = A.P, step = Math.max(1, Math.round(1 / P.dt));
-  const xs = [], sp = [], hrs = A.bio.map(() => []);
-  for (let i = 0; i < P.n; i += step) { xs.push((P.t0 + P.s[i] * 1000) / 1000); sp.push(P.sog[i]); A.bio.forEach((b, k) => hrs[k].push(Number.isFinite(b.hr[i]) ? b.hr[i] : null)); }
+  const xs = [], sp = [], hrs = A.bio.map(() => []), bbs = A.bio.filter((b) => b.bb), bbv = bbs.map(() => []);
+  for (let i = 0; i < P.n; i += step) { xs.push((P.t0 + P.s[i] * 1000) / 1000); sp.push(P.sog[i]); A.bio.forEach((b, k) => hrs[k].push(Number.isFinite(b.hr[i]) ? b.hr[i] : null)); bbs.forEach((b, k) => bbv[k].push(Number.isFinite(b.bb[i]) ? b.bb[i] : null)); }
   const opts = {
     ...sizeOf(el),
     series: [xSeries, { label: 'Speed', stroke: css('--muted') + '88', fill: css('--grid'), width: 1, scale: 'kn', value: (u, v) => v == null ? '–' : v.toFixed(1) + ' kn' },
-      ...A.bio.map((b) => ({ label: '❤️ ' + b.label, stroke: b.color, width: 1.6, value: (u, v) => v == null ? '–' : Math.round(v) + ' bpm' }))],
-    scales: { x: { time: true }, kn: { range: (u, a, b) => [0, b * 1.1] } },
+      ...A.bio.map((b) => ({ label: '❤️ ' + b.label, stroke: b.color, width: 1.6, value: (u, v) => v == null ? '–' : Math.round(v) + ' bpm' })),
+      ...bbs.map((b) => ({ label: '🔋 ' + b.label, stroke: '#22d3ee', dash: [6, 4], width: 1.6, scale: 'bb', value: (u, v) => v == null ? '–' : Math.round(v) + ' %' }))],
+    scales: { x: { time: true }, kn: { range: (u, a, b) => [0, b * 1.1] }, bb: { range: [0, 100] } },
     axes: [timeAxis(), axis({ size: 44, values: (u, v) => v.map((x) => x + '') }), axis({ scale: 'kn', side: 1, grid: { show: false }, size: 40, values: (u, v) => v.map((x) => x + ' kn') })],
     hooks: { drawClear: [(u) => { // Manöver als senkrechte Linien
       const ctx = u.ctx; ctx.save();
       for (const m of A.maneuvers) { if (m.rounding) continue; const x = u.valToPos(m.t / 1000, 'x', true); ctx.strokeStyle = m.type === 'tack' ? 'rgba(245,179,1,.35)' : 'rgba(239,68,68,.35)'; ctx.beginPath(); ctx.moveTo(x, u.bbox.top); ctx.lineTo(x, u.bbox.top + u.bbox.height); ctx.stroke(); }
       ctx.restore(); }] },
   };
-  const u = new uPlot(opts, [xs, sp, ...hrs], el); autoResize(u, el, true); touchCursor(u); return u;
+  const u = new uPlot(opts, [xs, sp, ...hrs, ...bbv], el); autoResize(u, el, true); touchCursor(u); return u;
 }
 
 // ---------- Puls ↔ Krängung / Speed / Windwinkel (alle Personen) ----------

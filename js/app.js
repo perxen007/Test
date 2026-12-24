@@ -102,7 +102,7 @@ const hasHeel = (c) => !c.track.meta?.noHeel;
 
 function summaryForStore(A) {
   const S = A.summary;
-  return { start: S.start, end: S.end, duration: S.duration, distance: S.distance, maxSpeed: S.maxSpeed, avgSpeed: S.avgSpeed, nTacks: S.nTacks, nGybes: S.nGybes, tackLoss: S.tackLoss, tackAngle: S.tackAngle, vmgUp: S.vmgUp, vmgDown: S.vmgDown, twd: S.twd, tws: S.tws, hasWindSensor: S.hasWindSensor, issues: (S.issues || []).map((x) => ({ key: x.key, short: x.short, text: x.text })) };
+  return { start: S.start, end: S.end, duration: S.duration, distance: S.distance, maxSpeed: S.maxSpeed, avgSpeed: S.avgSpeed, nTacks: S.nTacks, nGybes: S.nGybes, tackLoss: S.tackLoss, tackAngle: S.tackAngle, vmgUp: S.vmgUp, vmgDown: S.vmgDown, twd: S.twd, tws: S.tws, hasWindSensor: S.hasWindSensor, kcal: A.bio?.[0]?.kcal ? Math.round(A.bio[0].kcal) : undefined, sweatMl: A.bio?.[0]?.sweatMl ? Math.round(A.bio[0].sweatMl) : undefined, issues: (S.issues || []).map((x) => ({ key: x.key, short: x.short, text: x.text })) };
 }
 function thumbOf(track) {
   const n = track.t.length, step = Math.max(1, Math.floor(n / 150));
@@ -446,7 +446,7 @@ async function openSession(id, view = 'map') {
     localStore('last', id);
     { // nach Verbesserungen der Auswertung: gespeicherte Kurzwerte (Session-Karte) aktualisieren
       const A = state.cur.A, old = state.cur.rec.summary || {}, nu = summaryForStore(A);
-      if (old.nTacks !== nu.nTacks || old.nGybes !== nu.nGybes || Math.round(old.twd) !== Math.round(nu.twd) || JSON.stringify(old.issues || []) !== JSON.stringify(nu.issues)) {
+      if (old.nTacks !== nu.nTacks || old.nGybes !== nu.nGybes || Math.round(old.twd) !== Math.round(nu.twd) || JSON.stringify(old.issues || []) !== JSON.stringify(nu.issues) || old.kcal !== nu.kcal) {
         state.cur.rec.summary = nu; db.update(id, { summary: nu }).then(() => refreshSessions()).catch((e) => console.warn(e));
       }
     }
@@ -557,7 +557,7 @@ function renderHome() {
       ${tile({ go: 'polar', ico: 'polar', color: '#c084fc', title: 'Polar &amp; Krängung', q: 'Wie schnell bei welchem Windwinkel – und wie flach?', ...(tu ? { val: n1(tu.twa, 0) + '°', unit: 'bester Am-Wind-Kurs', sub: `Ziel-VMG ${n1(tu.vmg, 1)} kn` } : { val: n1(S.vmgUp, 1), unit: 'kn VMG am Wind' }) })}
       ${tile(ov > 1 ? { go: 'compare-ov', ico: 'cmp', color: '#2dd4bf', title: 'Vergleich', q: 'Wer war schneller – Boot gegen Boot?', val: ov, unit: 'Boote zeitgleich', sub: 'Speedtests ab 20 s' }
         : { go: 'compare', ico: 'cmp', color: '#2dd4bf', cls: 'add', title: 'Vergleich', q: 'Wer war schneller – Boot gegen Boot?', add: 'Weitere Boote laden', sub: 'Vakaros-Dateien der anderen Boote importieren' })}
-      ${tile(bio.length ? { go: 'fitness', ico: 'fit', color: '#fb7185', title: 'Belastung', q: 'Wie hoch war der Puls – je Kurs und Manöver?', val: n1(bio[0].avg, 0), unit: 'bpm Ø', sub: bio.length > 1 ? `${bio.length} Personen` : esc(bio[0].label) }
+      ${tile(bio.length ? { go: 'fitness', ico: 'fit', color: '#fb7185', title: 'Belastung', q: 'Wie hoch war der Puls – je Kurs und Manöver?', val: n1(bio[0].avg, 0), unit: 'bpm Ø', sub: (bio.length > 1 ? `${bio.length} Personen` : esc(bio[0].label)) + (bio[0].kcal ? ` · 🔥 ${Math.round(bio[0].kcal)} kcal` : '') }
         : { go: 'fitness', ico: 'fit', color: '#fb7185', cls: 'add', title: 'Belastung', q: 'Wie hoch war der Puls – je Kurs und Manöver?', add: 'Uhr-Daten hinzufügen', sub: 'Garmin, Apple Watch (.fit / .gpx)' })}
       ${(() => { const n = findStarts(c.track, c.rec.starts || []).length; return n ? tile({ go: 'start', ico: 'start', color: '#f97316', title: 'Start', q: 'Wie gut war ich beim Startschuss?', val: n, unit: n === 1 ? 'Start' : 'Starts', sub: 'Speed, Beschleunigung, Position' }) : ''; })()}
       ${tile(vids ? { go: 'video', ico: 'video', color: '#facc15', title: 'Video', q: 'Video mit Track und Werten synchron ansehen', val: vids, unit: vids === 1 ? 'Video' : 'Videos' }
@@ -616,6 +616,7 @@ async function renderStart() {
         ${kpi('Ø VMG 1. Minute', `${n1(st.vmg60, 2)} <small>kn</small>`, `beim Schuss ${n1(st.vmg, 2)} kn · TWA ${n1(Math.abs(st.twa), 0)}° ${st.side}`)}
         ${kpi('Erste Wende', Number.isFinite(st.firstTack) ? `nach ${fmt.dur(st.firstTack)}` : '–', `Krängung beim Schuss ${n1(st.heel, 0)}° · Manöver in den 2 min davor: ${st.mansPre}`)}
       </div>
+      ${(() => { const b = c.A.bio[0]; if (!b?.kcalIn) return ''; const kc = b.kcalIn(s.t, s.end), sw = b.sweatIn(s.t, s.end); return `<p class="muted small" style="margin:8px 0 0">❤️ ${esc(b.label)} in dieser Wettfahrt: 🔥 ${Math.round(kc)} kcal${sw ? ` · 💧 ${n1(sw / 1000, 2)} l` : ''} (laut Uhr, anteilig)</p>`; })()}
       <div class="start-grid"><div><div class="start-chart" id="start-ch-${k}"></div><p class="muted small">Speed (blau) und VMG (lila) von 60 s vor bis 3 min nach dem Schuss · Finger/Maus = Boot auf der Karte</p></div>
         <div class="start-map map" id="start-map-${k}"></div></div>
       ${fleet.length > 1 ? `<h3 style="margin-top:12px">Boote beim Start <span class="muted small" style="text-transform:none;letter-spacing:0">bezogen auf ${esc(own)} · Luv + = weiter in Luv (beim Schuss: näher an / über der Linie) · quer + = rechts mit Blick in den Wind</span></h3>
@@ -671,7 +672,7 @@ function renderSessions() {
       <div class="s-body">
         <div class="s-title">${esc(s.name)}</div>
         <div class="s-meta">${fmt.date(s.start)} · ${new Date(s.start).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ${esc(s.boat || '–')}${s.spot ? ' · ' + esc(s.spot) : ''} · ${esc(String(s.fileType || '').toUpperCase())}</div>
-        <div class="s-stats"><span><b>${fmt.dur(S.duration || 0)}</b></span><span>${n1((S.distance || 0) / 1852, 1)} sm</span><span>Ø <b class="c-speed">${n1(S.avgSpeed, 1)}</b> kn</span><span>max ${n1(S.maxSpeed)} kn</span><span>VMG↑ <b class="c-vmg">${n1(S.vmgUp, 2)}</b></span><span><span class="c-tack">●</span> ${S.nTacks ?? '–'} <span class="c-gybe">●</span> ${S.nGybes ?? '–'}</span><span>Wind ${n1(S.twd, 0)}°${Number.isFinite(S.tws) ? ' / ' + n1(S.tws, 0) + ' kn' : ''}${S.hasWindSensor ? ' 🌬️' : ''}</span></div>
+        <div class="s-stats"><span><b>${fmt.dur(S.duration || 0)}</b></span><span>${n1((S.distance || 0) / 1852, 1)} sm</span><span>Ø <b class="c-speed">${n1(S.avgSpeed, 1)}</b> kn</span><span>max ${n1(S.maxSpeed)} kn</span><span>VMG↑ <b class="c-vmg">${n1(S.vmgUp, 2)}</b></span><span><span class="c-tack">●</span> ${S.nTacks ?? '–'} <span class="c-gybe">●</span> ${S.nGybes ?? '–'}</span><span>Wind ${n1(S.twd, 0)}°${Number.isFinite(S.tws) ? ' / ' + n1(S.tws, 0) + ' kn' : ''}${S.hasWindSensor ? ' 🌬️' : ''}</span>${S.kcal ? `<span title="laut Uhr, anteilig für diese Session">🔥 ${S.kcal} kcal${S.sweatMl ? ` · 💧 ${n1(S.sweatMl / 1000, 1)} l` : ''}</span>` : ''}</div>
         <div>${(S.issues || []).map((x) => `<span class="tag warn-tag" title="${esc(x.text)}">⚠️ ${esc(x.short)}</span>`).join('')}${(s.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}${(s.extras || []).map((e) => `<span class="tag hr-tag" title="${esc(e.device)}">❤️ ${esc(e.label)}${e.hasStrap ? ' · Gurt' : ''}</span>`).join('')}</div>
         <div class="s-actions">
           <button class="btn sm" data-act="open">Öffnen</button>
@@ -1099,6 +1100,30 @@ function renderPolar() {
 
 // ---------- Belastung (Garmin / Brustgurt) ----------
 let fitCharts = [];
+const BENEFIT = ['–', 'Erholung', 'Grundlage', 'Tempo', 'Schwelle', 'VO2max', 'Anaerob', 'Sprint'];
+const TE_TXT = (x) => (x < 1 ? 'kein Effekt' : x < 2 ? 'leicht' : x < 3 ? 'erhaltend' : x < 4 ? 'verbessernd' : x < 5 ? 'stark verbessernd' : 'überlastend');
+// Werte, die die Uhr selbst berechnet (nur FIT/TCX) – Kalorien und Schweiß anteilig für diese Session und je Wettfahrt
+function energyCard(b) {
+  const W = b.watch, c = state.cur; if (!W && !b.bb) return '';
+  const kpi = (label, val, unit, sub = '') => `<div class="kpi"><div class="k-label">${label}</div><div class="k-val">${val}<small>${unit}</small></div>${sub ? `<div class="k-sub">${sub}</div>` : ''}</div>`;
+  const part = b.share != null && b.share < 0.97;
+  const tiles = [
+    b.kcal ? kpi('🔥 Kalorien', Math.round(b.kcal), 'kcal', `${Math.round(b.kcalPerH)} kcal/h${part ? ` · ganze Uhr-Aktivität ${W.kcal} kcal` : ''}${W.restKcal ? ` · davon Grundumsatz ca. ${Math.round(W.restKcal * (b.share ?? 1))}` : ''}`) : '',
+    b.sweatMl ? kpi('💧 Schweißverlust', n1(b.sweatMl / 1000, 2), 'l', 'geschätzt von der Uhr – etwa so viel nachtrinken') : '',
+    Number.isFinite(W?.teAer) ? kpi('Trainingseffekt', `${n1(W.teAer, 1)} / ${n1(W.teAna, 1)}`, '', `aerob ${TE_TXT(W.teAer)} · anaerob ${TE_TXT(W.teAna)}${W.benefit ? ` · Hauptnutzen ${BENEFIT[W.benefit] || '–'}` : ''}`) : '',
+    W?.load ? kpi('Trainingsbelastung', Math.round(W.load), '', 'laut Uhr (ganze Aktivität)') : '',
+    Number.isFinite(W?.recoveryMin) ? kpi('Erholungszeit', Math.round(W.recoveryMin / 60), 'h', 'laut Uhr nach dieser Aktivität') : '',
+    Number.isFinite(b.bbStart) ? kpi('🔋 Body Battery', `${Math.round(b.bbStart)} → ${Math.round(b.bbEnd)}`, '', `${Math.round(b.bbStart - b.bbEnd)} Punkte verbraucht`) : '',
+  ].join('');
+  const starts = findStarts(c.track, c.rec.starts || []);
+  const races = b.kcalIn && starts.length ? `<table class="data compact energy-races"><thead><tr><th>Wettfahrt</th><th>Dauer</th><th>🔥 kcal</th><th>kcal/h</th><th>💧</th><th>Ø Puls</th><th>max</th>${b.bb ? '<th>🔋</th>' : ''}</tr></thead><tbody>${starts.map((s, k) => {
+    const i0 = idxAt(c.A, s.t), i1 = idxAt(c.A, s.end), h = []; let bb0 = NaN, bb1 = NaN;
+    for (let i = i0; i <= i1; i++) { if (Number.isFinite(b.hr[i])) h.push(b.hr[i]); if (b.bb && Number.isFinite(b.bb[i])) { if (!Number.isFinite(bb0)) bb0 = b.bb[i]; bb1 = b.bb[i]; } }
+    const kc = b.kcalIn(s.t, s.end), sw = b.sweatIn(s.t, s.end), dur = (s.end - s.t) / 1000;
+    return `<tr><td>🏁 ${k + 1} · ${fmt.time(s.t).slice(0, 5)}</td><td>${fmt.dur(dur)}</td><td>${Math.round(kc)}</td><td>${Math.round(kc / dur * 3600)}</td><td>${sw ? n1(sw / 1000, 2) + ' l' : '–'}</td><td>${h.length ? Math.round(h.reduce((x, y) => x + y, 0) / h.length) : '–'}</td><td>${h.length ? Math.round(Math.max(...h)) : '–'}</td>${b.bb ? `<td>${Number.isFinite(bb0) ? `${Math.round(bb0)} → ${Math.round(bb1)}` : '–'}</td>` : ''}</tr>`;
+  }).join('')}</tbody></table><p class="muted small">Je Wettfahrt vom Startschuss bis die Startuhr neu gestellt wurde (sonst bis zum nächsten Start bzw. Aufzeichnungsende). Kalorien und Schweiß: Gesamtwert der Uhr, nach Puls auf die Zeit verteilt.</p>` : '';
+  return `<div class="energy"><div class="kpi-grid wide">${tiles}</div>${races}</div>`;
+}
 function renderFitness() {
   const c = state.cur, A = c.A, bio = A.bio, body = $('#fit-body');
   fitCharts.forEach(charts.destroy); fitCharts = [];
@@ -1112,7 +1137,7 @@ function renderFitness() {
     <p class="muted small">Keine Pulswerte im Zeitraum der Session – falsche Datei oder Zeitversatz (unter „Bearbeiten“ prüfen).</p></div>` : '';
   if (!bio.length) {
     body.innerHTML = unusedHtml + `<div class="empty">Für diese Session sind noch keine Puls-Daten vorhanden.<br><br>
-      Garmin Connect (Web) → Aktivität → ⚙︎ → <b>„Original exportieren“</b> (ZIP mit .fit) oder in der Garmin-Connect-App teilen → Datei sichern.
+      Garmin Connect (Web) → Aktivität → ⚙︎ → <b>„Datei exportieren“</b> (früher „Original exportieren“, ZIP mit .fit – nicht GPX/TCX, die enthalten weniger) oder in der Garmin-Connect-App teilen → Datei sichern.
       Dann hier oder unter „Sessions → Dateien importieren“ laden – die Zuordnung erfolgt automatisch über die Uhrzeit.
       Bei Uhr + Brustgurt (z. B. HRM-Pro) stammt der Puls automatisch vom Gurt.${(c.rec.extras || []).length ? '<br><br>⚠️ Angehängte Dateien enthalten keine Pulswerte im Zeitraum dieser Session – Zeitversatz unter „Bearbeiten“ prüfen.' : ''}</div>`;
     return;
@@ -1133,10 +1158,10 @@ function renderFitness() {
         ${kpi('TRIMP', n1(b.trimp, 0), '', '', `${n1(b.trimpPerHour, 0)} pro Stunde (Edwards)`)}
         ${kpi('Ermüdung am Wind', signed(b.drift), 'bpm', '', 'letztes vs. erstes Drittel')}
         ${b.rmssd ? kpi('HRV (RMSSD)', n1(b.rmssd, 0), 'ms', '', 'aus RR-Intervallen des Gurts') : ''}
-      </div>${zoneBar(b)}</div>`).join('');
+      </div>${energyCard(b)}${zoneBar(b)}</div>`).join('');
   const legRows = A.legs.map((l, k) => `<tr data-i="${l.i0}"><td>${k + 1}</td><td><span class="pill ${l.course}">${courseName[l.course]}</span></td><td>${sideName[l.side]}</td><td>${Math.round(l.dur)} s</td><td class="c-speed">${n1(l.speed)}</td><td class="c-vmg">${l.course === 'reach' ? '–' : n1(l.vmg, 2)}</td>${hasHeel(c) ? `<td>${n1(l.heel, 0)}°</td>` : ''}${bio.map((b) => `<td style="color:${b.color}">${n1(b.legs[k], 0)}</td>`).join('')}</tr>`).join('');
   body.innerHTML = `${persons}${unusedHtml}
-    <div class="card" style="margin-top:12px"><h3>Puls im Verlauf <span class="muted small" style="text-transform:none;letter-spacing:0">(Speed grau hinterlegt)</span></h3><div id="fit-tl" class="ladder"></div></div>
+    <div class="card" style="margin-top:12px"><h3>Puls im Verlauf <span class="muted small" style="text-transform:none;letter-spacing:0">(Speed grau hinterlegt${bio.some((b) => b.bb) ? ' · 🔋 Body Battery gestrichelt, 0–100 %' : ''})</span></h3><div id="fit-tl" class="ladder"></div></div>
     <div class="cmp-grid">
       <div class="card"><h3>Puls ↔ <span class="seg small-seg" id="bio-x">${hasHeel(c) ? `<button data-x="heel" class="${state.bioX === 'heel' ? 'active' : ''}">Krängung (am Wind)</button>` : ''}<button data-x="speed" class="${state.bioX === 'speed' || !hasHeel(c) ? 'active' : ''}">Speed</button><button data-x="twa" class="${state.bioX === 'twa' ? 'active' : ''}">Windwinkel</button></span></h3>
         <canvas id="bio-scatter" class="scatter-canvas"></canvas><p class="muted small">Jeder Punkt = 1 s, Farbe = Person, Linie = Median. Zeigt, ab welcher Krängung / Geschwindigkeit die Belastung steigt.</p></div>

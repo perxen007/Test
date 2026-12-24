@@ -485,3 +485,6 @@ body[data-view="home"] .home-btn { display: none !important; }
 .warn-text { color: #f59e0b; }
 #vstore-dlg { width: min(680px, 94vw); }
 #vstore-dlg h3 { text-transform: none; letter-spacing: 0; font-size: 16px; color: var(--fg); }
+
+.energy { margin: 10px 0; }
+.energy-races { margin-top: 8px; }

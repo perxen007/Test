@@ -13,6 +13,23 @@ export const ZONES = [
 export const PERSON_COLORS = ['#f43f5e', '#06b6d4', '#84cc16', '#f97316'];
 
 // Puls auf die Zeitpunkte des Segel-Tracks legen (lineare Interpolation, Lücken > 10 s bleiben leer)
+// Energie-Gewicht je Messpunkt aus dem Puls (Verlauf wie Keytel et al. 2005: Verbrauch steigt linear mit dem Puls).
+// Damit wird der Gesamtwert der Uhr (Kalorien, Schweiß) auf Session und Wettfahrten aufgeteilt – nicht neu geschätzt.
+const eWeight = (hr) => (hr > 0 ? Math.max(0.1, 0.6309 * hr - 32) : 0);
+export function energyShare(f, offsetSec, a, b) { // Anteil der Uhr-Aktivität im Bootszeitraum [a, b] (ms)
+  const off = (offsetSec || 0) * 1000; let all = 0, part = 0;
+  for (let i = 1; i < f.t.length; i++) {
+    const dt = Math.min(10, (f.t[i] - f.t[i - 1]) / 1000), w = eWeight(f.hr[i]) * dt; all += w;
+    const T = f.t[i] + off; if (T >= a && T <= b) part += w;
+  }
+  return all > 0 ? part / all : 0;
+}
+function alignKey(P, f, offsetSec, key) { // beliebige Kurve der Uhr (z. B. Body Battery) auf die Bootszeit
+  const V = new Float64Array(P.n).fill(NaN), off = (offsetSec || 0) * 1000, ft = f.t, src = f[key]; if (!src) return null;
+  let j = 0;
+  for (let i = 0; i < P.n; i++) { const T = P.t0 + P.s[i] * 1000 - off; while (j < ft.length - 1 && ft[j + 1] <= T) j++; if (Math.abs(ft[j] - T) < 30000) V[i] = src[j]; }
+  return V.some(Number.isFinite) ? V : null;
+}
 function align(P, f, offsetSec) {
   const H = new Float64Array(P.n).fill(NaN), off = (offsetSec || 0) * 1000;
   const ft = f.t; let j = 0;
@@ -83,10 +100,27 @@ export function analyzeBio(A, sources) {
       ...base, avg: mean(vals), max: maxH, min: minH, hfmax, hfmaxEstimated, zones, trimp, trimpPerHour: durH ? trimp / durH : NaN,
       highShare: (zones[3] + zones[4]) / (zones.reduce((a, b) => a + b, 0) || 1),
       course, mans, legs, pts, drift, rmssd: rmssd(src.f.rr), hasStrap: !!src.f.hasStrap,
+      ...energy(A, src),
       tackDhr: median(mans.filter((_, j) => A.maneuvers[j].type === 'tack' && !A.maneuvers[j].rounding).map((x) => x.dHr)),
       gybeDhr: median(mans.filter((_, j) => A.maneuvers[j].type === 'gybe' && !A.maneuvers[j].rounding).map((x) => x.dHr)),
     });
   });
+  return out;
+}
+
+// Kalorien / Schweiß der Uhr für diese Session, Body Battery
+function energy(A, src) {
+  const f = src.f, S = f.summary, P = A.P, a = P.t0, b = P.t0 + P.s[P.n - 1] * 1000;
+  const bb = alignKey(P, f, src.offsetSec, 'bb');
+  const out = { watch: S || null, bb };
+  if (bb) { let first = NaN, last = NaN, lo = Infinity; for (let i = 0; i < P.n; i++) if (Number.isFinite(bb[i])) { if (!Number.isFinite(first)) first = bb[i]; last = bb[i]; if (bb[i] < lo) lo = bb[i]; } out.bbStart = first; out.bbEnd = last; out.bbMin = lo; }
+  if (S?.kcal) {
+    const share = energyShare(f, src.offsetSec, a, b);
+    out.share = share; out.kcal = S.kcal * share; out.sweatMl = S.sweatMl ? S.sweatMl * share : null;
+    out.kcalPerH = out.kcal / ((b - a) / 3600000 || 1);
+    out.kcalIn = (t0, t1) => S.kcal * energyShare(f, src.offsetSec, t0, t1);
+    out.sweatIn = (t0, t1) => (S.sweatMl ? S.sweatMl * energyShare(f, src.offsetSec, t0, t1) : null);
+  }
   return out;
 }
 
