@@ -26,6 +26,7 @@
     <button data-view="map" data-needs="session">🗺️ <span>Karte</span></button>
     <button data-view="maneuvers" data-needs="session">↩︎ <span>Manöver</span></button>
     <button data-view="polar" data-needs="session">🎯 <span>Polar &amp; Krängung</span></button>
+    <button data-view="start" data-needs="session">🏁 <span>Start</span></button>
     <button data-view="fitness" data-needs="session">❤️ <span>Belastung</span></button>
     <button data-view="video" data-needs="session">🎬 <span>Video</span></button>
     <button data-view="compare">⚖️ <span>Vergleich</span></button>
@@ -167,6 +168,16 @@
   </section>
 
   <!-- ============ BELASTUNG ============ -->
+  <section id="view-start" class="view">
+    <div class="page">
+      <div class="page-head"><h1>Start</h1><span class="muted" id="start-sub"></span>
+        <span class="start-add"><input type="time" id="start-time" step="1" title="Uhrzeit des Startschusses"><button class="btn sm" id="start-add-btn" title="Startschuss von Hand setzen (z. B. bei CSV-Dateien oder wenn die Startuhr nicht lief)">＋ Start setzen</button></span></div>
+      <details class="whatis s-only" data-w="start" open><summary>Was sehe ich hier?</summary>
+        <p>Jeder Startschuss deiner Atlas-Startuhr wird ausgewertet: Wie schnell warst du beim Schuss, hast du rechtzeitig beschleunigt, wie viel Höhe hast du in der ersten Minute gutgemacht? Sind andere Boote zeitgleich geladen, siehst du, wer beim Schuss und danach vorne und in Luv lag.</p></details>
+      <div id="start-body"></div>
+    </div>
+  </section>
+
   <section id="view-fitness" class="view">
     <div class="page">
       <div class="page-head"><h1>Belastung</h1><span class="muted" id="fit-sub"></span>
@@ -366,6 +377,15 @@
         <li><b>Abschnitte</b> – die Session ist automatisch in Kreuzen, Vorwind- und Raumschenkel zerlegt. Auf der Karte einen Abschnitt antippen (oder in der Liste) wählt ihn aus, nochmal antippen hebt die Auswahl auf. Mehrere lassen sich kombinieren, z. B. „Kreuz 2“ + „Vorwind 2“. Polar, Krängung und Tabelle zeigen dann nur diese Abschnitte – praktisch bei langen Sessions oder um eine gute mit einer schwachen Kreuz zu vergleichen. „Ganze Session“ setzt zurück. <b>▸ Zeitleiste</b> klappt unter der Karte eine Zeitleiste auf: dort einen Bereich mit Finger oder Maus aufziehen = <b>eigener Abschnitt</b> (✂, z. B. eine selbst definierte Kreuz oder ein Downwind von Tonne zu Tonne). Mehrere eigene Abschnitte lassen sich mit den automatischen kombinieren; ✕ am Abschnitt entfernt ihn, nicht gewählte Zeiten sind in der Zeitleiste grau. Ist eine Kreuz sehr lang, auf <b>Schläge</b> umschalten: dann wählst du einzelne Schläge zwischen zwei Wenden/Halsen.</li>
       </ul>
 
+      <h2 id="h-start">Start</h2>
+      <ul>
+        <li>Der Reiter <b>🏁 Start</b> wertet jeden Startschuss aus, den die <b>Startuhr des Atlas</b> gespeichert hat (nur in .vkx-Dateien). Eine Startlinie wird nicht gebraucht.</li>
+        <li><b>Speed beim Schuss</b> (und wie viel Prozent vom Ziel-Speed am Wind), <b>Beschleunigt?</b> (Speed-Zuwachs in den letzten 10 s), <b>90 % Ziel-Speed</b> (wann das Boot wirklich auf Speed war), <b>Höhe gutgemacht</b> (Meter Richtung Wind nach 30 s, 1 min, 3 min), <b>Ø VMG der ersten Minute</b> und die <b>erste Wende</b>.</li>
+        <li>Das Diagramm zeigt Speed und VMG von 60 s vor bis 3 min nach dem Schuss; Finger/Maus darauf zeigt das Boot auf der Karte.</li>
+        <li>Sind andere Boote zeitgleich geladen, steht darunter, wer beim Schuss und nach 1 bzw. 3 min wie weit in Luv lag (bezogen auf dein Boot).</li>
+        <li>Gibt es ein Video vom Start: <b>🎬 Start im Video</b> springt 30 s vor den Schuss.</li>
+        <li>Ohne Startuhr (z. B. CSV): Uhrzeit des Schusses oben eintragen und <b>＋ Start setzen</b>. Von Hand gesetzte Starts lassen sich mit 🗑 wieder löschen.</li>
+      </ul>
       <h2 id="h-puls">Belastung (Puls)</h2>
       <ul>
         <li>Erscheint, sobald eine Garmin-/Pulsdatei an der Session hängt.</li>

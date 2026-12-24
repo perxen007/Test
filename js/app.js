@@ -8,6 +8,7 @@ import { parseFitnessFile, fitnessToTrack, zipEntries, FITNESS_RE } from './fitn
 import { analyzeBio, overlap, ZONES, estimateOffset, boatDistance } from './bio.js';
 import { videoMeta, hourFix, plausibleFixes, videoOverlap } from './video.js';
 import { speedTest } from './speedtest.js';
+import { findStarts, startStats, startFleet } from './start.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -477,10 +478,11 @@ async function applySettings(patch) {
 // ---------------- Ansichten ----------------
 function updateTabs() { $$('.tabs button[data-needs="session"]').forEach((b) => (b.disabled = !state.cur)); }
 function setView(v, fresh = false) {
-  if (!state.cur && ['map', 'maneuvers', 'polar', 'fitness', 'video'].includes(v)) v = state.simple ? 'home' : 'sessions';
+  if (!state.cur && ['map', 'maneuvers', 'polar', 'fitness', 'video', 'start'].includes(v)) v = state.simple ? 'home' : 'sessions';
   if (v === 'home' && !state.simple) v = state.cur ? 'map' : 'sessions';
   if (v !== 'video') pauseVideo();
   if (v !== 'compare') subMapsPause();
+  if (v !== 'start') startCleanup();
   state.view = v; document.body.dataset.view = v;
   $$('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + v));
@@ -492,6 +494,7 @@ function setView(v, fresh = false) {
   if (v === 'fitness') renderFitness();
   if (v === 'video') renderVideo();
   if (v === 'home') renderHome();
+  if (v === 'start') renderStart();
 }
 // Modus umschalten (Einfach ↔ Experte)
 function applyMode() {
@@ -516,6 +519,7 @@ const ICO = {
   fit: '<path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/>',
   video: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>',
   sessions: '<path d="M3 7h6l2 2h10v10H3z"/><path d="M12 12v5M9.5 14.5h5"/>',
+  start: '<path d="M5 21V4"/><path d="M5 4h12l-2 4 2 4H5"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/>',
 };
 function tile({ go, ico, color, title, q, val = '', unit = '', add = '', sub = '', cls = '' }) {
@@ -553,6 +557,7 @@ function renderHome() {
         : { go: 'compare', ico: 'cmp', color: '#2dd4bf', cls: 'add', title: 'Vergleich', q: 'Wer war schneller – Boot gegen Boot?', add: 'Weitere Boote laden', sub: 'Vakaros-Dateien der anderen Boote importieren' })}
       ${tile(bio.length ? { go: 'fitness', ico: 'fit', color: '#fb7185', title: 'Belastung', q: 'Wie hoch war der Puls – je Kurs und Manöver?', val: n1(bio[0].avg, 0), unit: 'bpm Ø', sub: bio.length > 1 ? `${bio.length} Personen` : esc(bio[0].label) }
         : { go: 'fitness', ico: 'fit', color: '#fb7185', cls: 'add', title: 'Belastung', q: 'Wie hoch war der Puls – je Kurs und Manöver?', add: 'Uhr-Daten hinzufügen', sub: 'Garmin, Apple Watch (.fit / .gpx)' })}
+      ${(() => { const n = findStarts(c.track, c.rec.starts || []).length; return n ? tile({ go: 'start', ico: 'start', color: '#f97316', title: 'Start', q: 'Wie gut war ich beim Startschuss?', val: n, unit: n === 1 ? 'Start' : 'Starts', sub: 'Speed, Beschleunigung, Position' }) : ''; })()}
       ${tile(vids ? { go: 'video', ico: 'video', color: '#facc15', title: 'Video', q: 'Video mit Track und Werten synchron ansehen', val: vids, unit: vids === 1 ? 'Video' : 'Videos' }
         : { go: 'video', ico: 'video', color: '#facc15', cls: 'add', title: 'Video', q: 'Video mit Track und Werten synchron ansehen', add: 'Video verknüpfen', sub: 'GoPro, iPhone, Insta360' })}
       ${sessT}${helpT}
@@ -568,6 +573,86 @@ function homeGo(go) {
     go = 'compare';
   }
   setView(go);
+}
+
+// ---------- Start ----------
+let startCharts = [], startMaps = [];
+function startCleanup() { startCharts.forEach(charts.destroy); startCharts = []; startMaps.forEach((m) => m.map.remove()); startMaps = []; }
+const sgn = (v, d = 0, u = ' m') => (Number.isFinite(v) ? `${v > 0 ? '+' : v < 0 ? '−' : '±'}${n1(Math.abs(v), d)}${u}` : '–');
+async function renderStart() {
+  const c = state.cur; if (!c) return;
+  startCleanup();
+  const body = $('#start-body'), starts = findStarts(c.track, c.rec.starts || []);
+  $('#start-sub').textContent = `${c.rec.name} · ${starts.length} Start${starts.length === 1 ? '' : 's'}`;
+  if (!starts.length) {
+    body.innerHTML = `<div class="empty">In dieser Aufzeichnung ist kein Startschuss der Atlas-Startuhr gespeichert${c.rec.fileType === 'csv' ? ' (CSV-Dateien enthalten die Startuhr nicht – dafür die .vkx-Datei laden)' : ''}.<br>Startzeit oben eintragen und „＋ Start setzen“ tippen.</div>`;
+    return;
+  }
+  // zeitgleiche Boote laden (für die Position beim Start)
+  const ids = overlapping(c).filter((id) => id !== c.rec.id), others = [];
+  for (const id of ids.slice(0, MAX_BOATS - 1)) { try { const o = await cachedSession(id); others.push(o); } catch (e) { console.warn(e); } }
+  if (state.view !== 'start' || state.cur !== c) return;
+  const own = boatName(c.rec);
+  body.innerHTML = starts.map((s, k) => {
+    const st = startStats(c.A, s.t); if (!st) return '';
+    const fleet = others.length ? startFleet(c, others, s.t) : [];
+    const vid = (c.rec.videos || []).find((v) => v.duration && s.t >= vTime(v, 0) - 30000 && s.t <= vTime(v, v.duration));
+    const dur = (s.end - s.t) / 1000;
+    const kpi = (label, val, sub = '', cls = '') => `<div class="kpi ${cls}"><div class="k-label">${label}</div><div class="k-val">${val}</div>${sub ? `<div class="k-sub">${sub}</div>` : ''}</div>`;
+    const good = (ok) => (ok == null ? '' : ok ? 'good' : 'bad');
+    return `<div class="card start-card" data-k="${k}">
+      <div class="start-head"><h3>🏁 Start ${k + 1} · ${fmt.time(s.t)}</h3>
+        <span class="muted small">${s.src === 'atlas' ? 'Atlas-Startuhr' : 'von Hand gesetzt'} · danach ${fmt.dur(dur)}${s.endSrc === 'uhr' ? ' bis die Uhr neu gestellt wurde' : s.endSrc === 'start' ? ' bis zum nächsten Start' : ' bis Aufzeichnungsende'}</span>
+        <span class="grow"></span>
+        ${vid ? `<button class="btn sm" data-svid="${k}">🎬 Start im Video</button>` : ''}
+        ${s.src === 'manuell' ? `<button class="btn sm danger" data-sdel="${k}" title="Von Hand gesetzten Start löschen">🗑</button>` : ''}</div>
+      <div class="kpis start-kpis">
+        ${kpi('Speed beim Schuss', `${n1(st.sog)} <small>kn</small>`, Number.isFinite(st.pctTarget) ? `${n1(st.pctTarget, 0)} % vom Ziel-Speed am Wind (${n1(st.target)} kn)` : '', good(Number.isFinite(st.pctTarget) ? st.pctTarget >= 85 : null))}
+        ${kpi('Beschleunigt?', sgn(st.accel, 1, ' kn'), `in den letzten 10 s vor dem Schuss · langsamster Moment in den letzten 30 s: ${n1(st.minPre)} kn`, good(st.accel > 0.3 ? true : st.accel < -0.3 ? false : null))}
+        ${kpi('90 % Ziel-Speed', Number.isFinite(st.t90) ? (st.t90 === 0 ? 'beim Schuss' : `nach ${n1(st.t90, 0)} s`) : 'nicht erreicht', 'erst dann ist das Boot wirklich auf Speed', good(Number.isFinite(st.t90) ? st.t90 <= 10 : false))}
+        ${kpi('Höhe gutgemacht', sgn(st.gain60), `nach 1 min Richtung Wind · nach 30 s ${sgn(st.gain30)} · nach 3 min ${sgn(st.gain180)}`)}
+        ${kpi('Ø VMG 1. Minute', `${n1(st.vmg60, 2)} <small>kn</small>`, `beim Schuss ${n1(st.vmg, 2)} kn · TWA ${n1(Math.abs(st.twa), 0)}° ${st.side}`)}
+        ${kpi('Erste Wende', Number.isFinite(st.firstTack) ? `nach ${fmt.dur(st.firstTack)}` : '–', `Krängung beim Schuss ${n1(st.heel, 0)}° · Manöver in den 2 min davor: ${st.mansPre}`)}
+      </div>
+      <div class="start-grid"><div><div class="start-chart" id="start-ch-${k}"></div><p class="muted small">Speed (blau) und VMG (lila) von 60 s vor bis 3 min nach dem Schuss · Finger/Maus = Boot auf der Karte</p></div>
+        <div class="start-map map" id="start-map-${k}"></div></div>
+      ${fleet.length > 1 ? `<h3 style="margin-top:12px">Boote beim Start <span class="muted small" style="text-transform:none;letter-spacing:0">bezogen auf ${esc(own)} · Luv + = weiter in Luv (beim Schuss: näher an / über der Linie) · quer + = rechts mit Blick in den Wind</span></h3>
+        <div class="table-card"><table class="data compact"><thead><tr><th>Boot</th><th>Speed beim Schuss</th><th>Luv beim Schuss</th><th>quer</th><th>Luv nach 1 min</th><th>Luv nach 3 min</th></tr></thead><tbody>
+        ${fleet.map((r, j) => `<tr class="${j ? '' : 'sel'}"><td><i class="vm-dot" style="background:${BOAT_COLORS[j % BOAT_COLORS.length]}"></i> ${esc(boatName(r.b.rec))}</td><td>${n1(r.p0.sog)} kn</td><td>${j ? sgn(r.up0) : 'Bezug'}</td><td>${j ? sgn(r.cross0) : ''}</td><td>${j ? sgn(r.up60) : ''}</td><td>${j ? sgn(r.up180) : ''}</td></tr>`).join('')}
+        </tbody></table></div>` : ''}
+    </div>`;
+  }).join('');
+  // Diagramme + Karten
+  starts.forEach((s, k) => {
+    const st = startStats(c.A, s.t), el = $('#start-ch-' + k); if (!st || !el) return;
+    const fleet = others.length ? startFleet(c, others, s.t) : [];
+    const map = new MapView($('#start-map-' + k)); startMaps.push(map);
+    const P = c.A.P, i0 = idxAt(c.A, s.t - 60000), i1 = idxAt(c.A, s.t + 180000);
+    const tracks = [{ A: c.A, colorKey: 'speed', widthKey: 'none', baseWidth: 4, i0, i1 },
+      ...fleet.slice(1).map((r, j) => ({ A: r.b.A, colorKey: 'none', widthKey: 'none', fixedColor: BOAT_COLORS[(j + 1) % BOAT_COLORS.length], baseWidth: 3, i0: idxAt(r.b.A, s.t - 60000), i1: idxAt(r.b.A, s.t + 180000) }))];
+    map.show(tracks, { maneuvers: c.A.maneuvers.filter((m) => m.t >= s.t - 60000 && m.t <= s.t + 180000) });
+    const boatsAt = (T) => [{ A: c.A, color: '#ffffff' }, ...fleet.slice(1).map((r, j) => ({ A: r.b.A, color: BOAT_COLORS[(j + 1) % BOAT_COLORS.length] }))]
+      .map(({ A, color }) => { const t = A.track.t; if (T < t[0] || T > t[t.length - 1]) return null; const i = idxAt(A, T); return { lat: A.track.lat[i], lon: A.track.lon[i], hdg: A.P.hdg[i], color }; }).filter(Boolean);
+    map.setCursor(boatsAt(s.t));
+    setTimeout(() => { map.map.invalidateSize(); map.fitRange(c.A, i0, i1); }, 80);
+    const u = charts.startChart(el, st.curves, (x) => map.setCursor(boatsAt(s.t + (x == null ? 0 : x) * 1000)));
+    startCharts.push(u);
+  });
+  body.onclick = safe(async (e) => {
+    const vb = e.target.closest('[data-svid]'), db_ = e.target.closest('[data-sdel]');
+    if (vb) { const s = starts[+vb.dataset.svid]; const v = (c.rec.videos || []).find((x) => x.duration && s.t >= vTime(x, 0) - 30000 && s.t <= vTime(x, x.duration)); if (!v) return;
+      if (vmc.open) closeVideoCompare(false); state.videoId = v.id; vPending = Math.max(vTime(v, 0), s.t - 30000); setView('video'); return; }
+    if (db_) { const s = starts[+db_.dataset.sdel]; if (!confirm(`Von Hand gesetzten Start ${fmt.time(s.t)} löschen?`)) return;
+      const rec = await db.update(c.rec.id, (r) => ({ starts: (r.starts || []).filter((t) => Math.abs(t - s.t) > 1000) })); c.rec.starts = rec.starts; state.cache.delete(c.rec.id); renderStart(); }
+  });
+}
+async function addManualStart() {
+  const c = state.cur, v = $('#start-time').value; if (!c || !v) return toast('Bitte die Uhrzeit des Startschusses eintragen (hh:mm:ss)');
+  const [h, m, sec = 0] = v.split(':').map(Number), d = new Date(c.A.summary.start); d.setHours(h, m, sec, 0);
+  const t = d.getTime();
+  if (t < c.A.summary.start || t > c.A.summary.end) return toast(`${v} liegt nicht in dieser Session (${fmt.time(c.A.summary.start).slice(0, 5)}–${fmt.time(c.A.summary.end).slice(0, 5)})`);
+  const rec = await db.update(c.rec.id, (r) => ({ starts: [...(r.starts || []), t].sort((a, b) => a - b) }));
+  c.rec.starts = rec.starts; state.cache.delete(c.rec.id); toast(`Start ${v} gesetzt`); renderStart();
 }
 
 // ---------- Sessions ----------
@@ -2401,6 +2486,7 @@ function setVideoSync(on) {
 
 function bindVideo() {
   const el = vEl();
+  $('#start-add-btn').onclick = safe(addManualStart);
   bindDayVideos();
   bindVideoCompare();
   $('#video-input').onchange = (e) => { const f = [...e.target.files]; e.target.value = ''; safe(addVideos)(f); };

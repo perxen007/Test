@@ -326,3 +326,21 @@ export function stripPlot(values, colors, names, unit, { lowerIsBetter = true } 
   }).join('');
   return `<div class="strip">${rows}<div class="strip-axis"><span>${lo.toFixed(0)} ${unit}</span><span>${lowerIsBetter ? '← besser' : 'besser →'}</span><span>${hi.toFixed(0)} ${unit}</span></div></div>`;
 }
+
+// ---------- Start: Speed und VMG um den Startschuss (x = s relativ zum Schuss) ----------
+export function startChart(el, cv, onCursor) {
+  const opts = {
+    ...sizeOf(el),
+    series: [{ label: 'Zeit zum Schuss', value: (u, v) => v == null ? '–' : (v > 0 ? '+' : '') + v + ' s' },
+      { label: 'Speed', stroke: C.speed, width: 2, value: (u, v) => v == null ? '–' : v.toFixed(1) + ' kn' },
+      { label: 'VMG', stroke: C.vmg, width: 2, value: (u, v) => v == null ? '–' : v.toFixed(2) + ' kn' }],
+    scales: { x: { time: false } },
+    axes: [axis({ values: (u, v) => v.map((x) => (x > 0 ? '+' : '') + x + ' s') }), axis({ size: 40, values: (u, v) => v.map((x) => x + ' kn') })],
+    cursor: { points: { show: false }, y: false },
+    hooks: {
+      draw: [(u) => { const x = u.valToPos(0, 'x', true), ctx = u.ctx; ctx.save(); ctx.strokeStyle = '#f97316'; ctx.lineWidth = 2; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(x, u.bbox.top); ctx.lineTo(x, u.bbox.top + u.bbox.height); ctx.stroke(); ctx.restore(); }],
+      setCursor: [(u) => { const k = u.cursor.idx; onCursor && onCursor(k == null ? null : u.data[0][k]); }],
+    },
+  };
+  const u = new uPlot(opts, [cv.xs, cv.sog, cv.vmg], el); autoResize(u, el, true); return u;
+}
