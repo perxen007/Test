@@ -35,11 +35,10 @@ test('Energie-Warnung nur mit genug vollständigen Tagen', () => {
   const d = (ea, complete = true) => ({ ea, complete });
   assert.equal(C.eaStatus([d(20), d(20), d(20)]).level, 'unknown'); assert.equal(C.eaStatus(Array(7).fill(d(10, false))).level, 'unknown'); assert.equal(C.eaStatus(Array(4).fill(d(25))).level, 'low'); assert.equal(C.eaStatus(Array(5).fill(d(46))).level, 'ok');
 });
-test('Belastung, Sprungwarnung, Saisonplan ohne Lücken', () => {
+test('Belastung, Sprungwarnung', () => {
   const ws = [-28, -21, -14, -7, 0].map((k) => ({ date: C.addDays('2026-03-04', k), sport: 'run', min: 60, rpe: 5, done: { min: k ? 60 : 120, rpe: 5 } }));
   assert.ok(C.rampWarning(ws, '2026-03-02').ratio > 1.9); assert.equal(C.rampWarning(ws, '2026-02-23'), null);
   const f = C.formCurve(ws, '2026-02-20', '2026-03-05'); assert.equal(f.length, 14); assert.ok(f.at(-1).fat > f.at(-1).fit);
-  const s = C.seasonPlan('2026-01-05', '2026-06-20'); assert.equal(s.at(-1).to, '2026-06-20'); for (let i = 1; i < s.length; i++) assert.equal(C.addDays(s[i - 1].to, 1), s[i].from); assert.deepEqual(C.seasonPlan('2026-01-05', '2026-01-12'), []);
 });
 test('Grundsortiment: Kalorien passen zu den Makros', () => {
   assert.ok(BASE.length > 100);
@@ -110,4 +109,44 @@ test('BLS-Import direkt aus ZIP mit Excel-Datei: leere Zellen, Umlaute, zwei Tab
 });
 test('Richtwerte: Stichproben aus den EFSA-Tabellen', () => {
   const r = (sex, age) => C.microRef({ sex, age }); assert.equal(r('m', 16).zn, 14.2); assert.equal(r('w', 16).fe, 13); assert.equal(r('w', 11).fe, 11); assert.equal(r('m', 10).mg, 300); assert.equal(r('w', 9).mg, 230); assert.equal(r('w', 30).fe, 16);
+});
+
+import * as P from '../ernaehrung/js/plan.js';
+import { RECIPES, INGR, allowed, suggest, mealTarget, scaled } from '../ernaehrung/js/recipes.js';
+const PLAN = { start: '2027-01-04', target: '2027-04-24', hours: 6, days: [{ min: 0 }, { min: 60 }, { min: 120, water: true }, { min: 45 }, { min: 0 }, { min: 150, water: true }, { min: 150, water: true }] };
+const EV = [{ name: 'DM', date: '2027-04-24', days: 2, prio: 'A' }, { type: 'camp', name: 'Lager', date: '2027-02-15', days: 6 }, { name: 'Test', date: '2027-03-20', days: 2, prio: 'C' }, { type: 'sick', date: '2027-01-20', days: 3 }, { type: 'off', date: '2027-03-29', days: 7 }];
+test('Plan: Zyklen lückenlos für jede Länge, Belastung steigt langsam, leichte Wochen, Zuspitzen', () => {
+  for (let n = 4; n <= 60; n++) for (const age of [13, 17]) {
+    const w = P.weeksOf({ ...PLAN, target: C.addDays('2027-01-09', 7 * (n - 1)) }, [], age), m = P.mesosOf(w); assert.equal(w.length, n); assert.equal(w.at(-1).phase, 'taper');
+    for (let i = 1; i < m.length; i++) assert.equal(C.addDays(m[i - 1].to, 1), m[i].from);
+    const load = w.filter((x) => !x.light && !['peak', 'taper'].includes(x.phase)).map((x) => x.vol); for (let i = 1; i < load.length; i++) assert.ok(load[i] <= load[i - 1] * 1.08 && load[i] <= 525);
+    assert.ok(w.at(-1).vol < Math.max(...load) * 0.6); if (n >= 10) assert.ok(w.some((x) => x.light));
+  }
+  assert.deepEqual(P.weeksOf({ ...PLAN, target: '2027-01-16' }), []); assert.deepEqual(P.mesosOf(P.weeksOf(PLAN)).map((x) => x.phase), ['base', 'build', 'spec', 'peak', 'taper']);
+});
+test('Plan: Lager, Trainingswettkampf, Ferien, Krankheit, Segeln nur an Bootstagen, freie Tage', () => {
+  const b = P.build(PLAN, { events: EV, age: 16 }), on = (d) => b.workouts.filter((w) => w.date === d);
+  assert.equal(on('2027-02-16').length, 2); assert.equal(on('2027-02-18').length, 1); assert.equal(on('2027-02-21').length + on('2027-02-22').length, 0, 'Pause nach dem Lager');
+  assert.match(on('2027-03-20')[0].title, /Wettkampf: Test/); assert.match(on('2027-03-19')[0].title, /Vorbereitung/); assert.equal(b.workouts.filter((w) => w.date >= '2027-03-29' && w.date <= '2027-04-04').length, 0);
+  assert.equal(on('2027-01-21').length, 0); assert.equal(on('2027-01-23')[0].rpe, 3); assert.ok(b.weeks[6].camp && !b.weeks[6].light);
+  for (const w of b.workouts) { const d = (C.fromIso(w.date).getDay() + 6) % 7, special = EV.some((e) => P.covers(e, w.date)); assert.ok(w.min >= 20 && w.rpe >= 1); if (!special && w.sport === 'sail') assert.ok(PLAN.days[d].water, w.date); assert.match(w.note, /^Ziel: /); }
+  assert.equal(new Set(b.workouts.map((w) => w.id)).size, b.workouts.length); assert.equal(b.workouts.filter((w) => w.date > '2027-04-25').length, 0);
+  const seven = P.build({ ...PLAN, days: Array(7).fill({ min: 90 }) }, { age: 17, sport: 'run' }); for (const w of seven.weeks) assert.ok(new Set(seven.workouts.filter((x) => C.monday(x.date) === w.mon).map((x) => x.date)).size <= 6);
+});
+test('Plan: eigene, erledigte und gestrichene Tage bleiben, weniger geschafft = niedriger weiter', () => {
+  const own = [{ id: 'x', date: '2027-01-06', min: 30 }, { id: 'y', date: '2027-01-09', auto: true, done: { min: 60 } }], b = P.build({ ...PLAN, skip: { '2027-01-10': 1 } }, { workouts: own, from: '2027-01-05' }); assert.ok(!b.workouts.some((w) => ['2027-01-06', '2027-01-09', '2027-01-10'].includes(w.date)));
+  const ws = P.build(PLAN).workouts.map((w) => ({ ...w, ...(w.date < '2027-01-18' ? { done: { min: w.min * 0.5 } } : {}) })), a = P.adherence(PLAN, ws, '2027-01-20'); assert.equal(a.from, '2027-01-18'); near(a.f, 0.6, 0.02);
+  assert.equal(P.adherence(PLAN, P.build(PLAN).workouts, '2027-01-20'), null); assert.ok(P.weeksOf({ ...PLAN, adjust: a })[2].vol < P.weeksOf(PLAN)[2].vol);
+});
+test('Plan: eigene Einheiten zählen zum Wochenumfang', () => {
+  const sum = (ws) => { const b = P.build(PLAN, { workouts: ws }); return b.workouts.filter((w) => w.date <= '2027-01-10').reduce((s, w) => s + w.min, 0); }, a = sum([]), b = sum([{ id: 'x', date: '2027-01-06', min: 180 }]); near(a, 360, 25); assert.ok(b + 180 <= 385, `${b}`); assert.equal(sum([{ id: 'x', date: '2027-01-06', min: 400 }]), 0);
+});
+test('Rezepte: Allergien, Ernährung, Abneigung, Ziel und Training', () => {
+  for (const r of RECIPES) { assert.ok(r.sum.kcal > 200 && r.sum.kcal < 900, r.name); assert.ok(r.steps.length); }
+  const milk = suggest({ kind: 1, target: { kcal: 700, p: 35, c: 90 }, prefs: { allergy: ['milch', 'gluten'] } }); assert.ok(milk.length >= 3); for (const x of milk) for (const i of x.r.items) assert.ok(!/milch|gluten/.test(INGR[i.name][0]));
+  for (const k of [0, 1, 2, 3]) for (const diet of ['schwein', 'veggie', 'vegan']) assert.ok(suggest({ kind: k, target: { kcal: 500, p: 25, c: 70 }, prefs: { diet } }).length, `${k} ${diet}`);
+  assert.ok(RECIPES.filter((r) => allowed(r, { diet: 'vegan' })).every((r) => !/Milch|Honig|Ei|Hähnchen|Lachs|Käse|quark/i.test(r.items.map((i) => i.name).join().replace(/Reis/g, ''))));
+  assert.ok(!suggest({ kind: 1, target: { kcal: 700, p: 35, c: 90 }, prefs: { dislike: 'Nudeln, Pilze' } }).some((x) => /Nudel/.test(x.r.name)));
+  assert.match(suggest({ kind: 2, target: { kcal: 700, p: 35, c: 90 }, have: 'Linsen und Karotten' })[0].r.name, /Linsen/); assert.ok(suggest({ kind: 3, target: { kcal: 350, p: 15, c: 50 }, when: 'before' })[0].r.sum.f < 9);
+  const t = mealTarget({ kcal: 3000, p: 110, c: 420 }, { kcal: 2900, p: 100, c: 400 }, 2, [0, 1]); assert.ok(t.kcal >= 600, 'keine winzigen Portionen'); assert.equal(scaled(RECIPES[0], 1.5)[0].g, 105);
 });

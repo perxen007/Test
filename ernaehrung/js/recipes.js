@@ -1,0 +1,87 @@
+// Feste Rezeptsammlung (kostenlos, offline) und Auswahl passend zum Tag. Ohne DOM – läuft auch in Node (Tests).
+// Mengen für eine Portion, Nährwerte aus dem Grundsortiment (foods.js).
+import { BASE, norm } from './foods.js';
+import { total } from './calc.js';
+
+export const ALLERGENS = { gluten: 'Gluten', milch: 'Milch / Laktose', ei: 'Ei', nuss: 'Nüsse', erdnuss: 'Erdnuss', soja: 'Soja', fisch: 'Fisch', sesam: 'Sesam' };
+export const DIETS = { alles: 'Alles', schwein: 'Kein Schweinefleisch', veggie: 'Vegetarisch', vegan: 'Vegan' };
+// Jede verwendete Zutat steht hier: [Allergene, Art]; Art: f Fleisch, s Schwein, m Fisch, t tierisch (Milch, Ei, Honig), - pflanzlich
+export const INGR = {
+  'Haferflocken': ['gluten', '-'], 'Vollkornbrot': ['gluten', '-'], 'Wrap, Weizentortilla': ['gluten', '-'], 'Nudeln, roh': ['gluten', '-'], 'Couscous, gekocht': ['gluten', '-'], 'Gnocchi, gekocht': ['gluten ei', '-'], 'Brötchen': ['gluten milch', '-'], 'Müsli mit Früchten': ['gluten nuss', '-'], 'Reiswaffel': ['', '-'],
+  'Reis, roh': ['', '-'], 'Quinoa, gekocht': ['', '-'], 'Kartoffeln, gekocht': ['', '-'], 'Süßkartoffel, gegart': ['', '-'],
+  'Kuhmilch 1,5 %': ['milch', 't'], 'Kakao mit Milch': ['milch', 't'], 'Naturjoghurt 3,5 %': ['milch', 't'], 'Skyr, natur': ['milch', 't'], 'Magerquark': ['milch', 't'], 'Speisequark 20 %': ['milch', 't'], 'Hüttenkäse': ['milch', 't'], 'Gouda': ['milch', 't'], 'Mozzarella': ['milch', 't'], 'Feta': ['milch', 't'], 'Parmesan': ['milch', 't'], 'Frischkäse': ['milch', 't'],
+  'Hühnerei': ['ei', 't'], 'Honig': ['', 't'], 'Sojadrink mit Kalzium': ['soja', '-'], 'Tofu, natur': ['soja', '-'],
+  'Hähnchenbrust, gegart': ['', 'f'], 'Putenbrust, gegart': ['', 'f'], 'Rinderhack, gegart': ['', 'f'], 'Kochschinken': ['', 's'], 'Lachs, gegart': ['fisch', 'm'], 'Thunfisch in Wasser, Dose': ['fisch', 'm'],
+  'Linsen, gekocht': ['', '-'], 'Kichererbsen, gekocht': ['', '-'], 'Kidneybohnen, gekocht': ['', '-'], 'Hummus': ['sesam', '-'], 'Erbsen, gegart': ['', '-'], 'Mais': ['', '-'],
+  'Banane': ['', '-'], 'Apfel': ['', '-'], 'Beeren, gemischt': ['', '-'], 'Rosinen': ['', '-'], 'Datteln, getrocknet': ['', '-'],
+  'Tomaten': ['', '-'], 'Gurke': ['', '-'], 'Paprika, rot': ['', '-'], 'Karotten': ['', '-'], 'Brokkoli, gegart': ['', '-'], 'Spinat, gegart': ['', '-'], 'Zucchini, gegart': ['', '-'], 'Mischgemüse, gegart': ['', '-'], 'Avocado': ['', '-'],
+  'Olivenöl': ['', '-'], 'Rapsöl': ['', '-'], 'Tomatensoße': ['', '-'], 'Pesto': ['milch nuss', 't'], 'Walnüsse': ['nuss', '-'], 'Mandeln': ['nuss', '-'], 'Erdnussbutter': ['erdnuss', '-'], 'Leinsamen, geschrotet': ['', '-'], 'Marmelade': ['', '-'],
+};
+// [Name, Bereiche (0 Frühstück, 1 Mittag, 2 Abend, 3 Snack), Minuten, Zutaten, Schritte]
+const RAW = [
+  ['Porridge mit Banane', '0', 10, 'Haferflocken 70, Kuhmilch 1,5 % 250, Banane 120, Honig 10', ['Haferflocken mit Milch und einer Prise Salz aufkochen.', '3–5 Minuten bei kleiner Hitze rühren.', 'Banane in Scheiben und Honig darauf.']],
+  ['Porridge mit Apfel und Soja', '0', 12, 'Haferflocken 70, Sojadrink mit Kalzium 250, Apfel 150, Rosinen 20', ['Apfel klein schneiden.', 'Mit Haferflocken, Sojadrink und Rosinen aufkochen.', '5 Minuten köcheln, mit Zimt würzen.']],
+  ['Overnight Oats mit Beeren', '0 3', 5, 'Haferflocken 60, Kuhmilch 1,5 % 150, Skyr, natur 150, Beeren, gemischt 125, Honig 10', ['Am Abend alles in einem Glas verrühren.', 'Über Nacht in den Kühlschrank stellen.', 'Morgens Beeren darauf.']],
+  ['Brot mit Ei und Tomate', '0 2', 10, 'Vollkornbrot 100, Hühnerei 120, Tomaten 100, Rapsöl 5', ['Eier im Öl braten, bis das Eigelb fest ist.', 'Auf das Brot legen.', 'Mit Tomate, Salz und Pfeffer servieren.']],
+  ['Quarkbrötchen mit Marmelade', '0 3', 5, 'Brötchen 100, Magerquark 120, Marmelade 40', ['Brötchen aufschneiden.', 'Quark mit einem Schuss Wasser cremig rühren und verteilen.', 'Marmelade darauf.']],
+  ['Müsli mit Joghurt und Apfel', '0 3', 5, 'Müsli mit Früchten 80, Naturjoghurt 3,5 % 200, Apfel 100', ['Apfel klein schneiden.', 'Alles in einer Schüssel mischen.']],
+  ['Bananen-Pfannkuchen', '0 3', 15, 'Banane 120, Hühnerei 120, Haferflocken 50, Rapsöl 5, Marmelade 20', ['Banane zerdrücken, mit Ei und Haferflocken verrühren.', 'Kleine Pfannkuchen im Öl von beiden Seiten durchbacken.', 'Mit Marmelade servieren.']],
+  ['Nudeln mit Hähnchen und Tomatensoße', '1 2', 20, 'Nudeln, roh 110, Hähnchenbrust, gegart 100, Tomatensoße 180, Parmesan 10', ['Nudeln nach Packung kochen.', 'Hähnchen in Stücken durchbraten, bis innen nichts mehr rosa ist.', 'Soße dazugeben und erhitzen, mit Nudeln und Parmesan mischen.']],
+  ['Nudeln mit Linsen-Bolognese', '1 2', 25, 'Nudeln, roh 100, Linsen, gekocht 150, Tomatensoße 180, Karotten 80, Olivenöl 5', ['Karotten fein würfeln und im Öl anbraten.', 'Linsen und Tomatensoße dazu, 10 Minuten köcheln.', 'Mit den gekochten Nudeln servieren.']],
+  ['Nudeln mit Pesto und Erbsen', '1 2', 15, 'Nudeln, roh 100, Pesto 30, Erbsen, gegart 150, Hähnchenbrust, gegart 60', ['Nudeln kochen, die Erbsen in den letzten 3 Minuten mitkochen.', 'Hähnchen durchbraten.', 'Alles mit Pesto mischen.']],
+  ['Reispfanne mit Pute und Gemüse', '1 2', 25, 'Reis, roh 90, Putenbrust, gegart 120, Mischgemüse, gegart 200, Rapsöl 10', ['Reis kochen.', 'Pute in Streifen durchbraten, Gemüse dazugeben.', 'Reis untermischen und würzen.']],
+  ['Reis mit Tofu und Brokkoli', '1 2', 25, 'Reis, roh 90, Tofu, natur 150, Brokkoli, gegart 200, Rapsöl 10', ['Reis kochen.', 'Tofu würfeln und im Öl knusprig braten.', 'Brokkoli 5 Minuten dämpfen und alles mischen.']],
+  ['Lachs mit Kartoffeln und Spinat', '1 2', 30, 'Lachs, gegart 130, Kartoffeln, gekocht 300, Spinat, gegart 150, Olivenöl 5', ['Kartoffeln kochen.', 'Lachs im Öl von beiden Seiten durchbraten.', 'Spinat erwärmen und würzen.']],
+  ['Wraps mit Bohnen und Käse', '1 2', 15, 'Wrap, Weizentortilla 130, Kidneybohnen, gekocht 130, Mais 60, Paprika, rot 80, Gouda 40', ['Bohnen, Mais und Paprika in der Pfanne erhitzen und würzen.', 'Auf die Wraps geben, Käse darüber.', 'Einrollen und kurz anbraten.']],
+  ['Wraps mit Pute und Hummus', '1 2 3', 10, 'Wrap, Weizentortilla 130, Putenbrust, gegart 90, Hummus 50, Gurke 100, Karotten 50', ['Wraps mit Hummus bestreichen.', 'Mit durchgebratener Pute, Gurke und geraspelter Karotte belegen.', 'Fest einrollen, gut zum Mitnehmen.']],
+  ['Chili mit Reis', '1 2', 30, 'Rinderhack, gegart 100, Kidneybohnen, gekocht 120, Mais 60, Tomatensoße 150, Reis, roh 80', ['Hackfleisch krümelig durchbraten.', 'Bohnen, Mais und Tomatensoße dazu, 15 Minuten köcheln.', 'Mit Reis servieren.']],
+  ['Kichererbsen-Couscous', '1 2', 15, 'Couscous, gekocht 250, Kichererbsen, gekocht 150, Zucchini, gegart 100, Tomaten 100, Olivenöl 10', ['Couscous mit kochendem Wasser übergießen und quellen lassen.', 'Zucchini und Kichererbsen im Öl anbraten.', 'Mit Tomaten und Couscous mischen.']],
+  ['Ofenkartoffel mit Kräuterquark', '1 2', 45, 'Kartoffeln, gekocht 400, Speisequark 20 % 200, Gurke 100, Leinsamen, geschrotet 10', ['Kartoffeln in Spalten bei 200 °C etwa 35 Minuten backen.', 'Quark mit Kräutern, Salz und Leinsamen verrühren.', 'Mit Gurke servieren.']],
+  ['Gnocchi mit Tomate und Mozzarella', '1 2', 20, 'Gnocchi, gekocht 300, Tomatensoße 150, Mozzarella 80, Spinat, gegart 80', ['Gnocchi nach Packung garen.', 'Soße und Spinat erhitzen.', 'Mozzarella darauf schmelzen lassen.']],
+  ['Quinoa-Schale mit Süßkartoffel', '1 2', 30, 'Quinoa, gekocht 220, Süßkartoffel, gegart 200, Kichererbsen, gekocht 120, Avocado 40, Paprika, rot 80', ['Süßkartoffel würfeln und 25 Minuten im Ofen backen.', 'Quinoa kochen.', 'Alles in einer Schale anrichten.']],
+  ['Thunfisch-Brot mit Hüttenkäse', '1 2 3', 10, 'Vollkornbrot 120, Thunfisch in Wasser, Dose 80, Hüttenkäse 80, Gurke 80', ['Thunfisch abtropfen und mit Hüttenkäse mischen.', 'Auf das Brot geben.', 'Mit Gurke belegen.']],
+  ['Milchreis mit Beeren', '1 2 3', 35, 'Reis, roh 80, Kuhmilch 1,5 % 400, Beeren, gemischt 125, Honig 10', ['Am besten Milchreis nehmen und mit der Milch aufkochen.', '30 Minuten bei kleiner Hitze quellen lassen, öfter umrühren.', 'Mit Beeren und Honig servieren.']],
+  ['Belegtes Brötchen mit Schinken', '0 3', 5, 'Brötchen 100, Kochschinken 50, Frischkäse 20, Tomaten 60', ['Brötchen mit Frischkäse bestreichen.', 'Mit Schinken und Tomate belegen.']],
+  ['Bananen-Kakao-Shake', '3', 5, 'Kakao mit Milch 300, Banane 120, Haferflocken 20', ['Alles fein pürieren.', 'Gut direkt nach dem Training.']],
+  ['Quark mit Beeren und Nüssen', '3 0', 5, 'Magerquark 200, Beeren, gemischt 125, Walnüsse 15, Honig 10', ['Quark cremig rühren.', 'Beeren, Nüsse und Honig darauf.']],
+  ['Reiswaffeln mit Banane', '3', 3, 'Reiswaffel 32, Banane 120, Honig 15', ['Banane in Scheiben auf die Reiswaffeln legen.', 'Etwas Honig darüber. Leicht verdaulich, gut kurz vor dem Training.']],
+  ['Erdnuss-Bananen-Brot', '3 0', 5, 'Vollkornbrot 80, Erdnussbutter 25, Banane 100', ['Brot mit Erdnussbutter bestreichen.', 'Mit Bananenscheiben belegen.']],
+  ['Dattel-Hafer-Kugeln', '3', 15, 'Datteln, getrocknet 40, Haferflocken 30, Mandeln 10', ['Datteln kurz in warmem Wasser einweichen.', 'Mit Haferflocken und Mandeln fein mixen.', 'Kugeln formen, 1 Stunde kühlen. Gut für die Bordtasche.']],
+];
+const byName = new Map(BASE.map((f) => [f.name, f]));
+function parse(s) { // „Name Menge, Name Menge“ – Namen dürfen selbst Kommas und Zahlen enthalten
+  const out = []; let rest = s;
+  while (rest) { const n = Object.keys(INGR).filter((k) => rest.startsWith(k + ' ')).sort((a, b) => b.length - a.length)[0], m = n && rest.slice(n.length).match(/^ (\d+)(?:, |$)/); if (!m || !byName.has(n)) throw new Error('Zutat unbekannt: ' + rest); const f = byName.get(n); out.push({ name: n, g: +m[1], n: f.n, fid: f.id, src: f.src }); rest = rest.slice(n.length + m[0].length); }
+  return out;
+}
+export const RECIPES = RAW.map(([name, k, min, z, steps], i) => { const items = parse(z), t = total(items); return { id: 'v' + i, name, kinds: k.split(' ').map(Number), min, items, steps, sum: { kcal: t.kcal, p: t.p, c: t.c, f: t.f, fib: t.fib }, allergens: [...new Set(items.flatMap((x) => INGR[x.name][0].split(' ').filter(Boolean)))], kinds_: items.map((x) => INGR[x.name][1]).join('') }; });
+
+export function allowed(r, { diet = 'alles', allergy = [], dislike = '' } = {}) {
+  if (r.allergens.some((a) => allergy.includes(a))) return false;
+  if (diet === 'schwein' && /s/.test(r.kinds_) || diet === 'veggie' && /[fsm]/.test(r.kinds_) || diet === 'vegan' && /[fsmt]/.test(r.kinds_)) return false;
+  const no = words(dislike), txt = norm([r.name, ...r.items.map((i) => i.name)].join(' ')); return !no.some((w) => txt.includes(w));
+}
+const words = (s) => String(s || '').split(/[,;\n]| und /).map(norm).filter((w) => w.length > 1).map((w) => (w.length > 4 ? w.replace(/(en|n|e)$/, '') : w));
+
+// Wie viel dieser Bereich vom Rest des Tages abdecken sollte
+export const SHARE = [0.25, 0.3, 0.3, 0.15];
+export function mealTarget(need, eaten, kind, doneKinds = []) {
+  const open = [0, 1, 2, 3].filter((k) => k === kind || (k > kind || kind === 3) && !doneKinds.includes(k)).reduce((s, k) => s + SHARE[k], 0), lim = (x, full) => Math.min(full * SHARE[kind] * 1.5, Math.max(full * SHARE[kind] * 0.7, x));
+  const f = SHARE[kind] / open; // nie sehr kleine Portionen vorschlagen, auch wenn schon viel gegessen wurde
+  return { kcal: lim((need.kcal - eaten.kcal) * f, need.kcal), p: lim((need.p - eaten.p) * f, need.p), c: lim((need.c - eaten.c) * f, need.c) };
+}
+// when: 'before' = Training in den nächsten Stunden (fettarm, wenig Ballaststoffe), 'after' = danach (Kohlenhydrate + Protein)
+export function suggest({ kind, target, when = null, maxMin = 0, have = '', prefs = {} }, list = RECIPES) {
+  const h = words(have), out = [];
+  for (const r of list) {
+    if (!r.kinds.includes(kind) || (maxMin && r.min > maxMin) || !allowed(r, prefs)) continue;
+    const s = Math.min(1.75, Math.max(0.75, Math.round(target.kcal / r.sum.kcal * 4) / 4)), k = r.sum.kcal * s, p = r.sum.p * s, c = r.sum.c * s, fatE = r.sum.f * 9 / r.sum.kcal;
+    let x = Math.abs(k - target.kcal) / target.kcal + 0.7 * Math.max(0, target.p - p) / target.p + 0.7 * Math.max(0, target.c - c) / target.c;
+    if (when === 'before') x += Math.max(0, fatE - 0.2) * 3 + Math.max(0, r.sum.fib * s - 8) * 0.05;
+    if (when === 'after') x += Math.max(0, 20 - p) * 0.04;
+    const txt = norm(r.items.map((i) => i.name).join(' ')), hits = h.filter((w) => txt.includes(w)).length; x -= hits * 0.5;
+    out.push({ r, scale: s, score: x, hits, sum: { kcal: k, p, c, f: r.sum.f * s } });
+  }
+  return out.sort((a, b) => a.score - b.score);
+}
+export const scaled = (r, s) => r.items.map((i) => ({ ...i, g: Math.max(1, i.g * s >= 20 ? Math.round(i.g * s / 5) * 5 : Math.round(i.g * s)) }));
