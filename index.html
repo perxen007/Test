@@ -34,6 +34,8 @@
   </nav>
   <div class="top-right">
     <span id="current-label" class="current-label"></span>
+    <select id="race-sel" class="race-sel" hidden aria-label="Rennen wählen" title="Alle Reiter zeigen nur dieses Rennen"></select>
+    <button id="newlook-btn" class="btn newlook-btn" aria-pressed="false" title="Neue Ansicht an/aus: Übersicht mit Erkenntnissen, Rennen-Auswahl, Manöver-Ampel">✨ Neu</button>
     <div class="seg mode-seg" id="mode-seg" role="group" aria-label="Modus" title="Einfach: Übersicht mit Kacheln, nur das Wichtigste · Experte: alle Funktionen"><button data-mode="simple">Einfach</button><button data-mode="expert">Experte</button></div>
     <button id="theme-btn" class="icon-btn" title="Hell/Dunkel (hoher Kontrast für draußen)">☀︎</button>
   </div>
@@ -131,6 +133,7 @@
       <details class="whatis s-only" data-w="man" open><summary>Was sehe ich hier?</summary>
         <p>Jede Wende und Halse, automatisch erkannt. <b>Verlorene Meter</b> = wie viel Weg zum Wind (bzw. vor dem Wind) du im Manöver gegenüber normalem Segeln verlierst – weniger ist besser.
           Oben deine besten und schlechtesten Manöver, darunter alle in der Liste.</p></details>
+      <div id="man-ampel"></div>
       <div id="man-summary" class="kpi-grid wide"></div>
       <div id="man-topflop" class="topflop"></div>
       <p class="muted small x-only">Alle Manöver ausgerichtet auf <b>0 s = Bug durch den Wind</b>. Dünne Linien = einzelne Manöver, dick = Median, weiß = ausgewählt.
@@ -318,6 +321,13 @@
       <ul>
         <li><b>Einfach:</b> Statt der Reiter gibt es eine <b>Übersicht mit Kacheln</b> – Karte, Manöver, Polar &amp; Krängung, Vergleich, Belastung, Video, Sessions und Anleitung, jede mit der Frage, die sie beantwortet, und dem wichtigsten Wert. Antippen öffnet die Ansicht, <b>← Übersicht</b> führt zurück. Die Ansichten zeigen nur das Wichtigste und haben oben einen Hinweis <b>„Was sehe ich hier?“</b>. Belastung, Video und Vergleich erscheinen blass mit „＋ … hinzufügen“, solange es dafür noch keine Daten gibt.</li>
         <li><b>Experte:</b> alle Funktionen mit Reiterleiste – Farb-/Breiten-Optionen und Ladder-Linien auf der Karte, Wind-Kalibrierung, Manöver-Steckbriefe, Schläge und eigene Abschnitte im Polar, Wendenvergleich und Ladder im Vergleich.</li>
+      </ul>
+      <h3 id="h-neu">✨ Neue Ansicht (zum Ausprobieren)</h3>
+      <p>Der Knopf <b>✨ Neu</b> oben rechts schaltet eine neue, übersichtlichere Ansicht an oder aus – die Wahl wird gespeichert. Aus = alles genau wie vorher.</p>
+      <ul>
+        <li><b>Übersicht „Das Wichtigste“</b> (in beiden Modi, Knopf <b>← Übersicht</b>): Erkenntnisse in Worten – Start (Speed beim Schuss im Vergleich zum Ziel-Speed), Wenden (Verlust, schwächste, größter Hebel), Am Wind (welcher Bug besser), Puls – jeweils mit Sprung zur Stelle (Start, Manöver abspielen, Video). Rechts die wichtigsten Zahlen.</li>
+        <li><b>Rennen-Auswahl:</b> Hat die Datei Startschüsse, stehen oben „Ganzer Tag · Rennen 1 · Rennen 2 …“ (auch als Auswahlliste neben dem Session-Namen). Ein gewähltes Rennen gilt für <b>alle Reiter</b> – Karte, Manöver, Polar, Puls, Video. Es wird nichts gespeichert oder geschnitten; zum dauerhaften Aufteilen gibt es <a href="#h-cut">Schneiden</a>.</li>
+        <li><b>Manöver-Ampel:</b> im Reiter Manöver oben je ein Balken für Wenden und Halsen (grün bis Ø-Verlust, gelb bis doppelt so viel, rot darüber), der <b>größte Hebel</b> (worin sich deine schwächsten Manöver von den besten unterscheiden) und eine Liste „Schwächste zuerst / Beste zuerst / Zeitlich“ mit Abspielen, Karte und Video.</li>
       </ul>
 
       <h2 id="h-start">Schnellstart</h2>

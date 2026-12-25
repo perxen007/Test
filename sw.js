@@ -1,7 +1,7 @@
 // Service Worker: App offline verfügbar machen, Kartenkacheln beim Ansehen zwischenspeichern.
 // VERSION bei jeder Veröffentlichung hochzählen – die App wird immer vollständig aus dem Cache dieser Version geliefert.
-const VERSION = 'va-v47';
-const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/analysis.js', 'js/parsers.js', 'js/db.js', 'js/map.js', 'js/charts.js', 'js/fitness.js', 'js/bio.js', 'js/video.js', 'js/speedtest.js', 'js/start.js', 'js/player.js', 'js/cut.js',
+const VERSION = 'va-v48';
+const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/analysis.js', 'js/parsers.js', 'js/db.js', 'js/map.js', 'js/charts.js', 'js/fitness.js', 'js/bio.js', 'js/video.js', 'js/speedtest.js', 'js/start.js', 'js/player.js', 'js/cut.js', 'js/insights.js',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/uplot/uPlot.iife.min.js', 'vendor/uplot/uPlot.min.css',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png'];
 const TILES = 'va-tiles', MAX_TILES = 3000;

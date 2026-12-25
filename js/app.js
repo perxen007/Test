@@ -11,6 +11,7 @@ import { speedTest } from './speedtest.js';
 import { findStarts, startStats, startFleet, parseClock } from './start.js';
 import { VideoClip, SyncClock } from './player.js';
 import { cropTrack, segmentsFromStarts, segmentsFromPauses } from './cut.js';
+import { raceWindows, insights, ampelCounts, ampelLimits, ampelClass, biggestLever } from './insights.js'; // Neue Ansicht (abschaltbar)
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -36,6 +37,7 @@ const state = {
   vTlOpen: localStore('vtlopen') !== '0',
   vWin: localStore('vwin') === '1', // Video: Zeitleiste an Kartenausschnitt gekoppelt
   // Einfacher Modus (Kacheln, nur das Wichtigste) – neue Nutzer starten einfach, bisherige im Expertenmodus
+  newLook: localStore('newlook') !== '0', // Neue Ansicht: Erkenntnisse, Rennen-Auswahl, Manöver-Ampel (Schalter „✨ Neu“)
   simple: (localStore('mode') || (localStore('last') ? 'expert' : 'simple')) === 'simple',
   pTlOpen: localStore('ptlopen') === '1', // Polar: Zeitleiste für eigene Abschnitte aufgeklappt // Video: Zeitleisten weiterer Boote aufgeklappt // Polar: Auswahl nach Abschnitten oder Schlägen
 };
@@ -453,8 +455,8 @@ async function openSession(id, view = 'map') {
       }
     }
     $('#current-label').textContent = `${state.cur.rec.name} · ${fmt.date(state.cur.A.summary.start)}`;
-    updateTabs(); renderSessions();
-    setView(state.simple && view === 'map' ? 'home' : view, true);
+    updateTabs(); renderSessions(); updateRaceSel();
+    setView((state.simple || state.newLook) && view === 'map' ? 'home' : view, true);
   } catch (e) { console.error(e); toast('Fehler: ' + errText(e), 6000); }
   busy(false);
 }
@@ -466,7 +468,8 @@ async function applySettings(patch) {
   busy(true, 'Neu analysieren …'); await nextFrame();
   const A = analyze(c.track, settings);
   c.rec.settings = settings; c.A = A; runBio(c);
-  try { await db.update(c.rec.id, { settings, summary: summaryForStore(A) }); }
+  if (c.full) { const F = { sources: c.sources, A: analyze(c.full.track, settings) }; runBio(F); c.full.A = F.A; } // Rennen gewählt: ganzer Tag für die Session-Karte
+  try { await db.update(c.rec.id, { settings, summary: summaryForStore(c.full ? c.full.A : A) }); }
   catch (e) { console.error(e); toast('Einstellung gilt nur bis zum Schließen der App: ' + errText(e), 8000); }
   if (state.cur !== c) return busy(false);
   state.cache.clear(); state.selMan = null;
@@ -482,11 +485,12 @@ async function applySettings(patch) {
 function updateTabs() { $$('.tabs button[data-needs="session"]').forEach((b) => (b.disabled = !state.cur)); }
 function setView(v, fresh = false) {
   if (!state.cur && ['map', 'maneuvers', 'polar', 'fitness', 'video', 'start', 'cut'].includes(v)) v = state.simple ? 'home' : 'sessions';
-  if (v === 'home' && !state.simple) v = state.cur ? 'map' : 'sessions';
+  if (v === 'home' && !state.simple && !(state.newLook && state.cur)) v = state.cur ? 'map' : 'sessions';
   if (v !== 'video') pauseVideo();
   if (v !== 'compare') subMapsPause();
   if (v !== 'start') startCleanup();
   if (v !== 'cut') cutCleanup();
+  if (v === 'cut' && state.cur?.full) selectRace(null, false); // Schneiden immer am ganzen Tag
   state.view = v; document.body.dataset.view = v;
   $$('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + v));
@@ -538,6 +542,7 @@ function overlapping(c) {
   return state.sessions.filter((s) => s.id === c.rec.id || overlap(s.summary?.start ?? s.start, s.summary?.end ?? s.start, a, b) >= 5 * 60 * 1000).map((s) => s.id);
 }
 function renderHome() {
+  if (state.newLook && state.cur) return renderHomeNew();
   const el = $('#home-body'), c = state.cur, nS = state.sessions.length;
   const sessT = tile({ go: 'sessions', ico: 'sessions', color: '#cbd5e1', cls: 'quiet', title: 'Sessions &amp; Import', q: 'Neue Daten laden, Archiv, Backup', val: nS, unit: nS === 1 ? 'Session gespeichert' : 'Sessions gespeichert' });
   const helpT = tile({ go: 'help', ico: 'help', color: '#93c5fd', cls: 'quiet', title: 'Anleitung', q: 'Was bedeuten VMG, TWA, Polar? Erste Schritte', add: '', sub: 'Los geht’s →' });
@@ -579,6 +584,131 @@ function homeGo(go) {
     go = 'compare';
   }
   setView(go);
+}
+
+// ---------- Neue Ansicht (abschaltbar über „✨ Neu“) ----------
+// Übersicht mit Erkenntnissen, Rennen-Auswahl für alle Reiter, Manöver-Ampel. Rechnungen in insights.js.
+function applyNewLook() {
+  document.body.classList.toggle('newlook', state.newLook);
+  const b = $('#newlook-btn'); if (b) { b.classList.toggle('active', state.newLook); b.setAttribute('aria-pressed', state.newLook); }
+  updateRaceSel();
+}
+function setNewLook(on) {
+  state.newLook = on; localStore('newlook', on ? '1' : '0');
+  if (!on && state.cur?.full) selectRace(null, false); // ganzer Tag wie bisher
+  applyNewLook();
+  toast(on ? 'Neue Ansicht an – Übersicht mit Erkenntnissen, Rennen-Auswahl, Manöver-Ampel' : 'Neue Ansicht aus – alles wie bisher', 3500);
+  if (state.view === 'home' && !on && !state.simple) setView(state.cur ? 'map' : 'sessions');
+  else setView(on && state.cur && ['map', 'home'].includes(state.view) ? 'home' : state.view);
+}
+// Rennen der aktuellen Session (immer aus dem ganzen Tag)
+function racesOf(c) { return c ? raceWindows(c.full?.track || c.track, c.rec.starts || []) : []; }
+const raceName = (r) => `Rennen ${r.k + 1}`;
+function updateRaceSel() {
+  const sel = $('#race-sel'); if (!sel) return;
+  const c = state.cur, races = state.newLook ? racesOf(c) : [];
+  sel.hidden = !races.length;
+  if (!races.length) return;
+  sel.innerHTML = `<option value="">Ganzer Tag</option>` + races.map((r) => `<option value="${r.k}" ${c.race === r.k ? 'selected' : ''}>${raceName(r)} · ${fmt.time(r.gun ?? r.a).slice(0, 5)}</option>`).join('');
+}
+// Rennen wählen: alle Reiter zeigen nur diesen Zeitraum (wie eine geschnittene Session, ohne etwas zu speichern)
+function selectRace(k, rerender = true) {
+  const c = state.cur; if (!c) return;
+  if (!c.full) c.full = { track: c.track, A: c.A };
+  const r = k == null ? null : racesOf(c).find((x) => x.k === k);
+  if (!r) { c.track = c.full.track; c.A = c.full.A; c.race = null; c.full = null; }
+  else { c.track = cropTrack(c.full.track, r.a, r.b); c.A = analyze(c.track, c.rec.settings || {}); runBio(c); c.race = k; }
+  c.secsA = null; state.selMan = null; state.cursor = 0;
+  charts.destroy(tl); tl = null;
+  $('#current-label').textContent = `${c.rec.name} · ${fmt.date(c.A.summary.start)}${r ? ' · ' + raceName(r) : ''}`;
+  updateRaceSel();
+  if (rerender) setView(state.view, true);
+}
+function videoAtTime(T) { return (state.cur?.rec.videos || []).find((x) => x.duration && T >= vTime(x, 0) - 30000 && T <= vTime(x, x.duration)); }
+const NL_ICO = { start: 'start', man: 'man', polar: 'polar', fit: 'fit' };
+const NL_COL = { good: '#4ade80', warn: '#fb923c', info: '#60a5fa' };
+function renderHomeNew() {
+  const el = $('#home-body'), c = state.cur, A = c.A, S = A.summary, races = racesOf(c);
+  const r = races.find((x) => x.k === c.race);
+  const list = insights({ A, track: c.track, manual: c.rec.starts || [], F: r ? c.full.A : null, raceName: r ? raceName(r) : '' });
+  homeLinks = [];
+  const link = (l) => {
+    if (l.video != null && !videoAtTime(l.video)) return '';
+    homeLinks.push(l); return `<button class="nl-link" data-nl="${homeLinks.length - 1}">${esc(l.label)} →</button>`;
+  };
+  const svg = (k) => `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICO[NL_ICO[k] || k]}</svg>`;
+  const kpi = (label, val, unit, col) => `<div class="nl-kpi"><div class="k-label">${label}</div><div class="k-val" style="color:${col}">${val} <small>${unit}</small></div></div>`;
+  const b0 = A.bio[0], vids = (c.rec.videos || []).length, ov = overlapping(c).length;
+  const nav = [['map', 'Karte'], ['maneuvers', 'Manöver'], ['start', 'Start'], ['polar', 'Polar'], ['fitness', 'Puls'], ['video', 'Video' + (vids ? ` (${vids})` : '')], [ov > 1 ? 'compare-ov' : 'compare', 'Vergleich' + (ov > 1 ? ` (${ov})` : '')]];
+  el.innerHTML = `<div class="home-head"><div class="grow"><div class="eyebrow">Deine Session</div><h1>${esc(c.rec.name)} · ${fmt.date(S.start)}</h1>
+      <div class="meta">${fmt.dur(S.duration)} · ${n1(S.distance / 1852, 2)} sm · Wind aus ${n1(S.twd, 0)}°</div></div>
+      <button class="btn" data-go="sessions">Session wechseln</button></div>
+    ${races.length ? `<div class="nl-races" role="group" aria-label="Rennen"><span class="nl-eyebrow">Zeigen</span>
+      <button class="nl-chip ${c.race == null ? 'active' : ''}" data-race="">Ganzer Tag · ${fmt.dur((c.full?.A || A).summary.duration)}</button>
+      ${races.map((x) => `<button class="nl-chip ${c.race === x.k ? 'active' : ''}" data-race="${x.k}">${raceName(x)} · ${fmt.time(x.gun ?? x.a).slice(0, 5)} · ${Math.round((x.b - x.a) / 60000)} min</button>`).join('')}
+      <span class="nl-note">gilt für alle Reiter</span></div>` : ''}
+    <div class="nl-grid">
+      <section><h2 class="nl-h">Das Wichtigste${r ? ' aus ' + raceName(r) : ''}</h2>
+        ${list.map((x) => `<article class="nl-card ${x.tone}"><span class="nl-ico" style="--ic:${NL_COL[x.tone]}">${svg(x.ico)}</span><div>
+          <div class="nl-title">${esc(x.title)}</div><div class="nl-text">${esc(x.text)}</div>
+          <div class="nl-links">${x.links.map(link).join('')}</div></div></article>`).join('') || '<p class="muted">Noch keine Erkenntnisse – zu wenig Daten in diesem Abschnitt.</p>'}
+        ${(S.issues || []).map((x) => `<div class="quality-line">⚠️ <b>${esc(x.short)}:</b> ${esc(x.text)}</div>`).join('')}
+      </section>
+      <section class="nl-kpis">
+        ${kpi('Ø Speed', n1(S.avgSpeed), 'kn', 'var(--speed)')}${kpi('max. Speed', n1(S.maxSpeed), 'kn', 'var(--speed)')}
+        ${kpi('VMG am Wind', n1(S.vmgUp, 2), 'kn', 'var(--vmg)')}${kpi('VMG Vorwind', n1(S.vmgDown, 2), 'kn', 'var(--vmg)')}
+        ${kpi('Manöver', S.nTacks, `Wenden · ${S.nGybes} Halsen`, 'var(--tack)')}
+        ${b0 ? kpi('Puls / Energie', n1(b0.avg, 0), 'bpm Ø' + (b0.kcal ? ` · ${Math.round(b0.kcal)} kcal` : ''), '#fb7185') : kpi('Strecke', n1(S.distance / 1852, 2), 'sm', 'var(--fg)')}
+      </section>
+    </div>
+    <nav class="nl-nav" aria-label="Bereiche">${nav.map(([g, l]) => `<button class="btn" data-go="${g}">${l}</button>`).join('')}<button class="btn" data-go="help">Anleitung</button></nav>`;
+}
+let homeLinks = [];
+function homeLink(l) {
+  const c = state.cur; if (!c) return;
+  if (l.go === 'maneuvers') { state.manFilter = 'tack'; state.ampSort = 'worst'; }
+  if (l.go) return setView(l.go);
+  if (l.play) return replayManeuver(l.play);
+  if (l.video != null) { const v = videoAtTime(l.video); if (!v) return; if (vmc.open) closeVideoCompare(false); state.videoId = v.id; vPending = Math.max(vTime(v, 0), l.video - 30000); setView('video'); }
+}
+// Manöver-Ampel über der Manöver-Tabelle
+function renderAmpel(list) {
+  const A = state.cur.A, el = $('#man-ampel');
+  const typ = (t) => A.maneuvers.filter((m) => m.type === t && !m.rounding && Number.isFinite(m.metersLost));
+  const bar = (t, name, col) => { const L = typ(t); if (!L.length) return ''; const a = ampelCounts(L);
+    return `<div class="nl-amp"><div class="k-label">${L.length} ${name} · Ø Verlust</div><div class="k-val" style="color:${col}">${n1(a.median)} <small>m</small></div>
+      <div class="amp-bar" role="img" aria-label="${a.good} gut, ${a.mid} mittel, ${a.bad} schwach"><i class="good" style="flex:${a.good}"></i><i class="mid" style="flex:${a.mid}"></i><i class="bad" style="flex:${a.bad}"></i></div>
+      <div class="amp-leg"><span>${a.good} gut</span><span>${a.mid} mittel</span><span>${a.bad} schwach</span></div></div>`; };
+  const ok = list.filter((m) => Number.isFinite(m.metersLost)), lim = ampelLimits(ok), lev = biggestLever(ok);
+  const sort = state.ampSort || 'worst';
+  const rows = sort === 'time' ? [...ok].sort((a, b) => a.t - b.t) : [...ok].sort((a, b) => (sort === 'best' ? 1 : -1) * (a.metersLost - b.metersLost));
+  const best = [...ok].sort((a, b) => a.metersLost - b.metersLost)[0];
+  const show = rows.slice(0, 6);
+  const row = (m, vorbild) => { const cl = ampelClass(m.metersLost, lim), k = A.maneuvers.indexOf(m);
+    const note = manNotes(m, ok, cl === 'good')[0] || (cl === 'good' ? 'sauber gefahren' : 'im Rahmen deines Durchschnitts');
+    return `<div class="amp-row ${vorbild ? 'vorbild' : ''}"><span class="amp-dot ${cl}" role="img" aria-label="${{ good: 'gut', mid: 'mittel', bad: 'schwach' }[cl] || ''}"></span>
+      <b>${vorbild ? 'Vorbild: ' : ''}${m.label}</b><span class="muted">${fmt.time(m.t)}</span><span class="amp-note">${esc(note)}</span>
+      <span class="loss ${cl}">${n1(m.metersLost)} m</span><span class="muted">${n1(m.vIn)}→${n1(m.vMin)} kn</span>
+      <span class="amp-act"><button class="btn sm" data-tf="play" data-k="${k}">▶ Abspielen</button><button class="btn sm" data-tf="map" data-k="${k}">Karte</button>${videoCovering(m.t) ? `<button class="btn sm" data-tf="video" data-k="${k}">🎬</button>` : ''}</span></div>`; };
+  el.innerHTML = `<div class="nl-amps">${bar('tack', 'Wenden', 'var(--tack)')}${bar('gybe', 'Halsen', 'var(--gybe)')}
+      ${lev ? `<div class="nl-amp lever"><div class="k-label">Größter Hebel (${state.manFilter === 'gybe' ? 'Halsen' : state.manFilter === 'all' ? 'alle' : 'Wenden'})</div><div class="nl-title">${esc(lev.title)}</div><div class="nl-text">${esc(lev.text)}</div></div>` : ''}</div>
+    ${ok.length ? `<div class="seg amp-sort" role="group" aria-label="Sortierung">${[['worst', 'Schwächste zuerst'], ['best', 'Beste zuerst'], ['time', 'Zeitlich']].map(([k, l]) => `<button data-amp="${k}" class="${sort === k ? 'active' : ''}">${l}</button>`).join('')}</div>
+    <div class="amp-list">${show.map((m) => row(m, false)).join('')}${sort === 'worst' && best && !show.includes(best) ? row(best, true) : ''}</div>
+    <p class="muted small">${ok.length > show.length ? `+ ${ok.length - show.length} weitere in der Tabelle unten · ` : ''}Ampel: grün bis Ø-Verlust (${n1(lim.good)} m), gelb bis doppelt so viel, rot darüber.</p>` : ''}`;
+}
+function bindNewLook() {
+  $('#newlook-btn').onclick = () => setNewLook(!state.newLook);
+  $('#race-sel').onchange = (e) => selectRace(e.target.value === '' ? null : +e.target.value);
+  $('#home-body').addEventListener('click', (e) => {
+    const rc = e.target.closest('[data-race]'); if (rc) return selectRace(rc.dataset.race === '' ? null : +rc.dataset.race);
+    const l = e.target.closest('[data-nl]'); if (l) homeLink(homeLinks[+l.dataset.nl]);
+  });
+  $('#man-ampel').onclick = (e) => {
+    const s = e.target.closest('[data-amp]'); if (s) { state.ampSort = s.dataset.amp; return renderManeuvers(); }
+    const b = e.target.closest('button[data-tf]'); if (!b) return;
+    const m = state.cur.A.maneuvers[+b.dataset.k]; if (!m) return;
+    if (b.dataset.tf === 'map') { setView('map'); selectManeuver(m); } else if (b.dataset.tf === 'play') replayManeuver(m); else playManeuverVideo(m);
+  };
 }
 
 // ---------- Start ----------
@@ -1205,6 +1335,7 @@ function renderManeuvers() {
   const sorted = [...list].sort((a, b) => { const x = a[sk], y = b[sk]; return (typeof x === 'string' ? x.localeCompare(y) : (Number.isFinite(x) ? x : 1e9) - (Number.isFinite(y) ? y : 1e9)) * dir; });
   $('#man-table').innerHTML = `<thead><tr>${cols.map(([k, l]) => `<th data-k="${k}">${l}${k === sk ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}<th></th></tr></thead><tbody>${
     sorted.map((m) => `<tr data-k="${A.maneuvers.indexOf(m)}" class="${m === state.selMan ? 'sel' : ''}">${cols.map(([, , f]) => `<td>${f(m)}</td>`).join('')}<td><button class="btn sm" data-map="1">Karte</button>${videoCovering(m.t) ? ' <button class="btn sm" data-video="1">🎬</button>' : ''}</td></tr>`).join('')}</tbody>`;
+  if (state.newLook) renderAmpel(list); else $('#man-ampel').innerHTML = '';
 }
 
 // ---------- Polar ----------
@@ -1946,6 +2077,7 @@ function bind() {
   $$('.tabs button').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
   $('#mode-seg').onclick = (e) => { const m = e.target.closest('button')?.dataset.mode; if (m) setMode(m === 'simple'); };
   $('#home-btn').onclick = () => setView('home');
+  bindNewLook();
   $('#home-body').onclick = (e) => { const g = e.target.closest('[data-go]')?.dataset.go; if (g) homeGo(g); };
   // „Was sehe ich hier?“: auf-/zugeklappt merken
   $$('details.whatis').forEach((d) => { if (localStore('wi_' + d.dataset.w) === '0') d.open = false; d.addEventListener('toggle', () => localStore('wi_' + d.dataset.w, d.open ? '1' : '0')); });
@@ -2863,7 +2995,7 @@ function initUpdates() {
 
 async function init() {
   const th = localStore('theme'); if (th) document.documentElement.dataset.theme = th;
-  applyMode(); document.body.dataset.view = 'sessions';
+  applyMode(); applyNewLook(); document.body.dataset.view = 'sessions';
   bind(); updateTabs(); initUpdates();
   try { await refreshSessions(); } catch (e) { toast('Speicher nicht verfügbar: ' + e.message, 8000); }
   updateStorageInfo();

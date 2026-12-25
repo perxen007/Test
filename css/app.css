@@ -514,3 +514,48 @@ body[data-view="home"] .home-btn { display: none !important; }
 .cut-times, .cut-acts { display: inline-flex; gap: 4px; align-items: center; }
 .cut-foot { display: flex; gap: 12px; align-items: center; justify-content: flex-end; margin-top: 10px; }
 @media (max-width: 800px) { .cut-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- Neue Ansicht (abschaltbar über „✨ Neu“) ---------- */
+.newlook-btn { min-height: 36px; padding: 6px 12px; }
+.newlook-btn.active { background: var(--accent-soft); border-color: var(--accent); }
+.race-sel { background: var(--card); color: var(--fg); border: 1px solid var(--accent); border-radius: 8px; padding: 6px 8px; min-height: 36px; }
+body.newlook:not(.simple) .home-btn.s-only { display: inline-flex !important; }
+body.newlook #man-topflop { display: none; }
+.nl-races { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -6px 0 18px; }
+.nl-eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+.nl-chip { min-height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid var(--line); background: transparent; color: var(--fg); cursor: pointer; font: inherit; font-size: 14px; }
+.nl-chip.active { border-color: #f97316; background: rgba(249,115,22,.16); font-weight: 600; }
+.nl-note { font-size: 13px; color: var(--muted); margin-left: 4px; }
+.nl-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 860px) { .nl-grid { grid-template-columns: 1fr; } }
+.nl-h { font-size: 20px; margin: 0 0 12px; }
+.nl-card { display: flex; gap: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; margin-bottom: 12px; }
+.nl-ico { flex: none; width: 40px; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: var(--ic); background: color-mix(in srgb, var(--ic) 18%, transparent); }
+.nl-title { font-size: 17px; font-weight: 600; line-height: 1.3; }
+.nl-text { font-size: 14px; color: var(--muted); margin-top: 4px; line-height: 1.45; }
+.nl-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; }
+.nl-link { all: unset; cursor: pointer; color: #93c5fd; font-weight: 600; font-size: 14px; min-height: 32px; display: inline-flex; align-items: center; }
+:root[data-theme="light"] .nl-link { color: var(--accent); }
+.nl-link:hover { text-decoration: underline; } .nl-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.nl-kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding-top: 40px; }
+.nl-kpi { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.nl-kpi .k-label, .nl-amp .k-label { font-size: 13px; color: var(--muted); }
+.nl-kpi .k-val, .nl-amp .k-val { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.nl-kpi .k-val small, .nl-amp .k-val small { font-size: 13px; color: var(--muted); font-weight: 500; }
+.nl-nav { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.nl-nav .btn { flex: 1; min-width: 110px; justify-content: center; min-height: 48px; font-weight: 600; }
+.nl-amps { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 14px; margin: 12px 0; }
+@media (max-width: 860px) { .nl-amps { grid-template-columns: 1fr; } }
+.nl-amp { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.amp-bar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; margin-top: 10px; background: var(--card2); }
+.amp-bar i.good, .amp-dot.good { background: #22c55e; } .amp-bar i.mid, .amp-dot.mid { background: #eab308; } .amp-bar i.bad, .amp-dot.bad { background: #ef4444; }
+.amp-leg { display: flex; gap: 14px; font-size: 13px; color: var(--muted); margin-top: 6px; }
+.amp-sort { margin: 4px 0 10px; }
+.amp-list { display: flex; flex-direction: column; gap: 8px; }
+.amp-row { display: grid; grid-template-columns: 14px 90px 72px minmax(0, 1fr) 70px 100px auto; gap: 12px; align-items: center; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; font-size: 14px; }
+.amp-row.vorbild { border-style: dashed; background: transparent; }
+.amp-row .loss { font-size: 14px; font-weight: 700; text-align: center; }
+.amp-dot { width: 14px; height: 14px; border-radius: 7px; background: var(--line); }
+.amp-note { color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
+.amp-act { display: flex; gap: 6px; }
+@media (max-width: 860px) { .amp-row { grid-template-columns: 14px 1fr auto; } .amp-row > :nth-child(3), .amp-row > :nth-child(6) { display: none; } .amp-note { grid-column: 2 / -1; } .amp-act { grid-column: 1 / -1; } }
