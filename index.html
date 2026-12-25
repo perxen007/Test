@@ -173,7 +173,15 @@
   <section id="view-start" class="view">
     <div class="page">
       <div class="page-head"><h1>Start</h1><span class="muted" id="start-sub"></span>
-        <span class="start-add"><input type="time" id="start-time" step="1" title="Uhrzeit des Startschusses"><button class="btn sm" id="start-add-btn" title="Startschuss von Hand setzen (z. B. bei CSV-Dateien oder wenn die Startuhr nicht lief)">＋ Start setzen</button></span></div>
+        <span class="start-add"><button class="btn sm" id="start-pick-btn" title="Startschuss von Hand setzen (z. B. bei CSV-/Garmin-Dateien oder wenn die Startuhr nicht lief)">＋ Start setzen</button></span></div>
+      <div id="start-pick" class="card start-pick" hidden>
+        <div class="start-pick-row"><b>Startschuss setzen</b>
+          <input id="start-time" type="text" inputmode="numeric" autocomplete="off" placeholder="hh:mm:ss" maxlength="8" title="Uhrzeit mit Sekunden, z. B. 12:15:11">
+          <button class="btn sm" data-sp="-10">−10 s</button><button class="btn sm" data-sp="-1">−1 s</button><button class="btn sm" data-sp="1">+1 s</button><button class="btn sm" data-sp="10">+10 s</button>
+          <button class="btn sm primary" id="start-add-btn">✓ Start setzen</button><button class="btn sm" id="start-pick-close">Abbrechen</button></div>
+        <p class="muted small" id="start-pick-info">Uhrzeit mit Sekunden eintippen – oder auf der Zeitleiste bzw. dem Track antippen und mit −1 s / +1 s genau einstellen.</p>
+        <div class="start-pick-grid"><div id="start-pick-tl" class="timeline"></div><div id="start-pick-map" class="map start-pick-map"></div></div>
+      </div>
       <details class="whatis s-only" data-w="start" open><summary>Was sehe ich hier?</summary>
         <p>Jeder Startschuss deiner Atlas-Startuhr wird ausgewertet: Wie schnell warst du beim Schuss, hast du rechtzeitig beschleunigt, wie viel Höhe hast du in der ersten Minute gutgemacht? Sind andere Boote zeitgleich geladen, siehst du, wer beim Schuss und danach vorne und in Luv lag.</p></details>
       <div id="start-body"></div>
@@ -393,7 +401,7 @@
         <li>Das Diagramm zeigt Speed und VMG von 60 s vor bis 3 min nach dem Schuss; Finger/Maus darauf zeigt das Boot auf der Karte.</li>
         <li>Sind andere Boote zeitgleich geladen, steht darunter, wer beim Schuss und nach 1 bzw. 3 min wie weit in Luv lag (bezogen auf dein Boot).</li>
         <li>Gibt es ein Video vom Start: <b>🎬 Start im Video</b> springt 30 s vor den Schuss.</li>
-        <li>Ohne Startuhr (z. B. CSV): Uhrzeit des Schusses oben eintragen und <b>＋ Start setzen</b>. Von Hand gesetzte Starts lassen sich mit 🗑 wieder löschen.</li>
+        <li>Ohne Startuhr (z. B. CSV oder nur Garmin): <b>＋ Start setzen</b> tippen. Dann die Uhrzeit <b>mit Sekunden</b> eintippen (z. B. 12:15:11 oder 121511) <b>oder</b> den Moment auf der <b>Zeitleiste</b> bzw. dem <b>Track</b> antippen und mit −1 s / +1 s / ±10 s genau einstellen; <b>✓ Start setzen</b> speichert. Von Hand gesetzte Starts lassen sich mit 🗑 wieder löschen.</li>
       </ul>
       <h2 id="h-puls">Belastung (Puls)</h2>
       <ul>

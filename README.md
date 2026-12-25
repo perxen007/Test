@@ -132,6 +132,7 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
 - Je Start: Speed beim Schuss (% Ziel-Speed), Beschleunigung der letzten 10 s, Zeit bis 90 % Ziel-Speed, gutgemachte Höhe nach 30 s / 1 min / 3 min,
   Ø VMG der ersten Minute, erste Wende; Diagramm −60 … +180 s mit Karte; zeitgleiche Boote: Luv-/Querabstand beim Schuss, nach 1 und 3 min.
 - Keine Startlinie nötig (wird nicht angepingt).
+- Start von Hand: Uhrzeit mit Sekunden eintippen oder auf Zeitleiste / Track wählen, ±1 s / ±10 s.
 
 ## Video (Handy, GoPro, Insta360)
 

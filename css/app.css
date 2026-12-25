@@ -488,3 +488,11 @@ body[data-view="home"] .home-btn { display: none !important; }
 
 .energy { margin: 10px 0; }
 .energy-races { margin-top: 8px; }
+
+.start-pick { margin-bottom: 14px; }
+.start-pick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.start-pick-row input { width: 7.5em; font-variant-numeric: tabular-nums; font-size: 16px; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; min-height: 36px; }
+.start-pick-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 10px; }
+#start-pick-tl { height: 200px; }
+.start-pick-map { height: 260px; border-radius: 10px; }
+@media (max-width: 800px) { .start-pick-grid { grid-template-columns: minmax(0, 1fr); } }

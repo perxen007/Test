@@ -559,7 +559,7 @@ function renderHome() {
         : { go: 'compare', ico: 'cmp', color: '#2dd4bf', cls: 'add', title: 'Vergleich', q: 'Wer war schneller – Boot gegen Boot?', add: 'Weitere Boote laden', sub: 'Vakaros-Dateien der anderen Boote importieren' })}
       ${tile(bio.length ? { go: 'fitness', ico: 'fit', color: '#fb7185', title: 'Belastung', q: 'Wie hoch war der Puls – je Kurs und Manöver?', val: n1(bio[0].avg, 0), unit: 'bpm Ø', sub: (bio.length > 1 ? `${bio.length} Personen` : esc(bio[0].label)) + (bio[0].kcal ? ` · 🔥 ${Math.round(bio[0].kcal)} kcal` : '') }
         : { go: 'fitness', ico: 'fit', color: '#fb7185', cls: 'add', title: 'Belastung', q: 'Wie hoch war der Puls – je Kurs und Manöver?', add: 'Uhr-Daten hinzufügen', sub: 'Garmin, Apple Watch (.fit / .gpx)' })}
-      ${(() => { const n = findStarts(c.track, c.rec.starts || []).length; return n ? tile({ go: 'start', ico: 'start', color: '#f97316', title: 'Start', q: 'Wie gut war ich beim Startschuss?', val: n, unit: n === 1 ? 'Start' : 'Starts', sub: 'Speed, Beschleunigung, Position' }) : ''; })()}
+      ${(() => { const n = findStarts(c.track, c.rec.starts || []).length; return n ? tile({ go: 'start', ico: 'start', color: '#f97316', title: 'Start', q: 'Wie gut war ich beim Startschuss?', val: n, unit: n === 1 ? 'Start' : 'Starts', sub: 'Speed, Beschleunigung, Position' }) : tile({ go: 'start', ico: 'start', color: '#f97316', cls: 'add', title: 'Start', q: 'Wie gut war ich beim Startschuss?', add: 'Start setzen', sub: 'keine Startuhr in der Datei – Zeit von Hand wählen' }); })()}
       ${tile(vids ? { go: 'video', ico: 'video', color: '#facc15', title: 'Video', q: 'Video mit Track und Werten synchron ansehen', val: vids, unit: vids === 1 ? 'Video' : 'Videos' }
         : { go: 'video', ico: 'video', color: '#facc15', cls: 'add', title: 'Video', q: 'Video mit Track und Werten synchron ansehen', add: 'Video verknüpfen', sub: 'GoPro, iPhone, Insta360' })}
       ${sessT}${helpT}
@@ -579,7 +579,54 @@ function homeGo(go) {
 
 // ---------- Start ----------
 let startCharts = [], startMaps = [];
-function startCleanup() { startCharts.forEach(charts.destroy); startCharts = []; startMaps.forEach((m) => m.map.remove()); startMaps = []; }
+function startCleanup() { startCharts.forEach(charts.destroy); startCharts = []; startMaps.forEach((m) => m.map.remove()); startMaps = []; startPickClose(); }
+// ---------- Start von Hand: Uhrzeit (mit Sekunden) eintippen oder auf Zeitleiste / Track wählen ----------
+const sp = { t: null, tl: null, map: null };
+// „12:15:11“, „121511“, „12.15.11“, „12:15“ → ms am Tag der Session (Ortszeit); null = ungültig
+function parseClock(v, ref) {
+  const s = String(v || '').trim(); let h, m, sec = 0;
+  const m1 = s.match(/^(\d{1,2})[:.\s](\d{1,2})(?:[:.\s](\d{1,2}))?$/), m2 = s.match(/^(\d{2})(\d{2})(\d{2})?$/);
+  const g = m1 || m2; if (!g) return null;
+  h = +g[1]; m = +g[2]; sec = g[3] != null ? +g[3] : 0;
+  if (h > 23 || m > 59 || sec > 59) return null;
+  const d = new Date(ref); d.setHours(h, m, sec, 0); return d.getTime();
+}
+function startPickClose() {
+  if (sp.tl) { charts.destroy(sp.tl); sp.tl = null; } if (sp.map) { sp.map.map.remove(); sp.map = null; }
+  const el = $('#start-pick'); if (el) el.hidden = true;
+}
+function startPickOpen() {
+  const c = state.cur; if (!c) return;
+  const A = c.A, box = $('#start-pick');
+  if (!box.hidden) return startPickClose();
+  box.hidden = false;
+  sp.map = new MapView($('#start-pick-map'), { onPick: ({ index, A: B }) => { if (B === A) startPickSet(A.track.t[index], 'map'); } });
+  sp.map.show([{ A, colorKey: 'speed', widthKey: 'none', baseWidth: 3 }], { maneuvers: A.maneuvers });
+  setTimeout(() => { sp.map?.map.invalidateSize(); sp.map?.fitRange(A, 0, A.P.n - 1); }, 80);
+  sp.tl = charts.timeline($('#start-pick-tl'), A, { simple: true, showTwd: false, onTap: (x) => startPickSet(x * 1000, 'tl'),
+    onCursor: (i) => sp.map?.setCursor([{ lat: A.track.lat[i], lon: A.track.lon[i], hdg: A.P.hdg[i], color: '#ffffff' }]) });
+  startPickSet(sp.t && sp.t >= A.summary.start && sp.t <= A.summary.end ? sp.t : A.track.t[Math.floor(A.P.n / 3)], 'open');
+  box.scrollIntoView({ block: 'nearest' });
+}
+function startPickSet(t, from) {
+  const c = state.cur; if (!c || !Number.isFinite(t)) return;
+  const A = c.A; t = Math.max(A.summary.start, Math.min(A.summary.end, Math.round(t / 1000) * 1000)); sp.t = t;
+  const i = idxAt(A, t);
+  if (from !== 'input') $('#start-time').value = fmt.time(t);
+  sp.map?.setCursor([{ lat: A.track.lat[i], lon: A.track.lon[i], hdg: A.P.hdg[i], color: '#f97316' }]);
+  if (from !== 'map' && from !== 'open') sp.map?.panTo?.(A.track.lat[i], A.track.lon[i]);
+  if (sp.tl && from !== 'tl') sp.tl.setCursor({ left: sp.tl.valToPos(t / 1000, 'x'), top: 10 });
+  const twa = A.twa[i];
+  $('#start-pick-info').innerHTML = `Gewählt: <b>${fmt.time(t)}</b> · ${n1(A.P.sog[i])} kn · TWA ${n1(Math.abs(twa), 0)}° ${twa < 0 ? 'Stb' : 'Bb'} · antippen auf Zeitleiste / Track ändert die Zeit, −1 s / +1 s stellt sekundengenau ein`;
+}
+function bindStartPick() {
+  $('#start-pick-btn').onclick = safe(startPickOpen);
+  $('#start-pick-close').onclick = startPickClose;
+  $('#start-pick').querySelectorAll('[data-sp]').forEach((b) => (b.onclick = () => { const c = state.cur; if (!c) return; startPickSet((sp.t ?? c.A.summary.start) + +b.dataset.sp * 1000, 'btn'); }));
+  const inp = $('#start-time');
+  inp.oninput = () => { const c = state.cur; if (!c) return; const t = parseClock(inp.value, c.A.summary.start); if (t != null && /\d{1,2}\D\d{2}\D\d{2}|^\d{6}$/.test(inp.value.trim())) startPickSet(t, 'input'); };
+  inp.onkeydown = (e) => { if (e.key === 'Enter') $('#start-add-btn').click(); };
+}
 const sgn = (v, d = 0, u = ' m') => (Number.isFinite(v) ? `${v > 0 ? '+' : v < 0 ? '−' : '±'}${n1(Math.abs(v), d)}${u}` : '–');
 async function renderStart() {
   const c = state.cur; if (!c) return;
@@ -587,7 +634,7 @@ async function renderStart() {
   const body = $('#start-body'), starts = findStarts(c.track, c.rec.starts || []);
   $('#start-sub').textContent = `${c.rec.name} · ${starts.length} Start${starts.length === 1 ? '' : 's'}`;
   if (!starts.length) {
-    body.innerHTML = `<div class="empty">In dieser Aufzeichnung ist kein Startschuss der Atlas-Startuhr gespeichert${c.rec.fileType === 'csv' ? ' (CSV-Dateien enthalten die Startuhr nicht – dafür die .vkx-Datei laden)' : ''}.<br>Startzeit oben eintragen und „＋ Start setzen“ tippen.</div>`;
+    body.innerHTML = `<div class="empty">In dieser Aufzeichnung ist kein Startschuss der Atlas-Startuhr gespeichert${c.rec.fileType === 'csv' ? ' (CSV-Dateien enthalten die Startuhr nicht – dafür die .vkx-Datei laden)' : ''}.<br>Oben „＋ Start setzen“ tippen: Uhrzeit mit Sekunden eintragen oder den Moment auf Zeitleiste / Track antippen.</div>`;
     return;
   }
   // zeitgleiche Boote laden (für die Position beim Start)
@@ -650,12 +697,12 @@ async function renderStart() {
   });
 }
 async function addManualStart() {
-  const c = state.cur, v = $('#start-time').value; if (!c || !v) return toast('Bitte die Uhrzeit des Startschusses eintragen (hh:mm:ss)');
-  const [h, m, sec = 0] = v.split(':').map(Number), d = new Date(c.A.summary.start); d.setHours(h, m, sec, 0);
-  const t = d.getTime();
+  const c = state.cur, v = $('#start-time').value; if (!c) return;
+  const t = parseClock(v, c.A.summary.start);
+  if (t == null) return toast('Bitte die Uhrzeit des Startschusses mit Sekunden eintragen, z. B. 12:15:11');
   if (t < c.A.summary.start || t > c.A.summary.end) return toast(`${v} liegt nicht in dieser Session (${fmt.time(c.A.summary.start).slice(0, 5)}–${fmt.time(c.A.summary.end).slice(0, 5)})`);
   const rec = await db.update(c.rec.id, (r) => ({ starts: [...(r.starts || []), t].sort((a, b) => a - b) }));
-  c.rec.starts = rec.starts; state.cache.delete(c.rec.id); toast(`Start ${v} gesetzt`); renderStart();
+  c.rec.starts = rec.starts; state.cache.delete(c.rec.id); toast(`Start ${fmt.time(t)} gesetzt`); startPickClose(); renderStart();
 }
 
 // ---------- Sessions ----------
@@ -2530,6 +2577,7 @@ function setVideoSync(on) {
 function bindVideo() {
   const el = vEl();
   $('#start-add-btn').onclick = safe(addManualStart);
+  bindStartPick();
   bindVideoStore();
   $('#video-offall').onclick = safe(async () => { if (!vCur || !state.cur) return; state.sessions = await db.list(); await offerOffsetAll(vCur, state.cur.rec.id); });
   bindDayVideos();
