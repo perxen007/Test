@@ -36,6 +36,27 @@ test('Profil, Mahlzeit, Training, Bedarf steigt, bleibt nach Neuladen', { skip, 
   assert.deepEqual(errs, []); await ctx.close();
 });
 
+test('Snacks: alte Einträge nach Uhrzeit, verschieben mit Maus, Finger und Auswahl', { skip, timeout: 60000 }, async () => {
+  const { page, errs, ctx } = await open({ width: 390, height: 800 });
+  await page.evaluate(async () => { const { putMany } = await import('./js/store.js'), { iso } = await import('./js/calc.js'), items = [{ name: 'Banane', g: 100, n: { kcal: 93, p: 1, c: 20, f: 0 } }], date = iso(Date.now()); await putMany('meals', [{ id: 'a', date, time: '16:00', title: 'Riegel', items }, { id: 'b', date, time: '12:30', title: 'Nudeln', items }]); });
+  await page.reload(); await page.waitForSelector('.drag');
+  const at = (i) => page.locator(`[data-kind="${i}"] .entry`).allTextContents().then((l) => l.map((x) => x.match(/^[A-Za-z]+/)[0]).join());
+  assert.equal(await at(3), 'Riegel'); assert.equal(await at(1), 'Nudeln'); const kcal = await tx(page, '.big');
+  const mid = async (sel) => { const b = await page.locator(sel).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  await page.evaluate(() => document.querySelector('[data-kind="0"]').scrollIntoView({ block: 'center' }));
+  const [x, y] = await mid('.grip[data-id=b]'), [, y2] = await mid('[data-kind="0"]');
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x, y - 20); await page.mouse.move(x, y2, { steps: 5 }); assert.equal(await page.locator('.meal.over').getAttribute('data-kind'), '0'); if (SHOTS) await page.screenshot({ path: `${SHOTS}/schieben.png` }); await page.mouse.up();
+  await page.waitForSelector('[data-kind="0"] .entry'); assert.equal(await at(0), 'Nudeln'); assert.ok(!(await page.evaluate(() => document.querySelector('dialog').open)), 'Ziehen öffnet keine Auswahl');
+  await page.waitForTimeout(450); await page.click('.grip[data-id=b]'); await page.click('[data-k="3"]'); await page.waitForFunction(() => document.querySelectorAll('[data-kind="3"] .entry').length === 2);
+  const cdp = await ctx.newCDPSession(page), touch = (type, px, py) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: px, y: py }] });
+  await page.evaluate(() => document.querySelector('[data-kind="2"]').scrollIntoView({ block: 'center' })); const [a, b] = await mid('.grip[data-id=a]'), [, c] = await mid('[data-kind="2"]');
+  await touch('touchStart', a, b); await touch('touchMove', a, b - 15); await touch('touchMove', a, (b + c) / 2); await touch('touchMove', a, c); await touch('touchEnd'); await page.waitForSelector('[data-kind="2"] .entry'); assert.equal(await at(2), 'Riegel');
+  await page.reload(); await page.waitForSelector('.drag'); assert.equal(await at(2), 'Riegel'); assert.equal(await at(3), 'Nudeln'); assert.equal(await tx(page, '.big'), kcal);
+  await page.click('[data-kind="3"] [data-a=add]'); assert.equal(await page.inputValue('[name=kind]'), '3'); await addFood(page, 'Banane'); await page.click('[data-save]'); await page.waitForFunction(() => document.querySelectorAll('[data-kind="3"] .entry').length === 2);
+  await page.click('.btn.pri[data-a=add]'); await page.fill('[name=time]', '07:00'); await page.dispatchEvent('[name=time]', 'change'); assert.equal(await page.inputValue('[name=kind]'), '0');
+  assert.deepEqual(errs, []); await ctx.close();
+});
+
 test('Foto: Anfrage ohne persönliche Daten, Ergebnis änderbar, Fehler verständlich', { skip, timeout: 60000 }, async () => {
   const { page, errs, calls, ctx } = await open();
   await page.click('.btn.pri[data-a=add]'); await page.setInputFiles('[data-photo] >> nth=1', { name: 'a.png', mimeType: 'image/png', buffer: PNG }); await page.click('[data-set]');

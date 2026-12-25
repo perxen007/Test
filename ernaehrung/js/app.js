@@ -20,6 +20,9 @@ const dur = (m) => (m >= 60 ? `${Math.floor(m / 60)}:${String(Math.round(m % 60)
 const SLOTS = [['Frühstück', 4, 10], ['Vormittag', 10, 11.5], ['Mittag', 11.5, 14.5], ['Nachmittag', 14.5, 17.5], ['Abend', 17.5, 21.5], ['Spät', 21.5, 28]];
 const hOf = (t) => { const [h, m] = (t || '12:00').split(':').map(Number); return h + m / 60; };
 const slotOf = (t) => { const h = hOf(t) < 4 ? hOf(t) + 24 : hOf(t); return SLOTS.findIndex(([, a, b]) => h >= a && h < b); };
+// Bereiche der Mahlzeitenliste. Ohne eigene Zuordnung (ältere Einträge) entscheidet die Uhrzeit; alles zwischen den Hauptmahlzeiten ist ein Snack.
+const KINDS = ['Frühstück', 'Mittagessen', 'Abendessen', 'Snacks'];
+const kindAt = (t) => [0, 3, 1, 3, 2, 3][slotOf(t)] ?? 3, kindOf = (m) => (KINDS[m.kind] ? m.kind : kindAt(m.time));
 const st = { view: 'heute', date: today(), week: C.monday(today()), cal: 'week', range: 7 };
 
 let tt; const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 3200); };
@@ -112,7 +115,7 @@ function vToday() {
       ${meter('c', e.c, n.cRange)}${meter('p', e.p, n.pRange)}${meter('f', e.f, n.fRange)}
       <p class="muted small" style="margin-top:12px">Protein verteilt: ${portions} von ${n.portions} Portionen à ca. ${de(n.meal)} g · Kohlenhydrat-Ziel ${de(n.cPerKg, 1)} g je kg, Richtwert für heute ${n.corridor.range.join('–')} g je kg</p>
       ${hideK() ? '' : `<details><summary class="small">So kommt der Bedarf zustande</summary><table><tr><td>Grundumsatz${p.rmr ? ' (gemessen)' : ''}</td><td class="right">${de(r10(n.bmr))} kcal</td></tr><tr><td>Alltag</td><td class="right">+ ${de(r10(n.everyday - n.bmr))} kcal</td></tr>${n.growth ? `<tr><td>Wachstum</td><td class="right">+ ${n.growth} kcal</td></tr>` : ''}<tr><td>Training${ws.some((w) => !w.done) ? ' (auch geplantes)' : ''}</td><td class="right">+ ${de(r10(n.train))} kcal</td></tr></table><p class="muted small">Schätzung nach Schofield, im Einzelfall leicht 10–15 % daneben. Hunger, Wachstum und Leistung zählen mehr als die Zahl.</p></details>`}</section>
-    <section class="card"><h2>Mahlzeiten</h2>${SLOTS.map(([name], i) => { const l = ms.filter((m) => slotOf(m.time) === i); return !l.length && (i === 1 || i === 3 || i === 5) ? '' : `<div class="meal"><div><h3>${name}</h3><button class="btn sq" data-a="add" data-slot="${i}" aria-label="${name} hinzufügen">＋</button></div>${l.map((m) => { const t = C.total(m.items); return `<button class="entry" data-a="meal" data-id="${esc(m.id)}">${m.img ? `<img src="${esc(m.img)}" alt="">` : ''}<span>${esc(m.title || m.items.map((x) => x.name).join(', '))}<br><span class="muted small">${m.time} · ${de(t.c)} g KH · ${de(t.p)} g Protein</span></span><span>${hideK() ? '' : de(r5(t.kcal)) + ' kcal'}</span></button>`; }).join('')}</div>`; }).join('')}
+    <section class="card"><h2>Mahlzeiten</h2>${KINDS.map((name, i) => { const l = ms.filter((m) => kindOf(m) === i); return `<div class="meal" data-kind="${i}"><div><h3>${name}</h3><button class="btn sq" data-a="add" data-slot="${i}" aria-label="${name} hinzufügen">＋</button></div>${l.map((m) => { const t = C.total(m.items), what = m.title || m.items.map((x) => x.name).join(', '); return `<div class="drag"><button class="grip" data-a="move" data-id="${esc(m.id)}" aria-label="${esc(what)} verschieben"><svg viewBox="0 0 12 20" width="12" height="20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.7"/><circle cx="9" cy="4" r="1.7"/><circle cx="3" cy="10" r="1.7"/><circle cx="9" cy="10" r="1.7"/><circle cx="3" cy="16" r="1.7"/><circle cx="9" cy="16" r="1.7"/></svg></button><button class="entry" data-a="meal" data-id="${esc(m.id)}">${m.img ? `<img src="${esc(m.img)}" alt="">` : ''}<span>${esc(what)}<br><span class="muted small">${m.time} · ${de(t.c)} g KH · ${de(t.p)} g Protein</span></span><span>${hideK() ? '' : de(r5(t.kcal)) + ' kcal'}</span></button></div>`; }).join('')}</div>`; }).join('')}
       <label class="chk"><input type="checkbox" data-c="complete"${b.complete ? ' checked' : ''}> Alles eingetragen <span class="muted small">(nur solche Tage zählen für Auswertung und Warnungen)</span></label></section>
   </div><div>
     <section class="card"><div class="row"><h2 class="grow">Training</h2><button class="btn sm" data-a="newwk">＋ Einheit</button></div>${ws.length ? `<div class="list">${ws.map((w) => `<div><button class="wk" data-a="wk" data-id="${esc(w.id)}"><b>${C.SPORTS[w.sport][1]} ${esc(w.title)}</b><br><span class="muted small">${w.time ? w.time + ' · ' : ''}${wkMeta(w)}</span></button><details${w.done ? '' : ' open'}><summary class="small">Essen und Trinken dazu</summary>${fuelHtml(w, p, d)}</details></div>`).join('')}</div>` : '<p class="muted">Ruhetag. Trag Training ein, dann passt sich der Bedarf an.</p>'}</section>
@@ -135,8 +138,8 @@ function microTable(days, ref, keys) {
 
 // ================= Mahlzeit eintragen =================
 let draft = null;
-const defTime = (slot) => (slot == null || (slotOf(nowT()) === slot && st.date === today()) ? nowT() : ['07:30', '10:30', '12:30', '16:00', '19:00', '21:30'][slot]);
-function openMeal(m, slot) { draft = m ? structuredClone(m) : { date: st.date, time: defTime(slot), title: '', items: [] }; draft.q = ''; mealSheet(); }
+const defTime = (kind) => (st.date === today() && (kind == null || kind === 3 || kindAt(nowT()) === kind) ? nowT() : ['07:30', '12:30', '19:00', '16:00'][kind ?? 1]);
+function openMeal(m, slot) { draft = m ? structuredClone(m) : { date: st.date, time: defTime(slot), title: '', items: [], ...(slot == null ? {} : { kind: slot }) }; draft.q = ''; mealSheet(); }
 function openRecipe(r) { draft = r ? { ...structuredClone(r), title: r.name } : { items: [], title: '', portions: 4 }; draft.recipe = true; draft.q = ''; mealSheet(); }
 function mealSheet() {
   const rec = draft.recipe, edit = draft.id;
@@ -147,23 +150,27 @@ function mealSheet() {
     <div id="way"></div>
     <input type="search" id="q" placeholder="Lebensmittel suchen, z. B. Nudeln" autocomplete="off" aria-label="Lebensmittel suchen"><div id="hits" class="hits"></div>
     <div id="items"></div>
-    ${rec ? `${field('Name des Rezepts', inp('title', draft.title))}<div class="g2">${field('Portionen', numI('portions', draft.portions))}${field('Fertiges Gewicht (g)', numI('cooked', draft.cooked), 'Leer = Summe der Zutaten')}</div>` : `<div class="g2">${field('Uhrzeit', inp('time', draft.time, 'type="time" required'))}${field('Tag', inp('date', draft.date, 'type="date" required'))}</div>${field('Name (optional)', inp('title', draft.title, 'maxlength="80"'))}`}`,
+    ${rec ? `${field('Name des Rezepts', inp('title', draft.title))}<div class="g2">${field('Portionen', numI('portions', draft.portions))}${field('Fertiges Gewicht (g)', numI('cooked', draft.cooked), 'Leer = Summe der Zutaten')}</div>` : `${field('Gehört zu', sel('kind', kindOf(draft), KINDS.map((n, i) => [i, n])))}<div class="g2">${field('Uhrzeit', inp('time', draft.time, 'type="time" required'))}${field('Tag', inp('date', draft.date, 'type="date" required'))}</div>${field('Name (optional)', inp('title', draft.title, 'maxlength="80"'))}`}`,
   `<button class="btn pri" data-save>Speichern</button>${edit && !rec ? '<button class="btn" data-again>Heute nochmal</button>' : ''}${edit ? '<button class="btn bad" data-del>Löschen</button>' : ''}`,
   () => {
     drawItems(); drawHits();
+    if (!rec) { // Bereich folgt der Uhrzeit, bis er von Hand gewählt wurde
+      const k = dlg.querySelector('[name=kind]'); let own = draft.kind != null; k.onchange = () => { own = true; };
+      dlg.querySelector('[name=time]').onchange = (e) => { if (!own && e.target.value) k.value = kindAt(e.target.value); };
+    }
     $('#q').oninput = (e) => { draft.q = e.target.value; drawHits(); };
     dlg.querySelectorAll('[data-photo]').forEach((i) => { i.onchange = async () => { const f = i.files[0]; i.value = ''; if (!f) return; const g = sheetGen; try { const img = await shrink(f); if (g === sheetGen) wayAi(img); } catch (e) { fail(e); } }; });
     on('[data-w]', (_, b) => (b.dataset.w === 'text' ? wayAi(null) : wayCode()));
     on('[data-save]', saveDraft);
     on('[data-del]', async () => { if (!confirm(rec ? 'Rezept löschen?' : 'Mahlzeit löschen?')) return; await del(rec ? 'recipes' : 'meals', draft.id); useCache = null; close(); render(); });
-    on('[data-again]', async () => { await put('meals', { date: today(), time: nowT(), title: val('title'), items: draft.items, img: draft.img }); useCache = null; close(); st.date = today(); render(); toast('Für heute eingetragen'); });
+    on('[data-again]', async () => { await put('meals', { date: today(), time: nowT(), kind: +val('kind'), title: val('title'), items: draft.items, img: draft.img }); useCache = null; close(); st.date = today(); render(); toast('Für heute eingetragen'); });
   }, () => { ctl?.abort(); });
 }
 async function saveDraft() {
   need1(draft.items.length, 'Noch kein Lebensmittel eingetragen'); need1(draft.items.every((i) => i.g > 0), 'Bei einem Lebensmittel fehlt die Menge');
   const { q, recipe, ...m } = draft; m.title = val('title');
   if (recipe) { need1(m.title, 'Bitte einen Namen eingeben'); m.name = m.title; delete m.title; m.portions = Math.max(1, nval('portions') || 1); m.cooked = nval('cooked') || null; await put('recipes', m); }
-  else { need1(val('date') && val('time'), 'Bitte Tag und Uhrzeit angeben'); m.date = val('date'); m.time = val('time'); await put('meals', m); st.date = m.date; }
+  else { need1(val('date') && val('time'), 'Bitte Tag und Uhrzeit angeben'); m.date = val('date'); m.time = val('time'); m.kind = +val('kind'); await put('meals', m); st.date = m.date; }
   useCache = null; close(); render(); toast('Gespeichert');
 }
 function drawItems() {
@@ -243,6 +250,32 @@ function wayCode() {
   if (!navigator.mediaDevices) { $('.cam', w).remove(); $('#cam-s').textContent = 'Hier ist keine Kamera verfügbar.'; return; }
   scanCamera($('video', w), c.signal).then((x) => x && find(x)).catch(() => { if (c.signal.aborted) return; $('.cam', w)?.remove(); const s = $('#cam-s'); if (s) s.textContent = 'Kein Zugriff auf die Kamera. In den Einstellungen des Geräts erlauben oder die Nummer eintippen.'; });
 }
+
+// Mahlzeit in einen anderen Bereich verschieben: am Griff ziehen (Finger oder Maus) oder Griff antippen und auswählen
+async function moveMeal(id, kind) { const m = S.meals.get(id); if (!m || kindOf(m) === kind) return render(); await put('meals', { ...m, kind }); render(); toast(`Jetzt bei ${KINDS[kind]}`); }
+function moveSheet(id) {
+  const m = S.meals.get(id); if (!m) return;
+  sheet('Verschieben nach', `<div class="list">${KINDS.map((n, i) => `<button class="wk" data-k="${i}"${i === kindOf(m) ? ' disabled' : ''}><b>${n}</b>${i === kindOf(m) ? ' <span class="muted">ist schon hier</span>' : ''}</button>`).join('')}</div>`, '', () => on('[data-k]', async (_, b) => { close(); await moveMeal(id, +b.dataset.k); }));
+}
+let drag = null, dragged = 0;
+function dragTo() {
+  const g = drag; g.row.style.transform = `translateY(${g.y - g.y0 + scrollY - g.s0}px)`;
+  const t = document.elementFromPoint(g.x, g.y)?.closest('[data-kind]') || null;
+  if (t !== g.over) { g.over?.classList.remove('over'); t?.classList.add('over'); g.over = t; }
+}
+function dragEnd(ok) {
+  const g = drag; drag = null; if (!g) return; cancelAnimationFrame(g.raf); if (!g.moved) return;
+  dragged = Date.now(); const t = g.over; g.over?.classList.remove('over'); g.row.classList.remove('moving'); g.row.style.transform = '';
+  if (ok && t) moveMeal(g.id, +t.dataset.kind).catch(fail);
+}
+main.addEventListener('pointerdown', (e) => { const b = e.target.closest('.grip'); if (!b || e.button || drag) return; drag = { id: b.dataset.id, row: b.closest('.drag'), pid: e.pointerId, x: e.clientX, y: e.clientY, y0: e.clientY, s0: scrollY }; b.setPointerCapture(e.pointerId); });
+main.addEventListener('pointermove', (e) => {
+  const g = drag; if (!g || e.pointerId !== g.pid) return; g.x = e.clientX; g.y = e.clientY;
+  if (!g.moved) { if (Math.abs(g.y - g.y0) < 6) return; g.moved = true; g.row.classList.add('moving'); const roll = () => { if (drag !== g) return; const v = g.y < 90 ? -9 : g.y > innerHeight - 130 ? 9 : 0; if (v) { scrollBy(0, v); dragTo(); } g.raf = requestAnimationFrame(roll); }; roll(); }
+  dragTo();
+});
+main.addEventListener('pointerup', (e) => { if (e.pointerId === drag?.pid) dragEnd(true); });
+main.addEventListener('pointercancel', (e) => { if (e.pointerId === drag?.pid) dragEnd(false); });
 
 // ================= Training =================
 function vTraining() {
@@ -443,7 +476,7 @@ async function save(name, text, type) {
 }
 function csv() {
   const K = [...C.MACROS, 'fib', ...C.MICROS], rows = [['Datum', 'Uhrzeit', 'Mahlzeit', 'Lebensmittel', 'Menge (g)', ...K.map((k) => `${C.NUTR[k][0]} (${C.NUTR[k][1]})`), 'Tag vollständig']];
-  for (const m of all('meals').sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))) for (const i of m.items) rows.push([m.date, m.time, m.title || SLOTS[slotOf(m.time)][0], i.name, i.g, ...K.map((k) => (i.n[k] == null ? null : i.n[k] * i.g / 100)), body(m.date).complete ? 'ja' : 'nein']);
+  for (const m of all('meals').sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time))) for (const i of m.items) rows.push([m.date, m.time, m.title || KINDS[kindOf(m)], i.name, i.g, ...K.map((k) => (i.n[k] == null ? null : i.n[k] * i.g / 100)), body(m.date).complete ? 'ja' : 'nein']);
   return save(`ernaehrung-${today()}.csv`, C.toCsv(rows), 'text/csv');
 }
 
@@ -458,7 +491,7 @@ function render() {
 const ACT = {
   first: () => profileSheet(true), profile: () => profileSheet(false), ai: aiSheet, icu: icuSheet, sweat: sweatSheet, recipes: () => listSheet('recipes'), foods: () => listSheet('foods'), bls: blsSheet, body: openBody, import: openImport, csv,
   go: (b) => { location.hash = b.dataset.v; }, day: (b) => { const n = +b.dataset.n; st.date = n ? C.addDays(st.date, n) : today(); render(); },
-  add: (b) => openMeal(null, b.dataset.slot == null ? undefined : +b.dataset.slot), meal: (b) => openMeal(S.meals.get(b.dataset.id)),
+  add: (b) => openMeal(null, b.dataset.slot == null ? undefined : +b.dataset.slot), meal: (b) => openMeal(S.meals.get(b.dataset.id)), move: (b) => { if (Date.now() - dragged > 400) moveSheet(b.dataset.id); },
   wk: (b) => openWk(S.workouts.get(b.dataset.id)), newwk: (b) => openWk(null, b.dataset.d), ev: (b) => openEv(S.events.get(b.dataset.id)), phase: (b) => openPhase(S.phases.get(b.dataset.id)), lab: (b) => openLab(S.labs.get(b.dataset.id)),
   drink: async (b) => { const x = body(st.date); await put('body', { ...x, drink: Math.max(0, (x.drink || 0) + +b.dataset.n) }); render(); },
   cal: (b) => { st.cal = b.dataset.v; render(); }, rng: (b) => { st.range = +b.dataset.n; render(); }, pick: (b) => { st.week = C.monday(b.dataset.d); st.cal = 'week'; render(); },

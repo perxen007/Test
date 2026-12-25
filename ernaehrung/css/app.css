@@ -83,6 +83,13 @@ main { max-width: 1180px; margin: 0 auto; padding: max(18px, env(safe-area-inset
 .entry { display: flex; gap: 10px; align-items: center; width: 100%; padding: 7px 0; background: none; border: 0; text-align: left; cursor: pointer; min-height: 44px; }
 .entry img { width: 42px; height: 42px; border-radius: 8px; object-fit: cover; }
 .entry > span:first-of-type { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* Mahlzeiten verschieben */
+.drag { display: flex; align-items: center; gap: 4px; }
+.drag .entry { flex: 1; min-width: 0; }
+.grip { flex: none; width: 44px; min-height: 44px; margin-left: -14px; display: grid; place-items: center; border: 0; background: none; color: var(--muted); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.drag.moving { position: relative; z-index: 4; pointer-events: none; background: var(--card); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .25); }
+.meal.over { background: var(--soft); border-radius: 10px; box-shadow: 0 0 0 6px var(--soft); }
+.wk:disabled { cursor: default; opacity: .6; }
 .list > * { border-top: 1px solid var(--line); }
 .list > *:first-child { border: 0; }
 .wk { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 9px 0; cursor: pointer; min-height: 44px; overflow-wrap: anywhere; }
