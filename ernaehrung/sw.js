@@ -1,5 +1,5 @@
 // Offline-Fähigkeit. VERSION bei jeder Veröffentlichung hochzählen – die App kommt immer vollständig aus dem Cache einer Version.
-const VERSION = 'et-v1';
+const VERSION = 'et-v2';
 const SHELL = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png',
   'js/app.js', 'js/calc.js', 'js/foods.js', 'js/xlsx.js', 'js/barcode.js', 'js/store.js', 'js/ai.js', 'js/link.js', 'js/charts.js', '../js/fitness.js', '../js/parsers.js'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(VERSION).then((c) => Promise.all(SHELL.map(async (u) => {
