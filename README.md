@@ -132,8 +132,8 @@ Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt
 | `js/link.js` | Verknüpfung mit Vakaros, Garmin, Intervals.icu |
 | `js/store.js` | IndexedDB `ernaehrung-training`, Backup (ohne Schlüssel) |
 
-Grenzen: Die eingebauten Nährwerte und ein Teil der Mikronährstoff-Richtwerte sind nicht gegen die Originaltabellen geprüft. Die App ersetzt
-keine Beratung. Beide Service Worker löschen nur Caches mit eigenem Präfix (`va-`, `et-`).
+Grenzen: Die eingebauten Nährwerte sind gerundete Richtwerte; genauer wird es mit der BLS-Tabelle (ZIP von blsdb.de, Import unter „Mehr“).
+Die App ersetzt keine Beratung. Beide Service Worker löschen nur Caches mit eigenem Präfix (`va-`, `et-`).
 
 ## Offene Punkte / Ideen
 

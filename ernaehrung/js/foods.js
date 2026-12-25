@@ -1,5 +1,6 @@
 // Lebensmittel: Grundsortiment (gerundete Richtwerte je 100 g essbarer Anteil), Suche, Import der offiziellen BLS-Tabelle.
 // Ohne DOM – läuft auch in Node (Tests).
+import { readXlsx } from './xlsx.js';
 import { NUTR } from './calc.js';
 
 const COLS = ['kcal', 'p', 'c', 'f', 'fib', 'ca', 'fe', 'mg', 'zn', 'k', 'vd', 'b12', 'fol', 'vc'];
@@ -88,7 +89,7 @@ Beeren, gemischt|125|45 1 7 0.5 4.5 25 0.7 20 0.2 160 0 0 25 35|heidelbeeren him
 Erdbeeren|150|33 0.8 5.8 0.4 1.7 20 0.5 14 0.2 160 0 0 45 58|obst
 Datteln, getrocknet|30|290 2.2 66 0.4 8 50 1.5 50 0.4 680 0 0 18 1|trockenobst
 Rosinen|30|305 2.7 70 0.5 5 50 2 32 0.2 770 0 0 8 1|trockenobst
-Avocado|80|175 1.8 1.5 17.5 6 11 0.5 27 0.6 480 0 0 60 9|
+Avocado|80|140 1.8 1.5 13 6 11 0.5 27 0.6 480 0 0 60 9|
 Tomaten|100|19 0.9 2.8 0.2 1.2 9 0.3 11 0.1 235 0 0 25 19|gemüse
 Gurke|100|13 0.6 1.9 0.2 0.6 15 0.2 9 0.2 165 0 0 15 7|gemüse
 Paprika, rot|100|37 1.1 6 0.4 3 9 0.4 13 0.2 230 0 0 55 130|gemüse
@@ -168,9 +169,9 @@ export function search(list, q, { limit = 30, uses = {} } = {}) {
     let s = 0;
     for (const w of words) {
       const hit = (l) => l.reduce((m, x, i) => Math.max(m, stem(x) === w ? 10 - Math.min(i, 3) : x.startsWith(w) ? 6 - Math.min(i, 2) : x.includes(w) ? 2 : 0), 0);
-      const h = Math.max(hit(f._n), hit(f._a) * 0.6); if (!h) { s = 0; break; } s += h;
+      const h = Math.max(hit(f._n), hit(f._a) * 0.9); if (!h) { s = 0; break; } s += h;
     }
-    if (s) out.push([s - f._n.length * 0.4 + Math.min(4, uses[f.id] || 0) + (f.own ? 2 : 0), f]);
+    if (s) out.push([s - f._n.length * 0.4 + Math.min(4, uses[f.id] || 0) + (f.own ? 4 : f.src === 'Import' ? 0 : 2), f]);
   }
   return out.sort((a, b) => b[0] - a[0] || a[1].name.length - b[1].name.length).slice(0, limit).map((x) => x[1]);
 }
@@ -208,26 +209,35 @@ const HEAD = { // Spaltenüberschrift → Nährstoff (BLS-Kürzel und ausgeschri
   va: /^vita\b|vitamin a\b/i, b1: /^thia\b|vitamin b ?1\b|thiamin/i, b2: /^ribf\b|vitamin b ?2\b|riboflavin/i, b6: /^vitb6\b|vitamin b ?6\b/i, ve: /^vite\b|vitamin e\b/i, iod: /^id\b|jod|iod/i, se: /^se\b|selen/i,
 };
 const numDe = (s) => { s = String(s ?? '').trim(); if (!s) return null; const x = +(s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s); return Number.isFinite(x) ? x : null; };
-export function importTable(text) {
-  const rows = parseTable(text), h = rows.findIndex((r) => r.some((c) => /lebensmittel|bezeichnung|^name/i.test(c)) && r.length > 4);
-  if (h < 0) throw new Error('Keine Kopfzeile mit einer Spalte „Lebensmittel“ oder „Name“ gefunden');
-  const head = rows[h].map((c) => c.trim());
-  const nameCol = head.findIndex((c) => /lebensmittelbez|^bezeichnung|^name|^lebensmittel(?!.*(code|schlüssel))/i.test(c)), codeCol = head.findIndex((c) => /code|schlüssel|^sbls/i.test(c));
-  if (nameCol < 0) throw new Error('Keine Namensspalte gefunden');
-  const cols = {}, factor = {};
-  for (const [k, re] of Object.entries(HEAD)) {
-    const i = head.findIndex((c, j) => j !== nameCol && j !== codeCol && re.test(c) && !/herkunft|referenz|quelle|datenquelle/i.test(c)); if (i < 0) continue;
-    cols[k] = i; const u = head[i].match(/[[(]\s*(kcal|kj|mg|µg|μg|ug|g)\b/i)?.[1]?.toLowerCase().replace('μ', 'µ').replace('ug', 'µg'), want = NUTR[k][1], F = { g: 1, mg: 1e-3, 'µg': 1e-6 };
-    factor[k] = u === 'kj' ? 1 / 4.184 : u && F[u] && F[want] ? F[u] / F[want] : 1;
-  }
-  if (cols.kcal == null || cols.p == null) throw new Error('Spalten für kcal und Protein nicht gefunden');
-  const out = [];
-  for (const r of rows.slice(h + 1)) {
-    const name = r[nameCol]?.trim(); if (!name) continue;
-    const n = {}; for (const [k, i] of Object.entries(cols)) { const x = numDe(r[i]); if (x != null) n[k] = +(x * factor[k]).toPrecision(5); }
-    if (n.kcal == null) continue;
-    out.push({ id: 'b:' + (r[codeCol]?.trim() || norm(name)), name, n, src: 'Import' });
-  }
-  if (!out.length) throw new Error('Keine Lebensmittel mit Nährwerten gefunden');
-  return { foods: out, found: Object.keys(cols) };
+// Zeilen einzeln einlesen: add(zelle, anzahl) mit zelle(i) = Text der Spalte i
+function reader() {
+  let cols = null, factor, nameCol, codeCol; const out = [];
+  return {
+    add(cell, width) {
+      if (!cols) {
+        if (width < 5) return; const head = Array.from({ length: width }, (_, i) => cell(i).trim());
+        if (!head.some((c) => /lebensmittel|bezeichnung|^name/i.test(c))) return;
+        nameCol = head.findIndex((c) => /lebensmittelbez|^bezeichnung|^name|^lebensmittel(?!.*(code|schlüssel))/i.test(c)); codeCol = head.findIndex((c) => /code|schlüssel|^sbls/i.test(c));
+        if (nameCol < 0) return;
+        cols = {}; factor = {};
+        for (const [k, re] of Object.entries(HEAD)) {
+          const i = head.findIndex((c, j) => j !== nameCol && j !== codeCol && re.test(c) && !/herkunft|referenz|quelle|datenquelle/i.test(c)); if (i < 0) continue;
+          cols[k] = i; const u = head[i].match(/[[(]\s*(kcal|kj|mg|µg|μg|ug|g)\b/i)?.[1]?.toLowerCase().replace('μ', 'µ').replace('ug', 'µg'), want = NUTR[k][1], F = { g: 1, mg: 1e-3, 'µg': 1e-6 };
+          factor[k] = u === 'kj' ? 1 / 4.184 : u && F[u] && F[want] ? F[u] / F[want] : 1;
+        }
+        return;
+      }
+      const name = cell(nameCol).trim(); if (!name) return;
+      const n = {}; for (const k in cols) { const x = numDe(cell(cols[k])); if (x != null) n[k] = +(x * factor[k]).toPrecision(5); }
+      if (n.kcal != null) out.push({ id: 'b:' + (codeCol >= 0 && cell(codeCol).trim() || norm(name)), name, n, src: 'Import' });
+    },
+    end() {
+      if (!cols) throw new Error('Keine Kopfzeile mit einer Spalte „Lebensmittel“ oder „Name“ gefunden');
+      if (cols.kcal == null || cols.p == null) throw new Error('Spalten für kcal und Protein nicht gefunden');
+      if (!out.length) throw new Error('Keine Lebensmittel mit Nährwerten gefunden');
+      return { foods: out, found: Object.keys(cols) };
+    },
+  };
 }
+export function importTable(text) { const r = reader(); for (const row of parseTable(text)) r.add((i) => row[i] ?? '', row.length); return r.end(); }
+export async function importXlsx(buffer) { const r = reader(); await readXlsx(buffer, (cell, _, width) => r.add(cell, width)); return r.end(); }

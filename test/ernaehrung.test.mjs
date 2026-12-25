@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as C from '../ernaehrung/js/calc.js';
-import { BASE, search, matchAi, importTable } from '../ernaehrung/js/foods.js';
+import { BASE, search, matchAi, importTable, importXlsx } from '../ernaehrung/js/foods.js';
 import { checkEan, decodeImage, offFood } from '../ernaehrung/js/barcode.js';
 import { clean, costOf } from '../ernaehrung/js/ai.js';
 import { assign, icuEvent } from '../ernaehrung/js/link.js';
@@ -89,4 +89,25 @@ test('Training zuordnen: offener Plan wird erledigt, Doppelte erkannt', () => {
   const r = assign(w, [{ id: 'p', date: '2026-01-02', time: '15:00', sport: 'sail', title: 'Plan', min: 100, rpe: 7 }]).rec; assert.equal(r.id, 'p'); assert.equal(r.done.rpe, 7); assert.equal(r.min, 100);
   assert.ok(assign(w, [{ ...w }]).dup); assert.ok(assign({ ...w, ext: 'i:9' }, [w]).dup); assert.ok(!assign({ ...w, time: '18:00', ext: 'i:9' }, [w]).dup);
   assert.equal(icuEvent({ id: 'a', date: '2026-01-02', time: '15:00', sport: 'sail', min: 90 }).moving_time, 5400);
+});
+
+// Kleines ZIP ohne Kompression bzw. mit deflate bauen, darin eine Excel-Datei wie beim BLS
+import { deflateRawSync } from 'node:zlib';
+function zip(files) {
+  const a = [], c = []; let o = 0;
+  for (const [name, data, comp] of files) {
+    const n = Buffer.from(name), raw = Buffer.from(data), d = comp ? deflateRawSync(raw) : raw, h = Buffer.alloc(30), k = Buffer.alloc(46);
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(n.length, 26); k.writeUInt32LE(0x02014b50, 0); k.writeUInt16LE(comp ? 8 : 0, 10); k.writeUInt32LE(d.length, 20); k.writeUInt32LE(raw.length, 24); k.writeUInt16LE(n.length, 28); k.writeUInt32LE(o, 42);
+    a.push(h, n, d); c.push(k, n); o += 30 + n.length + d.length;
+  }
+  const e = Buffer.alloc(22), cd = Buffer.concat(c); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(o, 16); return Buffer.concat([...a, cd, e]);
+}
+test('BLS-Import direkt aus ZIP mit Excel-Datei: leere Zellen, Umlaute, zwei Tabellen', async () => {
+  const S = ['BLS Code', 'Lebensmittelbezeichnung', 'ENERCC Energie (Kilokalorien) [kcal/100g]', 'PROT625 Protein [g/100g]', 'CA Calcium [mg/100g]', 'X1', 'Käse &amp; Brot'], s = (r, i) => `<c r="${r}" t="s"><v>${i}</v></c>`;
+  const x = zip([['xl/sharedStrings.xml', `<sst>${S.map((t) => `<si><t>${t}</t></si>`).join('')}</sst>`, true], ['xl/worksheets/sheet1.xml', `<sheetData><row r="1">${S.slice(0, 5).map((_, i) => s('ABCDE'[i] + 1, i)).join('')}</row><row r="2">${s('A2', 5)}${s('B2', 6)}<c r="C2"><v>250.5</v></c><c r="D2" s="1"/><c r="E2"><v>1.2E2</v></c></row></sheetData>`, true]]);
+  const z = zip([['a/Klein.xlsx', 'x'], ['a/Daten.xlsx', x]]), r = await importXlsx(z.buffer.slice(z.byteOffset, z.byteOffset + z.length));
+  assert.deepEqual(r.foods, [{ id: 'b:X1', name: 'Käse & Brot', n: { kcal: 250.5, ca: 120 }, src: 'Import' }]); await assert.rejects(importXlsx(new ArrayBuffer(50)));
+});
+test('Richtwerte: Stichproben aus den EFSA-Tabellen', () => {
+  const r = (sex, age) => C.microRef({ sex, age }); assert.equal(r('m', 16).zn, 14.2); assert.equal(r('w', 16).fe, 13); assert.equal(r('w', 11).fe, 11); assert.equal(r('m', 10).mg, 300); assert.equal(r('w', 9).mg, 230); assert.equal(r('w', 30).fe, 16);
 });

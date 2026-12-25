@@ -1,6 +1,6 @@
 // Oberfläche der Kombüse: Heute, Training, Verlauf, Mehr. Alle Eingaben bleiben lokal (store.js).
 import * as C from './calc.js';
-import { BASE, search, matchAi, importTable } from './foods.js';
+import { BASE, search, matchAi, importTable, importXlsx } from './foods.js';
 import { S, all, kv, setKv, put, putMany, del, loadAll, onOtherTab, backup, restore, uid } from './store.js';
 import { MODELS, shrink, recognize } from './ai.js';
 import { checkEan, lookup, searchOff, scanCamera } from './barcode.js';
@@ -371,7 +371,7 @@ function vMore() {
   </div><div>
     <section class="card"><h2>Lebensmittel</h2><div class="list">${item('recipes', 'Rezepte', `${S.recipes.size} gespeichert`)}${item('foods', 'Eigene Lebensmittel', `${S.foods.size} gespeichert`)}${item('bls', 'Lebensmitteltabelle laden', bls ? `${de(bls.foods.length)} Lebensmittel aus ${esc(bls.name)}` : `Eingebaut sind ${BASE.length} Grundlebensmittel; mit der BLS-Tabelle werden es über 7000`)}</div></section>
     <section class="card"><h2>Daten</h2><p class="muted small">Alles liegt nur auf diesem Gerät. Bitte regelmäßig sichern.</p><div class="row" style="margin-top:10px"><button class="btn" data-a="backup">Backup sichern</button><label class="btn">Backup laden<input type="file" accept=".json,application/json" data-c="restore"></label></div></section>
-    <section class="card"><h2>Grundlagen und Grenzen</h2><p class="small">Protein, Fett und Kohlenhydrate im Training nach Reber, Paediatrica 2022. Grundumsatz nach Schofield 1985. Kohlenhydrate je Trainingstag nach Burke 2011. Energieverfügbarkeit nach IOC 2023. Nährstoff-Richtwerte überwiegend EFSA, teils DGE, noch nicht alle gegen die Originaltabellen geprüft. Die eingebauten Nährwerte sind gerundete Richtwerte.</p><p class="small" style="margin-top:8px">Die App ersetzt keine Ernährungsberatung und keinen Arzt. Wenn Essen Stress macht, die Periode ausbleibt oder du ständig müde bist, sprich mit jemandem, dem du vertraust. Hilfe zu Essstörungen: bzga-essstoerungen.de</p></section>
+    <section class="card"><h2>Grundlagen und Grenzen</h2><p class="small">Protein, Fett und Kohlenhydrate im Training nach Reber, Paediatrica 2022. Grundumsatz nach Schofield 1985. Kohlenhydrate je Trainingstag nach Burke 2011. Energieverfügbarkeit nach IOC 2023. Nährstoff-Richtwerte nach EFSA 2017, Kalzium für Jugendliche und Vitamin D nach DGE. Die eingebauten Nährwerte sind gerundete Richtwerte. Ladbare Tabelle: Bundeslebensmittelschlüssel 4.0, Max Rubner-Institut, CC BY 4.0.</p><p class="small" style="margin-top:8px">Die App ersetzt keine Ernährungsberatung und keinen Arzt. Wenn Essen Stress macht, die Periode ausbleibt oder du ständig müde bist, sprich mit jemandem, dem du vertraust. Hilfe zu Essstörungen: bzga-essstoerungen.de</p></section>
   </div></div>`;
 }
 function profileSheet(first) {
@@ -422,8 +422,8 @@ function foodSheet(f) {
   });
 }
 function blsSheet() {
-  sheet('Lebensmitteltabelle laden', `<p>Der Bundeslebensmittelschlüssel (BLS) enthält Nährwerte für über 7000 Lebensmittel und ist kostenlos.</p><ol><li>Auf <b>blsdb.de</b> die Tabelle herunterladen.</li><li>In Excel oder Numbers öffnen und als CSV speichern.</li><li>Die CSV-Datei hier wählen.</li></ol><label class="btn pri">CSV wählen<input type="file" accept=".csv,.txt,.tsv,text/csv" data-csv></label><p id="bls-s" class="note" hidden></p>`, kv('bls') ? '<button class="btn bad" data-del>Tabelle entfernen</button>' : '', () => {
-    dlg.querySelector('[data-csv]').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const s = $('#bls-s'); s.hidden = false; s.textContent = 'Liest …'; try { const buf = await f.arrayBuffer(); let t; try { t = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { t = new TextDecoder('windows-1252').decode(buf); } const r = importTable(t); await setKv('bls', { name: f.name, foods: r.foods }); s.textContent = `${de(r.foods.length)} Lebensmittel geladen. Erkannt: ${r.found.map((k) => C.NUTR[k][0]).join(', ')}.`; render(); } catch (x) { s.textContent = `Das hat nicht geklappt: ${x.message}.`; } };
+  sheet('Lebensmitteltabelle laden', `<p>Der Bundeslebensmittelschlüssel (BLS) enthält Nährwerte für über 7000 Lebensmittel und ist kostenlos.</p><ol><li>Auf <b>blsdb.de</b> die Tabelle herunterladen.</li><li>Die ZIP-Datei hier wählen, Entpacken ist nicht nötig.</li></ol><label class="btn pri">Datei wählen<input type="file" accept=".zip,.xlsx,.csv,.txt,.tsv,text/csv,application/zip" data-csv></label><p id="bls-s" class="note" hidden></p>`, kv('bls') ? '<button class="btn bad" data-del>Tabelle entfernen</button>' : '', () => {
+    dlg.querySelector('[data-csv]').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; const s = $('#bls-s'); s.hidden = false; s.textContent = 'Liest … Das dauert bei der ganzen Tabelle bis zu einer Minute.'; try { const buf = await f.arrayBuffer(), zip = new Uint8Array(buf, 0, 2).join() === '80,75'; let t; if (!zip) try { t = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { t = new TextDecoder('windows-1252').decode(buf); } const r = zip ? await importXlsx(buf) : importTable(t); await setKv('bls', { name: f.name, foods: r.foods }); s.textContent = `${de(r.foods.length)} Lebensmittel geladen. Erkannt: ${r.found.map((k) => C.NUTR[k][0]).join(', ')}.`; render(); } catch (x) { s.textContent = `Das hat nicht geklappt: ${x.message}.`; } };
     on('[data-del]', async () => { await del('kv', 'bls'); close(); render(); });
   });
 }

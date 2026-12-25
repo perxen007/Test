@@ -173,7 +173,7 @@ export const NUTR = {
 export const MACROS = ['kcal', 'p', 'c', 'f'];
 export const MICROS = ['ca', 'fe', 'vd', 'mg', 'zn', 'k', 'b12', 'fol', 'vc', 'va', 'b1', 'b2', 'b6', 've', 'iod', 'se'];
 export const KEY_MICROS = ['ca', 'fe', 'vd', 'mg'];
-// Tagesreferenz je Alter: [ab 7, ab 11, ab 15, ab 18]; m/w getrennt, wo nötig. Grundlage EFSA-Referenzwerte,
+// Tagesreferenz je Alter: [ab 7, ab 11, ab 15, ab 18]; m/w getrennt, wo nötig. EFSA-Referenzwerte (Summary Report 2017, Tab. 2, 5, 7, 9, 11),
 // Kalzium (13–18 J. 1200 mg), Vitamin D und Eisen für Erwachsene nach DGE. Gilt für die Allgemeinbevölkerung, nicht als Zielwert für Supplemente.
 const REF = {
   fib: [16, 19, 21, 25], ca: [800, 1150, 1200, 1000], fe: { m: [11, 11, 11, 11], w: [11, 13, 13, 16] }, vd: [20, 20, 20, 20], mg: { m: [230, 300, 300, 350], w: [230, 250, 250, 300] },
@@ -183,6 +183,8 @@ const REF = {
 export function microRef(p, kcal = 2500) {
   const i = p.age < 11 ? 0 : p.age < 15 ? 1 : p.age < 18 ? 2 : 3, out = {};
   for (const [k, v] of Object.entries(REF)) out[k] = Array.isArray(v) ? v[i] : p.sex === 'm' || p.sex === 'w' ? v[p.sex][i] : Math.max(v.m[i], v.w[i]);
+  if (p.age === 10) { out.mg = p.sex === 'w' ? 250 : 300; out.ve = p.sex === 'w' ? 11 : 13; } // andere Altersgrenzen bei Magnesium, Vitamin E und Eisen
+  if (p.age === 11) out.fe = 11;
   if (p.age >= 13 && p.age < 19) out.ca = 1200;
   out.b1 = 0.1 * kcal * 0.004184; // 0,1 mg je MJ
   return out;
