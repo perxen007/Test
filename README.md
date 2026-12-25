@@ -160,6 +160,25 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
 - Videos liegen in IndexedDB (Store `videos`), nicht im Backup. Dasselbe Video (Name, Größe, Aufnahmezeit) wird nicht doppelt gespeichert.
 - Ist die Zeitzone im Video bekannt (iPhone), wird die Zeit nie verschoben; „Alle Videos“ nutzt nur plausible Korrekturen (`plausibleFixes`).
 
+## Tests
+
+Automatisch bei jedem Push auf GitHub (Reiter „Actions“, Workflow `Tests`). Lokal (Mac):
+
+```bash
+npm install
+npx playwright install chromium
+npm run test:all
+```
+
+- `npm test` – Rechen-Tests ohne Browser (Sekunden): Wind, Wenden/Halsen, Kompass- und GPS-Prüfung, Startschüsse und
+  Start-Kennzahlen, Uhrzeit-Eingabe, Speedtest, Garmin-FIT (Puls, Kalorien, Body Battery, Zuordnung, Anteile je Wettfahrt).
+- `npm run test:browser` – bedient die App in Chromium (ca. 1–2 min): alle Reiter in beiden Modi, Datenqualität, Vergleich mit
+  Abschnittskarten, Start von Hand setzen, Garmin-Uhr, Video (Manöververgleich, Videos unter den Karten, Speicher-Übersicht).
+  Jeder JavaScript-Fehler der App lässt den Test fehlschlagen. Videotests nur mit installiertem `ffmpeg` (`brew install ffmpeg`).
+- Testdaten werden künstlich erzeugt (`test/gen-data.mjs` → `test/data/synth/`, nicht eingecheckt): zwei Boote, kaputter Kompass,
+  GPS-Lücken, Garmin-Uhr mit Brustgurt, zwei Videos. Eigene Messdaten gehören nicht ins Repository.
+- `node test/run.mjs <datei>` gibt die Analyse einer echten Datei als Text aus; `node test/make-fit.mjs` baut FIT-Dateien.
+
 ## Release
 
 - `VERSION` in `sw.js` **bei jeder Veröffentlichung** hochzählen: Der Service Worker liefert die App immer komplett aus dem Cache

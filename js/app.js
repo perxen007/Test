@@ -8,7 +8,7 @@ import { parseFitnessFile, fitnessToTrack, zipEntries, FITNESS_RE } from './fitn
 import { analyzeBio, overlap, ZONES, estimateOffset, boatDistance } from './bio.js';
 import { videoMeta, hourFix, plausibleFixes, videoOverlap } from './video.js';
 import { speedTest } from './speedtest.js';
-import { findStarts, startStats, startFleet } from './start.js';
+import { findStarts, startStats, startFleet, parseClock } from './start.js';
 import { VideoClip, SyncClock } from './player.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -582,15 +582,6 @@ let startCharts = [], startMaps = [];
 function startCleanup() { startCharts.forEach(charts.destroy); startCharts = []; startMaps.forEach((m) => m.map.remove()); startMaps = []; startPickClose(); }
 // ---------- Start von Hand: Uhrzeit (mit Sekunden) eintippen oder auf Zeitleiste / Track wählen ----------
 const sp = { t: null, tl: null, map: null };
-// „12:15:11“, „121511“, „12.15.11“, „12:15“ → ms am Tag der Session (Ortszeit); null = ungültig
-function parseClock(v, ref) {
-  const s = String(v || '').trim(); let h, m, sec = 0;
-  const m1 = s.match(/^(\d{1,2})[:.\s](\d{1,2})(?:[:.\s](\d{1,2}))?$/), m2 = s.match(/^(\d{2})(\d{2})(\d{2})?$/);
-  const g = m1 || m2; if (!g) return null;
-  h = +g[1]; m = +g[2]; sec = g[3] != null ? +g[3] : 0;
-  if (h > 23 || m > 59 || sec > 59) return null;
-  const d = new Date(ref); d.setHours(h, m, sec, 0); return d.getTime();
-}
 function startPickClose() {
   if (sp.tl) { charts.destroy(sp.tl); sp.tl = null; } if (sp.map) { sp.map.map.remove(); sp.map = null; }
   const el = $('#start-pick'); if (el) el.hidden = true;

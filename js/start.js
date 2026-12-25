@@ -72,3 +72,13 @@ export function startFleet(ref, others, T) {
     up60: r.p60 && r0.p60 ? r.p60.up - r0.p60.up : NaN, up180: r.p180 && r0.p180 ? r.p180.up - r0.p180.up : NaN,
   }));
 }
+
+// „12:15:11“, „121511“, „12.15.11“, „12:15“ → ms am Tag der Session (Ortszeit); null = ungültig
+export function parseClock(v, ref) {
+  const s = String(v || '').trim(); let h, m, sec = 0;
+  const m1 = s.match(/^(\d{1,2})[:.\s](\d{1,2})(?:[:.\s](\d{1,2}))?$/), m2 = s.match(/^(\d{2})(\d{2})(\d{2})?$/);
+  const g = m1 || m2; if (!g) return null;
+  h = +g[1]; m = +g[2]; sec = g[3] != null ? +g[3] : 0;
+  if (h > 23 || m > 59 || sec > 59) return null;
+  const d = new Date(ref); d.setHours(h, m, sec, 0); return d.getTime();
+}

@@ -1,0 +1,138 @@
+// Browser-Tests: bedienen die echte App in Chromium. node --test test/browser/  (oder npm run test:browser)
+// Braucht Playwright (npm install && npx playwright install chromium). Videotests nur, wenn ffmpeg installiert ist.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { generate, file, T0 } from '../gen-data.mjs';
+import { playwright, server, openApp, importFiles, openSession } from './helpers.mjs';
+
+const pw = await playwright();
+const skip = pw ? false : 'Playwright fehlt – npm install && npx playwright install chromium';
+let browser, srv, data;
+before(async () => { if (skip) return; data = generate(); srv = await server(); browser = await pw.chromium.launch(); });
+after(async () => { await browser?.close(); srv?.close(); });
+
+const noErrors = (errs) => assert.deepEqual(errs, [], 'JavaScript-Fehler in der App');
+const text = async (page, sel) => (await page.textContent(sel)).replace(/\s+/g, ' ').trim();
+
+test('Import, alle Reiter in beiden Modi, ohne Fehler', { skip, timeout: 180000 }, async () => {
+  for (const mode of ['expert', 'simple']) {
+    const { page, errs, ctx } = await openApp(browser, srv, { mode });
+    await importFiles(page, [file('alpha'), file('bravo')]);
+    if (mode === 'expert') {
+      await openSession(page, 'alpha');
+      for (const v of ['map', 'maneuvers', 'polar', 'start', 'fitness', 'video', 'compare', 'help', 'sessions']) { await page.click(`[data-view=${v}]`); await page.waitForTimeout(700); }
+    } else {
+      await page.click('[data-go=sessions]').catch(() => {}); await page.waitForTimeout(400);
+      await page.click('.s-card:has-text("alpha") [data-act=open]'); await page.waitForTimeout(2500);
+      const tiles = await page.$$eval('.tile[data-go]', (e) => e.map((x) => x.dataset.go));
+      assert.ok(tiles.includes('start'), 'Kachel Start fehlt');
+      for (const g of tiles.filter((g) => !['sessions', 'video'].includes(g))) { await page.click(`.tile[data-go="${g}"]`); await page.waitForTimeout(900); await page.click('#home-btn').catch(() => {}); await page.waitForTimeout(300); }
+    }
+    noErrors(errs); await ctx.close();
+  }
+});
+
+test('Analyse in der App: Wenden, Halsen, Wind', { skip, timeout: 60000 }, async () => {
+  const { page, errs, ctx } = await openApp(browser, srv);
+  await importFiles(page, [file('alpha')]);
+  const stats = await text(page, '.s-card:has-text("alpha") .s-stats');
+  assert.match(stats, /● 1[3-5] ● [7-9]/, stats);
+  assert.match(stats, /Wind 2(6[5-9]|7[0-5])°/, stats);
+  noErrors(errs); await ctx.close();
+});
+
+test('Datenqualität: Hinweis bei unplausiblem Kompass und GPS-Lücken', { skip, timeout: 60000 }, async () => {
+  const { page, errs, ctx } = await openApp(browser, srv);
+  await importFiles(page, [file('compass'), file('gaps')]);
+  await page.click('[data-view=sessions]');
+  assert.match(await text(page, '.s-card:has-text("compass")'), /Kompass unplausibel/);
+  assert.match(await text(page, '.s-card:has-text("gaps")'), /2 GPS-Lücken/);
+  noErrors(errs); await ctx.close();
+});
+
+test('Vergleich: Zeitleisten, Ladder, Speedtest, Karten zum Ausklappen', { skip, timeout: 90000 }, async () => {
+  const { page, errs, ctx } = await openApp(browser, srv);
+  await importFiles(page, [file('alpha'), file('bravo')]);
+  await page.click('[data-view=sessions]'); for (const c of await page.$$('[data-act=cmp]')) await c.check();
+  await page.click('[data-view=compare]'); await page.waitForTimeout(3000);
+  assert.ok(await page.$$eval('#view-compare .uplot', (e) => e.length) >= 3);
+  for (const id of ['sm-ladder', 'sm-st', 'sm-mc']) {
+    const el = await page.$('#' + id); assert.ok(el, id + ' fehlt');
+    await el.scrollIntoViewIfNeeded(); await page.click(`#${id} > summary`); await page.waitForTimeout(900);
+    assert.ok(await page.isVisible(`#${id} .submap-map`), id + ': Karte nicht sichtbar');
+  }
+  assert.ok(!(await page.$eval('#st-segs', (d) => d.open)), 'Speedtest-Abschnitte sollen zugeklappt sein');
+  noErrors(errs); await ctx.close();
+});
+
+test('Start: von Hand setzen (Zeitleiste, ±1 s, Eingabe mit Sekunden), Kennzahlen, Boote', { skip, timeout: 90000 }, async () => {
+  const { page, errs, ctx } = await openApp(browser, srv);
+  await importFiles(page, [file('alpha'), file('bravo')]);
+  await openSession(page, 'alpha');
+  await page.click('[data-view=start]'); await page.waitForTimeout(500);
+  assert.match(await text(page, '#start-body'), /kein Startschuss/);
+  await page.click('#start-pick-btn'); await page.waitForTimeout(600);
+  const box = await (await page.$('#start-pick-tl .u-over')).boundingBox();
+  await page.mouse.click(box.x + box.width * 0.3, box.y + 30); await page.waitForTimeout(300);
+  const tapped = await page.inputValue('#start-time');
+  assert.match(tapped, /^\d\d:\d\d:\d\d$/);
+  await page.click('[data-sp="1"]'); await page.click('[data-sp="1"]');
+  const [h, m, s] = tapped.split(':').map(Number), plus2 = new Date(2026, 0, 1, h, m, s + 2).toTimeString().slice(0, 8);
+  assert.equal(await page.inputValue('#start-time'), plus2, '+1 s zweimal');
+  // Eingabe mit Sekunden: 10:05:07 UTC in Ortszeit (Europe/Berlin = 12:05:07)
+  await page.fill('#start-time', '120507'); await page.click('#start-add-btn'); await page.waitForTimeout(2500);
+  assert.match(await text(page, '.start-head h3'), /Start 1 · 12:05:07/);
+  const kpis = await text(page, '.start-kpis');
+  assert.match(kpis, /Speed beim Schuss\s*\d+,\d kn/); assert.match(kpis, /Höhe gutgemacht\s*\+\d+ m/);
+  assert.match(await text(page, '.start-card table.data'), /alpha.*Bezug.*bravo/);
+  noErrors(errs); await ctx.close();
+});
+
+test('Garmin-Uhr: automatisch zum Boot, Kalorien, Schweiß, Body Battery', { skip, timeout: 90000 }, async () => {
+  const { page, errs, ctx } = await openApp(browser, srv);
+  await importFiles(page, [file('alpha')]);
+  await page.setInputFiles('#file-input', [file('watch')]); await page.waitForTimeout(4000);
+  assert.equal(await page.$$eval('.s-card', (e) => e.length), 1, 'Uhr soll zu alpha gehören, nicht eigenes Boot sein');
+  await openSession(page, 'alpha');
+  await page.click('[data-view=fitness]'); await page.waitForTimeout(1500);
+  const e = await text(page, '.energy');
+  assert.match(e, /Kalorien\s*600\s*kcal/, e); assert.match(e, /Schweißverlust\s*0,7/, e);
+  assert.match(e, /Trainingseffekt\s*2,4 \/ 1,1/, e); assert.match(e, /Body Battery\s*80 → 6\d/, e);
+  await page.click('[data-view=sessions]'); await page.waitForTimeout(500);
+  assert.match(await text(page, '.s-card:has-text("alpha") .s-stats'), /600 kcal/);
+  noErrors(errs); await ctx.close();
+});
+
+test('Video: laden, Manöververgleich, Videos unter den Karten, Speicher-Übersicht', { skip: skip || (data && !data.videos ? 'ffmpeg fehlt – keine Testvideos' : false), timeout: 180000 }, async () => {
+  const { page, errs, ctx } = await openApp(browser, srv);
+  await importFiles(page, [file('alpha'), file('bravo')]);
+  for (const [s, f, at] of [['bravo', 'vidBravo', '12:01:30'], ['alpha', 'vidAlpha', '12:01:00']]) {
+    await openSession(page, s);
+    await page.click('[data-view=video]'); await page.waitForTimeout(500);
+    await page.setInputFiles('#video-input', [file(f)]);
+    // Aufnahmezeit aus der Datei (UTC 10:01:00 / 10:01:30 → Ortszeit)
+    await page.waitForFunction((at) => document.querySelector('#video-sync-info')?.textContent.includes('Video ' + at) && document.querySelector('#view-video video')?.readyState >= 1, at, { timeout: 30000 });
+  }
+  // Manöververgleich mit zwei Videos, beide laufen synchron
+  await page.click('#video-cmp-btn'); await page.waitForTimeout(2500);
+  assert.ok(await page.isVisible('#vmc'));
+  assert.ok((await page.$$eval('#vmc-sel0 optgroup', (g) => g.map((x) => x.label))).some((l) => /Mit Video/.test(l)));
+  await page.click('#vmc-pp'); await page.waitForTimeout(2000); await page.click('#vmc-pp');
+  const t = await page.$$eval('#vmc video', (v) => v.map((x) => x.currentTime));
+  assert.ok(t.some((x) => x > 0), 'Videos im Vergleich laufen nicht: ' + t);
+  await page.click('#vmc-close'); await page.waitForTimeout(300);
+  // Videos unter der Ladder-Karte im Vergleich
+  await page.click('[data-view=sessions]'); for (const c of await page.$$('[data-act=cmp]')) await c.check();
+  await page.click('[data-view=compare]'); await page.waitForTimeout(3000);
+  await (await page.$('#sm-ladder')).scrollIntoViewIfNeeded(); await page.click('#sm-ladder > summary'); await page.waitForTimeout(800);
+  await page.click('#sm-ladder [data-smv]'); await page.waitForTimeout(2500);
+  assert.equal(await page.$$eval('#sm-ladder .smv', (e) => e.length), 2);
+  await page.click('#sm-ladder [data-smv-pp]'); await page.waitForTimeout(1500); await page.click('#sm-ladder [data-smv-pp]');
+  // Speicher-Übersicht
+  await page.click('[data-view=sessions]'); await page.waitForTimeout(500);
+  assert.match(await text(page, '#storage-info'), /2 Videos/);
+  await page.click('#vstore-btn'); await page.waitForTimeout(800);
+  assert.equal(await page.$$eval('#vstore-list .vday-row', (e) => e.length), 2);
+  await page.click('#vstore-dlg [value=ok]');
+  noErrors(errs); await ctx.close();
+});

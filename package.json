@@ -1,0 +1,16 @@
+{
+  "name": "vakaros-analyse",
+  "private": true,
+  "type": "module",
+  "description": "Auswertung von Vakaros-Atlas-, Garmin- und Videodaten fürs Segeln (PWA ohne Build-Schritt)",
+  "scripts": {
+    "test": "node --test test/unit.test.mjs",
+    "test:browser": "node --test test/browser/app.test.mjs",
+    "test:all": "node --test test/unit.test.mjs test/browser/app.test.mjs",
+    "testdaten": "node test/gen-data.mjs --force"
+  },
+  "devDependencies": {
+    "playwright": "^1.49.0"
+  },
+  "engines": { "node": ">=20" }
+}
