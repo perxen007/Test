@@ -27,11 +27,11 @@ export function server() {
 }
 
 // Neue Seite (eigener Speicher je Test). errs sammelt JavaScript-Fehler der App; Kartenkacheln (offline) werden ignoriert.
-export async function openApp(browser, srv, { mode = 'expert', viewport = { width: 1366, height: 1000 } } = {}) {
+export async function openApp(browser, srv, { mode = 'expert', viewport = { width: 1366, height: 1000 }, newLook = false } = {}) {
   const ctx = await browser.newContext({ viewport, timezoneId: 'Europe/Berlin', serviceWorkers: 'block' });
   await ctx.route(/tile\.openstreetmap\.org/, (r) => r.abort());
   const page = await ctx.newPage(), errs = [];
-  await page.addInitScript((m) => { try { if (!localStorage.getItem('va_mode')) localStorage.setItem('va_mode', m); } catch { /* egal */ } }, mode);
+  await page.addInitScript(([m, nl]) => { try { if (!localStorage.getItem('va_mode')) localStorage.setItem('va_mode', m); if (!localStorage.getItem('va_newlook')) localStorage.setItem('va_newlook', nl ? '1' : '0'); } catch { /* egal */ } }, [mode, newLook]);
   page.on('pageerror', (e) => errs.push('Seitenfehler: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error' && !/tile|Failed to load resource|ERR_FAILED/.test(m.text())) errs.push(m.text()); });
   page.on('dialog', (d) => d.accept());

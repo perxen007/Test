@@ -143,6 +143,10 @@ Die App ersetzt keine Beratung. Beide Service Worker löschen nur Caches mit eig
 - Polar nach Windstärke-Klassen, sobald Calypso-Daten vorliegen.
 - Später optional: mit Capacitor als native iPad/Mac-App verpacken (dafür ist ein Apple-Entwickler-Account nötig).
 
+## ✨ Neue Ansicht (abschaltbar)
+- Knopf **✨ Neu** oben rechts: an = Übersicht mit Erkenntnissen in Worten, Rennen-Auswahl für alle Reiter, Manöver-Ampel; aus = alles wie vorher.
+- Code: `js/insights.js` (Rechnungen) und der Block „Neue Ansicht“ in `js/app.js`, CSS-Block am Ende von `css/app.css`. Zum endgültigen Entfernen diese Teile löschen.
+
 ## Schneiden
 - „✂ Schneiden“ auf der Session-Karte: Editor mit Zeitleiste und Karte; Abschnitte aus Startschüssen, an Pausen oder von Hand, je mit Name.
 - Zeitgleiche Sessions (Boote, Garmin-only) werden mitgeschnitten; je Abschnitt und Session ein neuer Datensatz mit `range: [ms, ms]`

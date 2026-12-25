@@ -27,7 +27,9 @@ export function segmentsFromStarts(starts, t0, t1) {
   const out = [];
   starts.forEach((s, k) => {
     const prevEnd = out.length ? out[out.length - 1].b : t0;
-    out.push({ name: `Rennen ${k + 1}`, a: Math.max(prevEnd, t0, s.t - 300000), b: Math.min(t1, (s.end ?? t1) + 60000) }); // Rennende hat Vorrang vor der Vorstartphase des nächsten Rennens
+    // Ende: Rennende der Startuhr (+1 min); ohne Rennende (nächster Start) bis 5 min vor dem nächsten Schuss, damit dessen Vorstart dazugehört
+    const b = s.endSrc === 'start' ? Math.max(s.t + 120000, s.end - 300000) : Math.min(t1, (s.end ?? t1) + 60000);
+    out.push({ name: `Rennen ${k + 1}`, a: Math.max(t0, Math.min(Math.max(prevEnd, s.t - 300000), s.t - 10000)), b }); // Rennende hat Vorrang vor der Vorstartphase des nächsten Rennens; der Schuss liegt immer im Abschnitt
   });
   return out.filter((s) => s.b - s.a > 60000);
 }

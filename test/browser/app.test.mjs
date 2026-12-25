@@ -142,6 +142,49 @@ test('Schneiden: zwei Boote + Garmin-Uhr in zwei Rennen, benannt', { skip, timeo
   noErrors(errs); await ctx.close();
 });
 
+test('Neue Ansicht: Erkenntnisse, Rennen-Auswahl für alle Reiter, Manöver-Ampel, abschaltbar', { skip, timeout: 120000 }, async () => {
+  const { page, errs, ctx } = await openApp(browser, srv, { newLook: true });
+  await importFiles(page, [file('alpha')]);
+  await page.setInputFiles('#file-input', [file('watch')]); await page.waitForTimeout(3000);
+  await openSession(page, 'alpha');
+  assert.equal(await page.getAttribute('body', 'data-view'), 'home', 'Übersicht nach dem Öffnen');
+  const cards = await text(page, '.nl-grid');
+  assert.match(cards, /Das Wichtigste/); assert.match(cards, /Wenden: Ø \d+,\d m (Verlust|Gewinn)/); assert.match(cards, /Am Wind: VMG/); assert.match(cards, /Puls Ø \d+ bpm/);
+  assert.equal(await page.$('.nl-races'), null, 'ohne Startschüsse keine Rennen-Auswahl');
+  // zwei Starts von Hand → Rennen 1 / 2
+  for (const t of ['120500', '122000']) {
+    await page.click('[data-view=start]'); await page.waitForTimeout(500);
+    await page.click('#start-pick-btn'); await page.waitForTimeout(500);
+    await page.fill('#start-time', t); await page.click('#start-add-btn'); await page.waitForTimeout(1500);
+  }
+  await page.click('#home-btn'); await page.waitForTimeout(800);
+  assert.match(await text(page, '.nl-races'), /Ganzer Tag.*Rennen 1 · 12:05.*Rennen 2 · 12:20/);
+  await page.click('.nl-chip[data-race="1"]'); await page.waitForTimeout(1500);
+  assert.match(await text(page, '#current-label'), /Rennen 2/);
+  assert.match(await text(page, '.nl-grid'), /Start: .*% vom Ziel-Speed/);
+  assert.match(await text(page, '.nl-grid'), /Tagesschnitt/);
+  // gilt für alle Reiter: Start-Reiter zeigt nur den Start von Rennen 2
+  await page.click('[data-view=start]'); await page.waitForTimeout(1200);
+  assert.match(await text(page, '#start-sub'), /1 Start/);
+  await page.click('[data-view=map]'); await page.waitForTimeout(1200);
+  // Manöver-Ampel
+  await page.click('[data-view=maneuvers]'); await page.waitForTimeout(1200);
+  assert.match(await text(page, '#man-ampel'), /Wenden · Ø Verlust.*gut.*mittel.*schwach/);
+  assert.ok(await page.$$eval('#man-ampel .amp-row', (e) => e.length) >= 1);
+  await page.click('[data-amp=best]'); await page.waitForTimeout(400);
+  assert.match(await page.getAttribute('[data-amp=best]', 'class'), /active/);
+  assert.equal(await page.isVisible('#man-topflop'), false);
+  // zurück zum ganzen Tag über die Auswahlliste, dann ausschalten
+  await page.selectOption('#race-sel', ''); await page.waitForTimeout(1200);
+  assert.doesNotMatch(await text(page, '#current-label'), /Rennen/);
+  await page.click('#newlook-btn'); await page.waitForTimeout(1200);
+  assert.equal(await text(page, '#man-ampel'), '');
+  assert.equal(await page.isVisible('#man-topflop'), true);
+  assert.equal(await page.isVisible('#race-sel'), false);
+  assert.equal(await page.evaluate(() => localStorage.getItem('va_newlook')), '0');
+  noErrors(errs); await ctx.close();
+});
+
 test('Video: laden, Manöververgleich, Videos unter den Karten, Speicher-Übersicht', { skip: skip || (data && !data.videos ? 'ffmpeg fehlt – keine Testvideos' : false), timeout: 180000 }, async () => {
   const { page, errs, ctx } = await openApp(browser, srv);
   await importFiles(page, [file('alpha'), file('bravo')]);
