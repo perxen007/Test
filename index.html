@@ -188,6 +188,27 @@
     </div>
   </section>
 
+  <section id="view-cut" class="view">
+    <div class="page">
+      <div class="page-head"><h1>✂ Schneiden</h1><span class="muted" id="cut-sub"></span><span class="grow"></span><button class="btn sm" id="cut-back">◀ Zurück</button></div>
+      <details class="whatis s-only" data-w="cut" open><summary>Was sehe ich hier?</summary>
+        <p>Hier teilst du eine lange Aufzeichnung in mehrere Sessions auf – z. B. die drei Rennen aus einer Tagesdatei. Abschnitte vorschlagen lassen (Startschüsse oder Pausen) oder selbst setzen, benennen und „Schneiden“ tippen. Zeitgleiche Boote und Garmin-Uhren werden an denselben Zeiten mitgeschnitten. Die Originaldatei bleibt erhalten.</p></details>
+      <div class="card cut-boats" id="cut-boats"></div>
+      <div class="cut-tools">
+        <button class="btn sm" id="cut-starts" title="Je Startschuss ein Abschnitt: 5 min vor dem Schuss bis 1 min nach Rennende">🏁 Aus Startschüssen</button>
+        <button class="btn sm" id="cut-pauses" title="Abschnitte, in denen gesegelt wurde – getrennt durch Pausen von mindestens 3 min">⏸ An Pausen trennen</button>
+        <button class="btn sm" id="cut-add" title="Neuer Abschnitt: aufgezogene Auswahl, sonst 10 min ab Cursor">＋ Abschnitt</button>
+        <button class="btn sm" id="cut-zoomout">↺ Ganze Zeit</button>
+        <span class="muted small" id="cut-cur"></span>
+      </div>
+      <p class="muted small" id="cut-hint"></p>
+      <div class="cut-grid"><div id="cut-tl" class="timeline"></div><div id="cut-map" class="map cut-map"></div></div>
+      <div class="card"><h3>Abschnitte → neue Sessions</h3><div id="cut-list"></div>
+        <div class="cut-foot"><label class="check"><input type="checkbox" id="cut-keep" checked> Originale behalten</label><button class="btn primary" id="cut-go" disabled>✂ Schneiden</button></div>
+        <p class="muted small">Name, Anfang und Ende jedes Abschnitts lassen sich ändern (Uhrzeit mit Sekunden oder „⟦ Cursor“ / „Cursor ⟧“). Videos, Puls-Dateien und Starts im Zeitraum gehen mit – Startschüsse dieses Boots auch an die mitgeschnittenen Boote (z. B. Garmin ohne Startuhr).</p></div>
+    </div>
+  </section>
+
   <section id="view-fitness" class="view">
     <div class="page">
       <div class="page-head"><h1>Belastung</h1><span class="muted" id="fit-sub"></span>
@@ -387,6 +408,14 @@
         <li><b>Abschnitte</b> – die Session ist automatisch in Kreuzen, Vorwind- und Raumschenkel zerlegt. Auf der Karte einen Abschnitt antippen (oder in der Liste) wählt ihn aus, nochmal antippen hebt die Auswahl auf. Mehrere lassen sich kombinieren, z. B. „Kreuz 2“ + „Vorwind 2“. Polar, Krängung und Tabelle zeigen dann nur diese Abschnitte – praktisch bei langen Sessions oder um eine gute mit einer schwachen Kreuz zu vergleichen. „Ganze Session“ setzt zurück. <b>▸ Zeitleiste</b> klappt unter der Karte eine Zeitleiste auf: dort einen Bereich mit Finger oder Maus aufziehen = <b>eigener Abschnitt</b> (✂, z. B. eine selbst definierte Kreuz oder ein Downwind von Tonne zu Tonne). Mehrere eigene Abschnitte lassen sich mit den automatischen kombinieren; ✕ am Abschnitt entfernt ihn, nicht gewählte Zeiten sind in der Zeitleiste grau. Ist eine Kreuz sehr lang, auf <b>Schläge</b> umschalten: dann wählst du einzelne Schläge zwischen zwei Wenden/Halsen.</li>
       </ul>
 
+      <h2 id="h-cut">Schneiden (Tagesdatei in Rennen aufteilen)</h2>
+      <ul>
+        <li>Auf der Session-Karte <b>✂ Schneiden</b> tippen. Geht mit jeder Herkunft: Vakaros (VKX/CSV) und Garmin.</li>
+        <li><b>Mitschneiden:</b> Zeitgleiche Boote und Garmin-Uhren (z. B. 2 × Vakaros, 4 × Garmin) werden an denselben Zeiten mitgeschnitten – abwählbar. Puls-Dateien, die an einem Boot hängen, gehen automatisch mit.</li>
+        <li><b>Abschnitte</b>: <b>🏁 Aus Startschüssen</b> (5 min vor dem Schuss bis 1 min nach Rennende), <b>⏸ An Pausen trennen</b> (Pausen ab 3 min) oder selbst: Bereich auf der Zeitleiste aufziehen und <b>＋ Abschnitt</b>.</li>
+        <li>Jeden Abschnitt <b>benennen</b> (wird der Name der neuen Session) und Anfang/Ende genau einstellen: Uhrzeit mit Sekunden eintippen oder Cursor setzen (Zeitleiste / Track antippen) und <b>⟦ Cursor</b> bzw. <b>Cursor ⟧</b>. 🔍 zeigt den Abschnitt groß.</li>
+        <li><b>✂ … neue Sessions anlegen</b>: je Abschnitt und Boot eine neue Session, mit Videos, Puls und Starts aus dem Zeitraum. „Originale behalten“ ist voreingestellt; die Originaldatei wird nie verändert. Geschnittene Sessions tragen „✂ Ausschnitt“ und lassen sich weiter schneiden.</li>
+      </ul>
       <h2 id="h-energie">Kalorien, Schweiß, Body Battery (Garmin)</h2>
       <ul>
         <li>Aus Garmin Connect (Webseite) → Aktivität → ⚙︎ → <b>„Datei exportieren“</b> laden (ZIP mit .fit). GPX enthält nur Position und Puls.</li>

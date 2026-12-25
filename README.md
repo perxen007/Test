@@ -122,6 +122,11 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
 - Polar nach Windstärke-Klassen, sobald Calypso-Daten vorliegen.
 - Später optional: mit Capacitor als native iPad/Mac-App verpacken (dafür ist ein Apple-Entwickler-Account nötig).
 
+## Schneiden
+- „✂ Schneiden“ auf der Session-Karte: Editor mit Zeitleiste und Karte; Abschnitte aus Startschüssen, an Pausen oder von Hand, je mit Name.
+- Zeitgleiche Sessions (Boote, Garmin-only) werden mitgeschnitten; je Abschnitt und Session ein neuer Datensatz mit `range: [ms, ms]`
+  (Originaldatei `raw` unverändert, `loadSession` beschneidet über `cropTrack` in `js/cut.js`). Videos als Verweis (`blobId`), Puls-Dateien und Starts im Zeitraum gehen mit.
+
 ## Kalorien & Co. (Garmin FIT)
 - FIT „session“: Kalorien (11), Ruhekalorien (196), Schweißverlust ml (178), Trainingseffekt aerob/anaerob (24/137, ÷10), Trainingsbelastung (168, ÷65536), Hauptnutzen (188);
   Nachricht 140 Feld 9: Erholungszeit (min, inoffiziell); record Feld 143: Body Battery (inoffiziell). TCX: Summe `<Calories>`.

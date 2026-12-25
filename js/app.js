@@ -10,6 +10,7 @@ import { videoMeta, hourFix, plausibleFixes, videoOverlap } from './video.js';
 import { speedTest } from './speedtest.js';
 import { findStarts, startStats, startFleet, parseClock } from './start.js';
 import { VideoClip, SyncClock } from './player.js';
+import { cropTrack, segmentsFromStarts, segmentsFromPauses } from './cut.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -71,7 +72,8 @@ async function loadSession(id) {
   if (!rec) throw new Error('Session nicht gefunden');
   const isFit = FITNESS_RE.test(rec.fileName) || rec.fileType === 'fit';
   const mainFit = isFit ? await parseFitnessFile(rec.fileName, rec.raw) : null;
-  const track = isFit ? fitnessToTrack(mainFit) : parseFile(rec.fileName, rec.raw);
+  const full = isFit ? fitnessToTrack(mainFit) : parseFile(rec.fileName, rec.raw);
+  const track = rec.range ? cropTrack(full, rec.range[0], rec.range[1]) : full; // geschnittene Session: nur ihr Zeitbereich
   // Puls-Quellen (Uhr/Brustgurt) parsen
   const sources = [];
   for (const e of rec.extras || []) {
@@ -479,11 +481,12 @@ async function applySettings(patch) {
 // ---------------- Ansichten ----------------
 function updateTabs() { $$('.tabs button[data-needs="session"]').forEach((b) => (b.disabled = !state.cur)); }
 function setView(v, fresh = false) {
-  if (!state.cur && ['map', 'maneuvers', 'polar', 'fitness', 'video', 'start'].includes(v)) v = state.simple ? 'home' : 'sessions';
+  if (!state.cur && ['map', 'maneuvers', 'polar', 'fitness', 'video', 'start', 'cut'].includes(v)) v = state.simple ? 'home' : 'sessions';
   if (v === 'home' && !state.simple) v = state.cur ? 'map' : 'sessions';
   if (v !== 'video') pauseVideo();
   if (v !== 'compare') subMapsPause();
   if (v !== 'start') startCleanup();
+  if (v !== 'cut') cutCleanup();
   state.view = v; document.body.dataset.view = v;
   $$('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + v));
@@ -496,6 +499,7 @@ function setView(v, fresh = false) {
   if (v === 'video') renderVideo();
   if (v === 'home') renderHome();
   if (v === 'start') renderStart();
+  if (v === 'cut') renderCut();
 }
 // Modus umschalten (Einfach ↔ Experte)
 function applyMode() {
@@ -696,6 +700,166 @@ async function addManualStart() {
   c.rec.starts = rec.starts; state.cache.delete(c.rec.id); toast(`Start ${fmt.time(t)} gesetzt`); startPickClose(); renderStart();
 }
 
+// ---------- Schneiden: eine Session (und zeitgleiche Boote / Personen) in mehrere aufteilen ----------
+const cut = { forId: null, segs: [], act: 0, t: null, sel: null, tl: null, map: null, boats: [], skip: new Set() };
+const SEG_COLORS = ['#f97316', '#22c55e', '#a855f7', '#eab308', '#06b6d4', '#ef4444', '#84cc16', '#ec4899'];
+const segCol = (k) => SEG_COLORS[k % SEG_COLORS.length];
+function cutCleanup() { if (cut.tl) { charts.destroy(cut.tl); cut.tl = null; } if (cut.map) { cut.map.map.remove(); cut.map = null; } }
+const cutBoats = () => [state.cur, ...cut.boats.filter((x) => !cut.skip.has(x.rec.id))];
+async function renderCut() {
+  const c = state.cur; if (!c) return;
+  cutCleanup();
+  if (cut.forId !== c.rec.id) Object.assign(cut, { forId: c.rec.id, segs: [], act: 0, t: null, sel: null, skip: new Set() });
+  const A = c.A, S = A.summary;
+  $('#cut-sub').textContent = `${c.rec.name} · ${fmt.date(S.start)} ${fmt.time(S.start).slice(0, 5)}–${fmt.time(S.end).slice(0, 5)}${c.rec.range ? ' · schon ein Ausschnitt' : ''}`;
+  cut.boats = [];
+  for (const id of overlapping(c).filter((id) => id !== c.rec.id).slice(0, MAX_BOATS - 1)) { try { cut.boats.push(await cachedSession(id)); } catch (e) { console.warn(e); } }
+  if (state.view !== 'cut' || state.cur !== c) return;
+  const people = (x) => { const n = (x.rec.extras || []).length; return n ? ` · ❤️ ${n} ${n === 1 ? 'Person' : 'Personen'}` : ''; };
+  const kind = (x) => (x.rec.fileType === 'fit' ? 'Garmin' : 'Vakaros');
+  $('#cut-boats').innerHTML = `<b>Mitschneiden:</b>
+    <label class="cut-boat"><input type="checkbox" checked disabled> <i class="vm-dot" style="background:#ffffff"></i> ${esc(boatName(c.rec))} <span class="muted small">${kind(c)}${people(c)} · diese Session</span></label>
+    ${cut.boats.map((x, k) => `<label class="cut-boat"><input type="checkbox" data-cb="${esc(x.rec.id)}" ${cut.skip.has(x.rec.id) ? '' : 'checked'}> <i class="vm-dot" style="background:${BOAT_COLORS[(k + 1) % BOAT_COLORS.length]}"></i> ${esc(boatName(x.rec))} <span class="muted small">${kind(x)}${people(x)} · ${fmt.time(x.A.summary.start).slice(0, 5)}–${fmt.time(x.A.summary.end).slice(0, 5)}</span></label>`).join('')}
+    <p class="muted small">${cut.boats.length ? 'Zeitgleiche Boote und Uhren werden an denselben Zeiten mitgeschnitten. Puls-Dateien, die an einem Boot hängen, gehen automatisch mit.' : 'Keine zeitgleichen Boote geladen – es wird nur diese Session geschnitten. Puls-Dateien, die an ihr hängen, gehen automatisch mit.'}</p>`;
+  // Karte und Zeitleiste
+  cut.map = new MapView($('#cut-map'), { onPick: ({ index, A: B }) => cutCursor(B.track.t[index], 'map') });
+  cut.tl = charts.timeline($('#cut-tl'), A, { simple: true, showTwd: false,
+    onTap: (x) => cutCursor(x * 1000, 'tl'),
+    onCursor: (i) => cut.map?.setCursor(cutBoatsAt(A.track.t[i])),
+    onRange: (min, max) => { const whole = min <= A.track.t[0] / 1000 + 1 && max >= A.track.t[A.P.n - 1] / 1000 - 1; cut.sel = whole ? null : [min * 1000, max * 1000]; cutHint(); } });
+  cut.tl.hooks.draw.push((u) => {
+    const ctx = u.ctx, dpr = devicePixelRatio || 1, L0 = u.bbox.left, R0 = L0 + u.bbox.width; ctx.save();
+    cut.segs.forEach((s, k) => {
+      const L = Math.max(L0, u.valToPos(s.a / 1000, 'x', true)), R = Math.min(R0, u.valToPos(s.b / 1000, 'x', true)); if (R <= L) return;
+      ctx.fillStyle = segCol(k) + (k === cut.act ? '44' : '1f'); ctx.fillRect(L, u.bbox.top, R - L, u.bbox.height);
+      ctx.fillStyle = segCol(k); ctx.fillRect(L, u.bbox.top, R - L, 4 * dpr);
+      ctx.font = `${(k === cut.act ? 'bold ' : '') + 11 * dpr}px system-ui, sans-serif`; ctx.fillText(s.name, L + 4 * dpr, u.bbox.top + 16 * dpr, Math.max(10, R - L - 6 * dpr));
+    });
+    if (cut.t != null) { const x = u.valToPos(cut.t / 1000, 'x', true); if (x >= L0 && x <= R0) { ctx.strokeStyle = '#f97316'; ctx.lineWidth = 2 * dpr; ctx.setLineDash([5 * dpr, 4 * dpr]); ctx.beginPath(); ctx.moveTo(x, u.bbox.top); ctx.lineTo(x, u.bbox.top + u.bbox.height); ctx.stroke(); } }
+    ctx.restore();
+  });
+  $('#cut-starts').disabled = !findStarts(c.track, c.rec.starts || []).length;
+  cutMap(true); cutList(); cutHint();
+  if (cut.t != null) cutCursor(cut.t, 'init');
+}
+function cutBoatsAt(T) {
+  return cutBoats().map((x, k) => { const t = x.A.track.t; if (T < t[0] || T > t[t.length - 1]) return null; const i = idxAt(x.A, T); return { lat: x.A.track.lat[i], lon: x.A.track.lon[i], hdg: x.A.P.hdg[i], color: k ? BOAT_COLORS[k % BOAT_COLORS.length] : '#ffffff' }; }).filter(Boolean);
+}
+function cutMap(fit) {
+  const c = state.cur, m = cut.map; if (!c || !m) return;
+  const s = cut.segs[cut.act], all = cutBoats(), T = all.map((x) => ({ A: x.A, colorKey: 'none', widthKey: 'none', fixedColor: '#94a3b8', baseWidth: 1.5, alpha: s ? 0.5 : 1 }));
+  if (s) all.forEach((x, k) => { const i0 = idxAt(x.A, s.a), i1 = idxAt(x.A, s.b); if (i1 > i0) T.push({ A: x.A, colorKey: k ? 'none' : 'speed', widthKey: 'none', fixedColor: k ? BOAT_COLORS[k % BOAT_COLORS.length] : undefined, baseWidth: k ? 3 : 4, i0, i1 }); });
+  m.show(T, {});
+  if (fit) setTimeout(() => { if (!cut.map) return; cut.map.map.invalidateSize(); const A = c.A; s ? cut.map.fitRange(A, idxAt(A, s.a), idxAt(A, s.b)) : cut.map.fitRange(A, 0, A.P.n - 1); }, 80);
+}
+function cutCursor(t, from) {
+  const c = state.cur; if (!c || !Number.isFinite(t)) return;
+  const S = c.A.summary; cut.t = Math.max(S.start, Math.min(S.end, Math.round(t / 1000) * 1000));
+  cut.map?.setCursor(cutBoatsAt(cut.t));
+  cut.tl?.redraw(false);
+  const i = idxAt(c.A, cut.t);
+  $('#cut-cur').innerHTML = `Cursor: <b>${fmt.time(cut.t)}</b> · ${n1(c.A.P.sog[i])} kn`;
+}
+function cutHint() {
+  $('#cut-hint').textContent = cut.sel ? `Auswahl ${fmt.time(cut.sel[0])}–${fmt.time(cut.sel[1])}: „＋ Abschnitt“ übernimmt sie.` : 'Zeitleiste oder Track antippen = Cursor setzen · auf der Zeitleiste einen Bereich aufziehen = Auswahl (zoomt hinein)';
+}
+function cutList() {
+  const c = state.cur; if (!c) return;
+  $('#cut-list').innerHTML = cut.segs.length ? cut.segs.map((s, k) => `<div class="cut-seg ${k === cut.act ? 'active' : ''}" data-k="${k}">
+      <i class="cut-dot" style="background:${segCol(k)}"></i>
+      <input class="cut-name" data-name value="${esc(s.name)}" placeholder="Name der neuen Session" title="Name der neuen Session">
+      <span class="cut-times"><input class="cut-time" data-a value="${fmt.time(s.a)}" inputmode="numeric" title="Anfang (hh:mm:ss)"> – <input class="cut-time" data-b value="${fmt.time(s.b)}" inputmode="numeric" title="Ende (hh:mm:ss)">
+      <span class="muted small">${fmt.dur((s.b - s.a) / 1000)}</span></span>
+      <span class="cut-acts"><button class="btn sm" data-set="a" title="Anfang auf den Cursor setzen">⟦ Cursor</button><button class="btn sm" data-set="b" title="Ende auf den Cursor setzen">Cursor ⟧</button>
+      <button class="btn sm" data-zoom title="Zeitleiste und Karte auf diesen Abschnitt">🔍</button><button class="btn sm danger" data-del title="Abschnitt entfernen">🗑</button></span></div>`).join('')
+    : '<p class="muted">Noch keine Abschnitte. „🏁 Aus Startschüssen“ oder „⏸ An Pausen trennen“ schlägt welche vor – oder Bereich auf der Zeitleiste aufziehen und „＋ Abschnitt“.</p>';
+  const n = cut.segs.reduce((sum, s) => sum + cutBoats().filter((x) => overlap(x.A.summary.start, x.A.summary.end, s.a, s.b) >= 60000).length, 0); // nur wo Daten sind
+  $('#cut-go').disabled = !cut.segs.length;
+  $('#cut-go').textContent = cut.segs.length ? `✂ ${n} neue Session${n === 1 ? '' : 's'} anlegen` : '✂ Schneiden';
+}
+function cutRefresh(fit = false) { cut.segs.sort((x, y) => x.a - y.a); cut.act = Math.min(cut.act, Math.max(0, cut.segs.length - 1)); cutList(); cutMap(fit); cut.tl?.redraw(false); }
+function cutSetSegs(list) {
+  const base = state.cur.rec.name;
+  if (cut.segs.length && !confirm('Vorhandene Abschnitte ersetzen?')) return;
+  cut.segs = list.map((s) => ({ ...s, name: `${base} – ${s.name}` })); cut.act = 0;
+  if (!list.length) toast('Keine passenden Abschnitte gefunden');
+  cutRefresh(true);
+}
+async function doCut() {
+  const c = state.cur; if (!c || !cut.segs.length) return;
+  const bad = cut.segs.find((s) => s.b - s.a < 60000); if (bad) return toast(`„${bad.name}“ ist kürzer als 1 min`);
+  const keep = $('#cut-keep').checked, ids = cutBoats().map((x) => x.rec.id);
+  if (!confirm(`${cut.segs.length} Abschnitt${cut.segs.length === 1 ? '' : 'e'} × ${ids.length} Session${ids.length === 1 ? '' : 's'} schneiden?${keep ? ' Die Originale bleiben erhalten.' : '\n\nDie Originale werden danach gelöscht!'}`)) return;
+  busy(true, 'Schneide …'); await nextFrame();
+  let made = 0; const skipped = [];
+  const guns = findStarts(c.track, c.rec.starts || []).map((x) => x.t); // Startschüsse gelten für alle Boote im Rennen
+  const pre = `${c.rec.name} – `;
+  try {
+    for (const id of ids) {
+      const rec = await db.get(id); if (!rec) continue;
+      const isFit = FITNESS_RE.test(rec.fileName) || rec.fileType === 'fit';
+      const full = isFit ? fitnessToTrack(await parseFitnessFile(rec.fileName, rec.raw)) : parseFile(rec.fileName, rec.raw);
+      for (const s of cut.segs) {
+        const a = Math.max(s.a, rec.range?.[0] ?? -Infinity, full.t[0]), b = Math.min(s.b, rec.range?.[1] ?? Infinity, full.t[full.t.length - 1]);
+        let track = null; if (b - a >= 60000) { try { track = cropTrack(full, a, b); } catch { /* zu wenig Punkte */ } }
+        if (!track) { skipped.push(`${boatName(rec)} · ${s.name}`); continue; }
+        const A2 = analyze(track, rec.settings || {});
+        // Name: bei den mitgeschnittenen Sessions deren eigenen Namen statt des Namens dieser Session voranstellen
+        const name = id !== c.rec.id && s.name.startsWith(pre) ? `${rec.name} – ${s.name.slice(pre.length)}` : s.name;
+        await db.put({ ...rec, id: newId(), name, range: [a, b], cutFrom: rec.cutFrom || rec.id, created: Date.now(),
+          start: A2.summary.start, summary: summaryForStore(A2), thumb: thumbOf(track), points: track.t.length,
+          starts: [...new Set([...(rec.starts || []), ...(id !== c.rec.id ? guns : [])])].filter((t) => t >= a && t <= b).sort((x, y) => x - y),
+          videos: (rec.videos || []).filter((v) => v.duration && overlap(vTime(v, 0), vTime(v, v.duration), a, b) > 0).map((v) => ({ ...v, id: newId(), blobId: vKey(v), linkedFrom: rec.id })) });
+        made++; await nextFrame();
+      }
+    }
+    if (!keep) for (const id of ids) { const s = await db.get(id); await db.remove(id); for (const v of s?.videos || []) await dropVideoFile(vKey(v)); }
+  } finally { busy(false); }
+  if (!keep) { state.cur = null; $('#current-label').textContent = ''; updateTabs(); }
+  state.cache.clear(); cut.forId = null;
+  await refreshSessions();
+  toast(`✂ ${made} neue Session${made === 1 ? '' : 's'} angelegt${skipped.length ? ` · übersprungen (keine Daten in dem Zeitraum): ${skipped.join(', ')}` : ''}`, 7000);
+  setView('sessions', true);
+}
+function bindCut() {
+  $('#cut-back').onclick = () => setView(state.simple ? 'home' : 'sessions');
+  $('#cut-boats').onchange = (e) => { const id = e.target.dataset?.cb; if (!id) return; e.target.checked ? cut.skip.delete(id) : cut.skip.add(id); cutList(); cutMap(false); };
+  $('#cut-add').onclick = () => {
+    const c = state.cur; if (!c) return; const S = c.A.summary;
+    const [a, b] = cut.sel || (cut.t != null ? [cut.t, Math.min(S.end, cut.t + 600000)] : [S.start, S.end]);
+    cut.segs.push({ name: `${c.rec.name} – Teil ${cut.segs.length + 1}`, a: Math.round(a / 1000) * 1000, b: Math.round(b / 1000) * 1000 });
+    cut.segs.sort((x, y) => x.a - y.a); cut.act = cut.segs.findIndex((s) => s.a === Math.round(a / 1000) * 1000); cutRefresh(false);
+  };
+  $('#cut-starts').onclick = () => { const c = state.cur; if (c) cutSetSegs(segmentsFromStarts(findStarts(c.track, c.rec.starts || []), c.A.summary.start, c.A.summary.end)); };
+  $('#cut-pauses').onclick = () => { const c = state.cur; if (c) cutSetSegs(segmentsFromPauses(c.A)); };
+  $('#cut-zoomout').onclick = () => { cut.sel = null; charts.setTimelineRange(cut.tl, null, null); cutHint(); cutMap(true); };
+  $('#cut-go').onclick = safe(doCut);
+  const list = $('#cut-list');
+  list.onclick = (e) => {
+    const row = e.target.closest('.cut-seg'); if (!row) return; const k = +row.dataset.k, s = cut.segs[k], c = state.cur;
+    if (e.target.closest('[data-del]')) { cut.segs.splice(k, 1); return cutRefresh(false); }
+    if (e.target.closest('[data-set]')) {
+      if (cut.t == null) return toast('Erst den Cursor setzen: Zeitleiste oder Track antippen');
+      const w = e.target.closest('[data-set]').dataset.set; s[w] = cut.t;
+      if (s.b <= s.a) { toast('Ende muss nach dem Anfang liegen'); if (w === 'a') s.b = Math.min(c.A.summary.end, s.a + 60000); else s.a = Math.max(c.A.summary.start, s.b - 60000); }
+      cut.act = k; return cutRefresh(false);
+    }
+    if (e.target.closest('[data-zoom]')) { cut.act = k; charts.setTimelineRange(cut.tl, s.a / 1000 - 60, s.b / 1000 + 60); cutRefresh(true); return; }
+    if (e.target.closest('input')) { if (cut.act !== k) { cut.act = k; $$('.cut-seg').forEach((r) => r.classList.toggle('active', +r.dataset.k === k)); cutMap(false); cut.tl?.redraw(false); } return; }
+    if (cut.act !== k) { cut.act = k; cutRefresh(true); }
+  };
+  list.onchange = (e) => {
+    const row = e.target.closest('.cut-seg'); if (!row) return; const s = cut.segs[+row.dataset.k], c = state.cur;
+    if (e.target.matches('[data-name]')) { s.name = e.target.value.trim() || s.name; cut.tl?.redraw(false); return; }
+    const w = e.target.matches('[data-a]') ? 'a' : e.target.matches('[data-b]') ? 'b' : null; if (!w) return;
+    const t = parseClock(e.target.value, c.A.summary.start);
+    if (t == null) { toast('Uhrzeit mit Sekunden eintragen, z. B. 12:15:11'); return cutList(); }
+    s[w] = Math.max(c.A.summary.start, Math.min(c.A.summary.end, t));
+    if (s.b <= s.a) toast('Ende muss nach dem Anfang liegen');
+    cutRefresh(false);
+  };
+}
+
 // ---------- Sessions ----------
 function renderSessions() {
   const q = ($('#search').value || '').toLowerCase();
@@ -711,10 +875,11 @@ function renderSessions() {
         <div class="s-title">${esc(s.name)}</div>
         <div class="s-meta">${fmt.date(s.start)} · ${new Date(s.start).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} · ${esc(s.boat || '–')}${s.spot ? ' · ' + esc(s.spot) : ''} · ${esc(String(s.fileType || '').toUpperCase())}</div>
         <div class="s-stats"><span><b>${fmt.dur(S.duration || 0)}</b></span><span>${n1((S.distance || 0) / 1852, 1)} sm</span><span>Ø <b class="c-speed">${n1(S.avgSpeed, 1)}</b> kn</span><span>max ${n1(S.maxSpeed)} kn</span><span>VMG↑ <b class="c-vmg">${n1(S.vmgUp, 2)}</b></span><span><span class="c-tack">●</span> ${S.nTacks ?? '–'} <span class="c-gybe">●</span> ${S.nGybes ?? '–'}</span><span>Wind ${n1(S.twd, 0)}°${Number.isFinite(S.tws) ? ' / ' + n1(S.tws, 0) + ' kn' : ''}${S.hasWindSensor ? ' 🌬️' : ''}</span>${S.kcal ? `<span title="laut Uhr, anteilig für diese Session">🔥 ${S.kcal} kcal${S.sweatMl ? ` · 💧 ${n1(S.sweatMl / 1000, 1)} l` : ''}</span>` : ''}</div>
-        <div>${(S.issues || []).map((x) => `<span class="tag warn-tag" title="${esc(x.text)}">⚠️ ${esc(x.short)}</span>`).join('')}${(s.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}${(s.extras || []).map((e) => `<span class="tag hr-tag" title="${esc(e.device)}">❤️ ${esc(e.label)}${e.hasStrap ? ' · Gurt' : ''}</span>`).join('')}</div>
+        <div>${s.range ? `<span class="tag" title="Ausschnitt ${fmt.time(s.range[0]).slice(0, 5)}–${fmt.time(s.range[1]).slice(0, 5)} aus einer längeren Aufzeichnung">✂ Ausschnitt</span>` : ''}${(S.issues || []).map((x) => `<span class="tag warn-tag" title="${esc(x.text)}">⚠️ ${esc(x.short)}</span>`).join('')}${(s.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('')}${(s.extras || []).map((e) => `<span class="tag hr-tag" title="${esc(e.device)}">❤️ ${esc(e.label)}${e.hasStrap ? ' · Gurt' : ''}</span>`).join('')}</div>
         <div class="s-actions">
           <button class="btn sm" data-act="open">Öffnen</button>
           <button class="btn sm" data-act="edit">Bearbeiten</button>
+          <button class="btn sm" data-act="cut" title="In mehrere Sessions schneiden, z. B. einzelne Rennen aus einer Tagesdatei">✂ Schneiden</button>
           <button class="btn sm" data-act="hr" title="Garmin-Uhr / Brustgurt-Datei an diese Session hängen">❤️ Puls</button>
           <label class="btn sm"><input type="checkbox" data-act="cmp" ${state.compare.has(s.id) ? 'checked' : ''}> Vergleich</label>
           <button class="btn sm danger" data-act="del" title="Löschen">🗑</button>
@@ -726,6 +891,7 @@ function renderSessions() {
 async function sessionAction(id, act, target) {
   if (act === 'open') return openSession(id);
   if (act === 'hr') { state.attachTarget = id; return $('#hr-input').click(); }
+  if (act === 'cut') return openSession(id, 'cut');
   if (act === 'cmp') { target.checked ? state.compare.add(id) : state.compare.delete(id); saveCompare(); renderComparePick(); return; }
   if (act === 'del') {
     const s = state.sessions.find((x) => x.id === id);
@@ -2568,6 +2734,7 @@ function setVideoSync(on) {
 function bindVideo() {
   const el = vEl();
   $('#start-add-btn').onclick = safe(addManualStart);
+  bindCut();
   bindStartPick();
   bindVideoStore();
   $('#video-offall').onclick = safe(async () => { if (!vCur || !state.cur) return; state.sessions = await db.list(); await offerOffsetAll(vCur, state.cur.rec.id); });

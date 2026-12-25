@@ -109,3 +109,21 @@ test('Garmin: Zuordnung, Kalorien anteilig, je Wettfahrt', () => {
   assert.ok(Math.abs(energyShare(f, 0, 0, Infinity) - 1) < 1e-9);
   assert.equal(energyShare(f, 0, 0, 1), 0);
 });
+
+test('Schneiden: Ausschnitt, Vorschläge aus Starts und Pausen', async () => {
+  const { cropTrack, segmentsFromStarts, segmentsFromPauses } = await import('../js/cut.js');
+  const a = T0 + 300000, b = T0 + 900000, c = cropTrack(alpha, a, b);
+  assert.ok(c.t[0] >= a && c.t.at(-1) <= b && c.t.length > 1000);
+  for (const k of ['lat', 'lon', 'sog', 'hdg', 'heel']) assert.equal(c[k].length, c.t.length, k);
+  const C = analyze(c);
+  assert.ok(Math.abs(C.summary.duration - 600) < 2, `Dauer ${C.summary.duration}`);
+  assert.ok(C.summary.nTacks >= 6 && C.summary.nTacks <= 9, `Wenden im Ausschnitt ${C.summary.nTacks}`);
+  assert.throws(() => cropTrack(alpha, T0 - 7200000, T0 - 3600000));
+  const segs = segmentsFromStarts([{ t: T0 + 400000, end: T0 + 800000 }, { t: T0 + 1000000, end: T0 + 1700000 }], T0, T0 + 1800000);
+  assert.deepEqual(segs.map((s) => [s.name, (s.a - T0) / 1000, (s.b - T0) / 1000]), [['Rennen 1', 100, 860], ['Rennen 2', 860, 1760]]);
+  // Pause: alpha in zwei Teile mit 5 min Stillstand dazwischen
+  const sog = Float64Array.from(A.P.sog); for (let i = 0; i < A.P.n; i++) { const s = A.P.s[i]; if (s > 800 && s < 1100) sog[i] = 0.3; }
+  const parts = segmentsFromPauses({ P: { ...A.P, sog }, track: A.track });
+  assert.equal(parts.length, 2, JSON.stringify(parts.map((p) => [(p.a - T0) / 1000, (p.b - T0) / 1000])));
+  assert.ok((parts[0].b - T0) / 1000 < 850 && (parts[1].a - T0) / 1000 > 1050);
+});

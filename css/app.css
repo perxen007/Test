@@ -496,3 +496,21 @@ body[data-view="home"] .home-btn { display: none !important; }
 #start-pick-tl { height: 200px; }
 .start-pick-map { height: 260px; border-radius: 10px; }
 @media (max-width: 800px) { .start-pick-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Schneiden */
+.cut-boats { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin-bottom: 10px; }
+.cut-boats p { flex-basis: 100%; margin: 4px 0 0; }
+.cut-boat { display: inline-flex; gap: 6px; align-items: center; }
+.cut-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cut-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 10px; margin: 6px 0 12px; }
+#cut-tl { height: 240px; }
+.cut-map { height: 300px; border-radius: 10px; }
+.cut-seg { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px; border-radius: 8px; border: 1px solid transparent; }
+.cut-seg.active { border-color: var(--line); background: rgba(148, 163, 184, .08); }
+.cut-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.cut-seg input { background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; min-height: 34px; font-size: 15px; }
+.cut-name { flex: 1 1 220px; min-width: 160px; }
+.cut-time { width: 6.6em; font-variant-numeric: tabular-nums; }
+.cut-times, .cut-acts { display: inline-flex; gap: 4px; align-items: center; }
+.cut-foot { display: flex; gap: 12px; align-items: center; justify-content: flex-end; margin-top: 10px; }
+@media (max-width: 800px) { .cut-grid { grid-template-columns: minmax(0, 1fr); } }

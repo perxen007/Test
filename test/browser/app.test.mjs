@@ -103,6 +103,45 @@ test('Garmin-Uhr: automatisch zum Boot, Kalorien, Schweiß, Body Battery', { ski
   noErrors(errs); await ctx.close();
 });
 
+test('Schneiden: zwei Boote + Garmin-Uhr in zwei Rennen, benannt', { skip, timeout: 120000 }, async () => {
+  const { page, errs, ctx } = await openApp(browser, srv);
+  await importFiles(page, [file('alpha'), file('bravo')]);
+  await page.setInputFiles('#file-input', [file('watch')]); await page.waitForTimeout(3500); // Uhr gehört zu alpha
+  await page.click('[data-view=sessions]');
+  await page.click('.s-card:has-text("alpha") [data-act=cut]');
+  await page.waitForSelector('#cut-tl .u-over', { timeout: 20000 }); await page.waitForTimeout(800);
+  assert.match(await text(page, '#cut-boats'), /alpha.*❤️ 1 Person.*bravo/);
+  // Abschnitt 1: Bereich auf der Zeitleiste aufziehen
+  const box = await (await page.$('#cut-tl .u-over')).boundingBox();
+  await page.mouse.move(box.x + box.width * 0.1, box.y + 40); await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.4, box.y + 40, { steps: 8 }); await page.mouse.up(); await page.waitForTimeout(500);
+  await page.click('#cut-add'); await page.waitForTimeout(300);
+  await page.click('#cut-zoomout');
+  // Abschnitt 2: Cursor setzen, dann Zeiten mit Sekunden eintippen
+  await page.mouse.click(box.x + box.width * 0.6, box.y + 40); await page.waitForTimeout(300);
+  assert.match(await text(page, '#cut-cur'), /Cursor: \d\d:\d\d:\d\d/);
+  await page.click('#cut-add'); await page.waitForTimeout(300);
+  assert.equal(await page.$$eval('.cut-seg', (e) => e.length), 2);
+  await page.fill('.cut-seg[data-k="1"] [data-a]', '12:15:00'); await page.press('.cut-seg[data-k="1"] [data-a]', 'Tab');
+  await page.fill('.cut-seg[data-k="1"] [data-b]', '122500'); await page.press('.cut-seg[data-k="1"] [data-b]', 'Tab');
+  await page.fill('.cut-seg[data-k="0"] [data-name]', 'Rennen A'); await page.press('.cut-seg[data-k="0"] [data-name]', 'Tab');
+  await page.fill('.cut-seg[data-k="1"] [data-name]', 'Rennen B'); await page.press('.cut-seg[data-k="1"] [data-name]', 'Tab');
+  assert.match(await text(page, '.cut-seg[data-k="1"]'), /10 min/);
+  assert.match(await text(page, '#cut-go'), /4 neue Sessions/);
+  await page.click('#cut-go');
+  await page.waitForFunction(() => document.querySelectorAll('.s-card').length >= 6, null, { timeout: 30000 }); await page.waitForTimeout(500);
+  const cards = await page.$$eval('.s-card', (e) => e.map((x) => x.querySelector('.s-title').textContent + ' | ' + x.textContent.replace(/\s+/g, ' ')));
+  assert.equal(cards.filter((x) => /^Rennen B \|/.test(x)).length, 2, cards.join('\n'));
+  const b1 = cards.find((x) => /^Rennen B \|.*alpha/.test(x));
+  assert.match(b1, /✂ Ausschnitt/); assert.match(b1, /10 min/); assert.match(b1, /❤️/);
+  // geschnittene alpha-Session: Puls und anteilige Kalorien (600 kcal für 30 min → ca. 200 kcal für 10 min)
+  await page.click('.s-card:has-text("Rennen B"):has-text("alpha") [data-act=open]'); await page.waitForTimeout(2000);
+  await page.click('[data-view=fitness]'); await page.waitForTimeout(1200);
+  const kcal = +(await text(page, '.energy')).match(/Kalorien\s*(\d+)/)[1];
+  assert.ok(kcal > 150 && kcal < 260, `kcal ${kcal}`);
+  noErrors(errs); await ctx.close();
+});
+
 test('Video: laden, Manöververgleich, Videos unter den Karten, Speicher-Übersicht', { skip: skip || (data && !data.videos ? 'ffmpeg fehlt – keine Testvideos' : false), timeout: 180000 }, async () => {
   const { page, errs, ctx } = await openApp(browser, srv);
   await importFiles(page, [file('alpha'), file('bravo')]);
