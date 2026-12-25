@@ -1,0 +1,120 @@
+// Browser-Tests der Kombüse (ernaehrung/). Fremde Dienste (KI, Open Food Facts, Intervals.icu) werden nachgestellt.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { generate, file } from '../gen-data.mjs';
+import { playwright, server } from './helpers.mjs';
+
+const pw = await playwright(), skip = pw ? false : 'Playwright fehlt', SHOTS = process.env.SHOTS;
+let browser, srv, base;
+before(async () => { if (skip) return; generate({ videos: false }); srv = await server(); base = `http://127.0.0.1:${srv.address().port}/ernaehrung/`; browser = await pw.chromium.launch(); });
+after(async () => { await browser?.close(); srv?.close(); });
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+async function open({ width = 1200, height = 900, profile = true, sw = 'block', dark = false } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height }, timezoneId: 'Europe/Berlin', locale: 'de-DE', serviceWorkers: sw, colorScheme: dark ? 'dark' : 'light', deviceScaleFactor: SHOTS ? 2 : 1 }), page = await ctx.newPage(), errs = [], calls = [];
+  page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); }); page.on('dialog', (d) => d.accept());
+  await ctx.route(/^https:/, (r) => { const q = r.request(); if (q.method() !== 'OPTIONS') calls.push({ url: q.url(), headers: q.headers(), body: q.postData() }); const h = ctx.mock?.(q); return h ? r.fulfill({ status: h.status || 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(h.json) }) : r.abort(); });
+  await page.goto(base);
+  if (profile) { await page.click('[data-a=first]'); await page.fill('[name=birth]', `${new Date().getFullYear() - 16}-01-01`); await page.selectOption('[name=sex]', 'm'); await page.fill('[name=height]', '175'); await page.fill('[name=weight]', '62,5'); await page.click('[data-save]'); await page.waitForSelector('.tape'); }
+  return { ctx, page, errs, calls };
+}
+const tx = async (p, s) => (await p.textContent(s)).replace(/\s+/g, ' ');
+const nav = async (p, v) => { await p.click(`.nav a[href="#${v}"]:not(.brand)`); await p.waitForSelector(`.nav a[href="#${v}"][aria-current]`); };
+const addFood = async (p, q, g) => { await p.fill('#q', q); await p.click('#hits [data-i="0"]'); if (g) await p.locator('#items [data-g]').last().fill(String(g)); };
+
+test('Profil, Mahlzeit, Training, Bedarf steigt, bleibt nach Neuladen', { skip, timeout: 60000 }, async () => {
+  const { page, errs, ctx } = await open();
+  const need = async () => +(await tx(page, '.cols')).match(/Bedarf etwa ([\d.]+)/)[1].replace('.', ''), n0 = await need();
+  await page.click('.btn.pri[data-a=add]'); await addFood(page, 'Nudeln gekocht', 300); await addFood(page, 'Lachs', 150); await page.click('[data-save]');
+  await page.waitForSelector('.entry'); assert.match(await tx(page, '.big'), /7[56]0 kcal/);
+  await page.click('.cols [data-a=newwk]'); await page.fill('[name=title]', 'Starttraining'); await page.fill('[name=min]', '150'); await page.selectOption('[name=rpe]', '7'); await page.click('[data-save]');
+  await page.waitForSelector('.tape .w'); assert.ok(await need() > n0 + 400); assert.match(await tx(page, '.fuel'), /30–60 g Kohlenhydrate je Stunde/);
+  await page.click('[data-a=drink][data-n="250"]'); await page.waitForFunction(() => /0,25 l/.test(document.body.textContent));
+  await page.reload(); await page.waitForSelector('.entry'); assert.match(await tx(page, 'main'), /0,25 l.*/);
+  assert.deepEqual(errs, []); await ctx.close();
+});
+
+test('Foto: Anfrage ohne persönliche Daten, Ergebnis änderbar, Fehler verständlich', { skip, timeout: 60000 }, async () => {
+  const { page, errs, calls, ctx } = await open();
+  await page.click('.btn.pri[data-a=add]'); await page.setInputFiles('[data-photo] >> nth=1', { name: 'a.png', mimeType: 'image/png', buffer: PNG }); await page.click('[data-set]');
+  await page.fill('[name=key]', 'sk-ant-test'); await page.click('[data-save]');
+  const item = (name, search, grams, per) => ({ name, search, grams, grams_min: grams * 0.8, grams_max: grams * 1.2, per100: { kcal: 150, p: 5, c: 30, f: 1, fib: 2, ca: 8, fe: 0.6, mg: 20, vd: 0, ...per } });
+  let answer = { json: { stop_reason: 'end_turn', usage: { input_tokens: 2000, output_tokens: 1000 }, content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: JSON.stringify({ is_food: true, title: 'Nudeln <img src=x onerror=alert(1)>', items: [item('Spaghetti', 'Nudeln gekocht', 250), item('Fantasiesoße', 'Fantasiesoße', 100, { kcal: 80 })], questions: ['Mit Öl?'] }) }] } };
+  ctx.mock = () => answer;
+  await page.click('.btn.pri[data-a=add]'); await page.setInputFiles('[data-photo] >> nth=1', { name: 'a.png', mimeType: 'image/png', buffer: PNG }); await page.fill('[name=ai]', 'mit Käse'); await page.click('[data-go]'); await page.waitForSelector('.it');
+  const b = JSON.parse(calls[0].body); assert.equal(b.model, 'claude-opus-5-6'); assert.equal(b.messages[0].content[0].source.media_type, 'image/jpeg'); assert.ok(!/62[.,]5|2010|birth/.test(calls[0].body.replace(/"data":"[^"]+"/, ''))); assert.equal(calls[0].headers['x-api-key'], 'sk-ant-test');
+  assert.match(await tx(page, '#items'), /Spaghetti.*geschätzt 200–300 g.*Werte: Nudeln, gekocht.*Fantasiesoße.*von der KI geschätzt/);
+  await page.click('[data-go]'); await page.waitForFunction(() => !document.querySelector('.busy')); assert.equal(await page.locator('.it').count(), 2, 'nochmal erkennen verdoppelt nichts');
+  answer = { status: 401, json: { error: { message: 'x' } } }; await page.click('[data-go]'); await page.waitForSelector('#ai-s .bad'); assert.match(await tx(page, '#ai-s'), /Schlüssel ist ungültig/);
+  answer = { json: { stop_reason: 'refusal', usage: {}, content: [] } }; await page.click('[data-go]'); await page.waitForFunction(() => /abgelehnt/.test(document.querySelector('#ai-s').textContent));
+  await page.click('[data-save]'); await page.waitForSelector('.entry img'); await nav(page, 'mehr'); assert.match(await tx(page, 'main'), /etwa 0,06 \$/);
+  assert.deepEqual(errs.filter((e) => !/401/.test(e)), []); await ctx.close();
+});
+
+test('Barcode: Produkt wird gefunden und gemerkt, unbekanntes lässt sich anlegen', { skip, timeout: 60000 }, async () => {
+  const { page, ctx, calls } = await open();
+  ctx.mock = (q) => (q.url().includes('4006381333931') ? { json: { product: { product_name: 'Riegel', brands: 'Test', serving_quantity: 40, nutriments: { 'energy-kcal_100g': 400, proteins_100g: 10, carbohydrates_100g: 60, fat_100g: 12 } } } } : { status: 404, json: {} });
+  await page.click('.btn.pri[data-a=add]'); await page.click('[data-w=code]'); await page.fill('[name=ean]', '4006381333931'); await page.click('[data-ean]'); await page.waitForSelector('.it'); assert.match(await tx(page, '#items'), /Riegel \(Test\).*160 kcal/);
+  await page.click('[data-w=code]'); await page.fill('[name=ean]', '4006381333931'); await page.click('[data-ean]'); await page.waitForFunction(() => document.querySelectorAll('.it').length === 2); assert.equal(calls.length, 1, 'zweites Mal aus dem eigenen Speicher');
+  await page.click('[data-w=code]'); await page.fill('[name=ean]', '96385074'); await page.click('[data-ean]'); await page.fill('[name=o_name]', 'Neu'); await page.fill('[name=o_kcal]', '100'); await page.click('#way [data-ok]'); await page.waitForFunction(() => document.querySelectorAll('.it').length === 3);
+  await ctx.close();
+});
+
+test('Vakaros-Session und Garmin-Datei übernehmen', { skip, timeout: 90000 }, async () => {
+  const { page, errs, ctx } = await open();
+  await page.goto(base + '#training'); await page.click('[data-a=import]'); await page.waitForFunction(() => /keine Sessions/.test(document.querySelector('#vak').textContent));
+  assert.ok(!(await page.evaluate(async () => (await indexedDB.databases()).map((d) => d.name))).includes('vakaros-analyse'), 'keine leere Datenbank angelegt'); await page.click('[data-x]');
+  await page.evaluate(() => new Promise((res) => { const r = indexedDB.open('vakaros-analyse', 2); r.onupgradeneeded = () => { r.result.createObjectStore('sessions', { keyPath: 'id' }).createIndex('start', 'start'); r.result.createObjectStore('videos', { keyPath: 'id' }); }; r.onsuccess = () => { const start = Date.now() - 3600000, t = r.result.transaction('sessions', 'readwrite'); t.objectStore('sessions').put({ id: 'a', name: 'Kieler Bucht', start, raw: 'x', summary: { start, duration: 5400, kcal: 650, sweatMl: 900 } }); t.oncomplete = () => { r.result.close(); res(); }; }; }));
+  await page.click('[data-a=import]'); await page.check('[data-v="0"]'); await page.click('[data-tv]'); await page.waitForFunction(() => /Kieler Bucht/.test(document.querySelector('main').textContent)); assert.match(await tx(page, 'main'), /Kieler Bucht.*1:30 h.*erledigt/);
+  await page.click('[data-a=import]'); await page.setInputFiles('[data-fit]', file('watch')); await page.waitForFunction(() => /1 übernommen/.test(document.querySelector('#toast').textContent));
+  assert.deepEqual(errs, []); await ctx.close();
+});
+
+test('Intervals.icu: holen, Werte ergänzen, Plan senden', { skip, timeout: 60000 }, async () => {
+  const { page, errs, calls, ctx } = await open(); const d = await page.evaluate(() => { const x = new Date(); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; });
+  await nav(page, 'mehr'); await page.click('[data-a=icu]'); await page.fill('[name=key]', 'geheim'); await page.click('[data-save]');
+  ctx.mock = (q) => ({ json: q.url().includes('wellness') ? [{ id: d, restingHR: 48, sleepSecs: 28800, hrv: 80 }] : q.method() === 'POST' ? [] : [{ id: 'i1', start_date_local: d + 'T08:00:00', type: 'Run', name: 'Dauerlauf', moving_time: 3000, calories: 520 }] });
+  await nav(page, 'training'); await page.click('[data-a=import]'); await page.click('[data-get]'); await page.waitForFunction(() => /Dauerlauf/.test(document.querySelector('main').textContent)); await nav(page, 'heute'); assert.match(await tx(page, 'main'), /8 h Schlaf · Ruhepuls 48/);
+  await nav(page, 'training'); await page.click('.btn.pri[data-a=newwk]'); await page.click('[data-save]'); await page.waitForFunction(() => !document.querySelector('dialog').open); await page.click('[data-a=import]'); await page.click('[data-push]'); await page.waitForFunction(() => /1 Einheiten gesendet/.test(document.querySelector('#toast').textContent));
+  assert.equal(JSON.parse(calls.at(-1).body)[0].category, 'WORKOUT'); assert.deepEqual(errs, []); await ctx.close();
+});
+
+test('Saison, Rezept, Schweißtest, Blutwert, Backup ohne Schlüssel, zurückladen', { skip, timeout: 90000 }, async () => {
+  const { page, errs, ctx } = await open();
+  await nav(page, 'training'); await page.click('[data-a=ev]'); await page.fill('[name=name]', 'Landesmeisterschaft'); await page.fill('[name=date]', `${new Date().getFullYear() + 1}-07-10`); await page.click('[data-save]'); await page.click('[data-a=season]'); await page.waitForSelector('.season button'); assert.equal(await page.locator('.season button').count(), 4);
+  await page.click('[data-a=newwk] >> nth=0'); await page.selectOption('[name=rep]', '4'); await page.click('[data-save]'); await page.click('[data-a=copyweek]'); await page.click('[data-a=cal][data-v=month]'); await page.waitForSelector('.month');
+  await nav(page, 'mehr'); await page.click('[data-a=recipes]'); await page.click('[data-new]'); await addFood(page, 'Haferflocken', 80); await addFood(page, 'Banane', 100); await page.fill('[name=title]', 'Porridge'); await page.fill('[name=portions]', '1'); await page.click('[data-save]'); await page.waitForFunction(() => /1 gespeichert/.test(document.querySelector('main').textContent));
+  await page.click('[data-a=sweat]'); await page.fill('[name=before]', '62,5'); await page.fill('[name=after]', '61,7'); await page.click('[data-save]'); await page.waitForFunction(() => /0,87 l je Stunde/.test(document.querySelector('dialog').textContent)); await page.click('[data-x]');
+  await page.click('[data-a=ai]'); await page.fill('[name=key]', 'sk-ant-geheim'); await page.click('[data-save]');
+  await nav(page, 'heute'); await page.click('.btn.pri[data-a=add]'); await addFood(page, 'Porridge'); await page.click('[data-save]'); await page.waitForSelector('.entry'); await page.check('[data-c=complete]');
+  await nav(page, 'verlauf'); await page.click('[data-a=lab]'); await page.fill('[name=name]', 'Ferritin'); await page.fill('[name=value]', '22'); await page.fill('[name=lo]', '30'); await page.click('[data-save]'); await page.waitForFunction(() => /Ferritin.*unter/s.test(document.querySelector('main').textContent));
+  const [csv] = await Promise.all([page.waitForEvent('download'), page.click('[data-a=csv]')]); assert.match(readFileSync(await csv.path(), 'utf8'), /Porridge;180;/);
+  await nav(page, 'mehr'); const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-a=backup]')]); const bak = readFileSync(await dl.path(), 'utf8'); assert.ok(!bak.includes('geheim')); assert.deepEqual(errs, []); await ctx.close();
+  const two = await open({ profile: false }); await two.page.setInputFiles('[data-c=restore]', { name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(bak) }); await two.page.waitForSelector('.entry'); assert.match(await tx(two.page, 'main'), /Porridge/); assert.deepEqual(two.errs, []); await two.ctx.close();
+});
+
+test('Beide Apps offline auf derselben Adresse, keine löscht den Cache der anderen', { skip, timeout: 60000 }, async () => {
+  const ctx = await browser.newContext(), page = await ctx.newPage();
+  await page.goto(base); await page.evaluate(async () => { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; });
+  await page.goto(base + '../'); await page.evaluate(async () => { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; }); await page.waitForTimeout(1500);
+  const k = await page.evaluate(() => caches.keys()); assert.ok(k.some((x) => x.startsWith('va-')) && k.some((x) => x.startsWith('et-')), k.join());
+  await ctx.setOffline(true); await page.goto(base); await page.waitForSelector('[data-a=first]'); await page.goto(base + '../'); await page.waitForSelector('#file-input', { state: 'attached' }); await ctx.close();
+});
+
+test('Handy und iPad: nichts ragt seitlich heraus', { skip, timeout: 90000 }, async () => {
+  for (const [name, o] of [['handy', { width: 375, height: 812 }], ['handy-dunkel', { width: 375, height: 812, dark: true }], ['ipad', { width: 1180, height: 820 }]]) {
+    const { page, ctx, errs } = await open(o);
+    await page.evaluate(async () => { // drei Wochen Beispieldaten
+      const { putMany, uid } = await import('./js/store.js'), { addDays, iso } = await import('./js/calc.js'), { BASE } = await import('./js/foods.js'), t = iso(Date.now()), f = (q, g) => { const x = BASE.find((b) => b.name.startsWith(q)); return { name: x.name, g, n: x.n, fid: x.id, src: x.src }; }, m = [], w = [], b = [];
+      for (let i = -20; i <= 0; i++) { const date = addDays(t, i); m.push({ id: uid(), date, time: '07:15', title: '', items: [f('Haferflocken', 80), f('Kuhmilch 3,5', 250), f('Banane', 120)] }, { id: uid(), date, time: '12:40', title: 'Nudeln mit Bolognese', items: [f('Nudeln, gekocht', 320 + i * 4), f('Bolognesesoße', 180), f('Apfelschorle', 300)] }, { id: uid(), date, time: '18:50', title: '', items: [f('Vollkornbrot', 150), f('Gouda', 60), f('Hühnerei', 120), f('Tomaten', 120)] }); b.push({ id: date, date, complete: i > -8, sleep: 7.5 + (i % 3) * 0.5, hr: 52 + i % 4, drink: 750 }); if (i % 3) w.push({ id: uid(), date, time: '15:30', sport: i % 2 ? 'sail' : 'gym', title: i % 2 ? 'Bootstraining' : 'Kraft Rumpf', min: i % 2 ? 150 : 60, rpe: 6, ...(i ? { done: { min: i % 2 ? 150 : 60, rpe: 6 } } : {}) }); }
+      w.push({ id: uid(), date: t, time: '15:30', sport: 'sail', title: 'Starttraining', min: 150, rpe: 7 }); await putMany('meals', m); await putMany('workouts', w); await putMany('body', b); await putMany('events', [{ id: uid(), name: 'Kieler Woche', date: addDays(t, 63), days: 4, prio: 'A' }]);
+    });
+    await page.reload(); await page.waitForSelector('.entry');
+    for (const v of ['heute', 'training', 'verlauf', 'mehr']) { await nav(page, v); await page.waitForTimeout(200); if (v === 'training') await page.click('[data-a=season]').catch(() => {}); if (v === 'verlauf') await page.click('[data-a=rng][data-n="28"]');
+      const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth); assert.ok(over <= 0, `${name}/${v}: ${over}px`); if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-${v}.png`, fullPage: true }); }
+    await nav(page, 'heute'); await page.click('.btn.pri[data-a=add]'); await page.fill('#q', 'brot'); await page.click('#hits [data-i="0"]'); await page.fill('#q', 'käse'); assert.ok(await page.evaluate(() => document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth)); if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-essen.png` });
+    assert.deepEqual(errs, []); await ctx.close();
+  }
+});

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kombüse – Ernährung &amp; Training</title>
+<meta name="description" content="Ernährungstagebuch mit Fotoerkennung und Trainingsplaner für den Leistungssport.">
+<meta name="theme-color" content="#eef4f2">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.anthropic.com https://world.openfoodfacts.org https://intervals.icu; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Kombüse">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<nav class="nav" aria-label="Bereiche">
+  <a class="brand" href="#heute"><img src="icons/icon.svg" alt="" width="28" height="28"><span>Kombüse</span></a>
+  <a href="#heute"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg><span>Heute</span></a>
+  <a href="#training"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14" rx="2"/><path d="M4 10h16M8.5 3v4M15.5 3v4"/></svg><span>Training</span></a>
+  <a href="#verlauf"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M5 15l4-5 4 3 6-8"/></svg><span>Verlauf</span></a>
+  <a href="#mehr"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span>Mehr</span></a>
+</nav>
+<main id="main" tabindex="-1"><p class="muted pad">Lädt …</p></main>
+<dialog id="sheet"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="tip" hidden></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

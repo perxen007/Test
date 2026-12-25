@@ -98,6 +98,7 @@ Dann die Seite in Safari öffnen → Teilen → **„Zum Home-Bildschirm“**. D
 | `js/fitness.js`, `js/bio.js` | Garmin/Brustgurt-Import (FIT, ZIP, TCX, GPX) und Belastungs-Analyse |
 | `js/db.js` | Lokale Datenbank (IndexedDB) und Backup |
 | `sw.js`, `manifest.webmanifest` | Offline-Fähigkeit / installierbare App |
+| `ernaehrung/` | Eigene App „Kombüse“ für Ernährung und Training (siehe unten) |
 | `vendor/` | Leaflet 1.9.4, uPlot 1.6.30 (lokal, damit offline nutzbar) |
 
 Synthetische Garmin-FIT-Datei (Uhr + Brustgurt) zu einer Session erzeugen, z. B. zum Testen:
@@ -113,6 +114,26 @@ node test/run.mjs pfad/zur/datei.vkx
 ```
 
 Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository übernommen.
+
+## Kombüse – Ernährung & Training (`ernaehrung/`)
+
+Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt und offline nutzbar. Verlinkt unter „Sessions“.
+
+- **Heute:** Bedarf aus Grundumsatz, Alltag, Wachstum und Training, Makros als Zielbereich, Essen und Trinken rund ums Training.
+- **Essen eintragen:** Foto oder Text (Claude-API mit eigenem Schlüssel), Barcode, Suche, eigene Lebensmittel, Rezepte.
+- **Training:** Woche/Monat, geplant und erledigt, Belastung, Saisonphasen, Wettkämpfe. Übernahme aus Garmin-Dateien, Vakaros-Sessions
+  (nur im selben Browser) und Intervals.icu.
+- **Verlauf:** Energie, Belastung, Form, Schlaf, Nährstoffe, Blutwerte, CSV-Export.
+
+| Datei | Inhalt |
+|---|---|
+| `js/calc.js` | Alle Rechnungen (ohne DOM, in Node testbar) |
+| `js/foods.js`, `js/barcode.js`, `js/ai.js` | Lebensmittel und Tabellen-Import, EAN-Leser und Open Food Facts, KI-Erkennung |
+| `js/link.js` | Verknüpfung mit Vakaros, Garmin, Intervals.icu |
+| `js/store.js` | IndexedDB `ernaehrung-training`, Backup (ohne Schlüssel) |
+
+Grenzen: Die eingebauten Nährwerte und ein Teil der Mikronährstoff-Richtwerte sind nicht gegen die Originaltabellen geprüft. Die App ersetzt
+keine Beratung. Beide Service Worker löschen nur Caches mit eigenem Präfix (`va-`, `et-`).
 
 ## Offene Punkte / Ideen
 
@@ -180,6 +201,7 @@ npm run test:all
 - `npm run test:browser` – bedient die App in Chromium (ca. 1–2 min): alle Reiter in beiden Modi, Datenqualität, Vergleich mit
   Abschnittskarten, Start von Hand setzen, Garmin-Uhr, Video (Manöververgleich, Videos unter den Karten, Speicher-Übersicht).
   Jeder JavaScript-Fehler der App lässt den Test fehlschlagen. Videotests nur mit installiertem `ffmpeg` (`brew install ffmpeg`).
+- `test/ernaehrung.test.mjs` und `test/browser/ernaehrung.test.mjs` prüfen die Kombüse; KI, Open Food Facts und Intervals.icu sind nachgestellt.
 - Testdaten werden künstlich erzeugt (`test/gen-data.mjs` → `test/data/synth/`, nicht eingecheckt): zwei Boote, kaputter Kompass,
   GPS-Lücken, Garmin-Uhr mit Brustgurt, zwei Videos. Eigene Messdaten gehören nicht ins Repository.
 - `node test/run.mjs <datei>` gibt die Analyse einer echten Datei als Text aus; `node test/make-fit.mjs` baut FIT-Dateien.

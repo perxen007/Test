@@ -1,0 +1,68 @@
+// Verknüpfungen: Vakaros Analyse (gleicher Browser), Garmin-Dateien, Intervals.icu
+import { parseFitnessFile, zipEntries } from '../../js/fitness.js';
+import { iso, addDays, SPORTS } from './calc.js';
+
+const hhmm = (t) => new Date(t).toTimeString().slice(0, 5);
+
+// ---- Vakaros Analyse: Sessions der letzten Tage nur lesen. Gibt es die Datenbank nicht, wird auch keine angelegt. ----
+export function vakarosSessions(days = 60) {
+  return new Promise((res) => {
+    let fresh = false; const r = indexedDB.open('vakaros-analyse');
+    r.onupgradeneeded = () => { fresh = true; r.transaction.abort(); };
+    r.onerror = (e) => { e.preventDefault(); res(fresh ? [] : null); };
+    r.onsuccess = () => {
+      const db = r.result, out = []; db.onversionchange = () => db.close();
+      if (!db.objectStoreNames.contains('sessions')) { db.close(); return res([]); }
+      const t = db.transaction('sessions', 'readonly'), q = t.objectStore('sessions').index('start').openCursor(IDBKeyRange.lowerBound(Date.now() - days * 86400000), 'prev');
+      q.onsuccess = () => { const c = q.result; if (!c) return; const v = c.value, s = v.summary || {}; // Rohdaten werden sofort verworfen
+        out.push({ ext: 'v:' + v.id, name: v.name || 'Segel-Session', boat: v.boat || '', start: s.start ?? v.start, min: Math.round((s.duration || 0) / 60), kcal: s.kcal || null, sweatMl: s.sweatMl || null }); c.continue(); };
+      t.oncomplete = () => { db.close(); res(out); }; t.onerror = () => { db.close(); res(null); };
+    };
+  });
+}
+export const fromVakaros = (v) => ({ date: iso(v.start), time: hhmm(v.start), sport: 'sail', title: v.name, min: v.min, rpe: 5, ext: v.ext, done: { min: v.min, kcal: v.kcal, sweatMl: v.sweatMl, src: 'Vakaros Analyse' } });
+
+// ---- Garmin-Datei (.fit, .zip, .tcx, .gpx) ----
+const FIT_SPORT = { 1: 'run', 2: 'bike', 5: 'swim', 10: 'gym', 4: 'other', 7: 'ball', 8: 'ball', 15: 'row', 32: 'sail', 43: 'mob', 62: 'hiit' };
+export async function fromFitness(file) {
+  const buf = await file.arrayBuffer(), parts = /\.zip$/i.test(file.name) ? await Promise.all(zipEntries(buf).map(async (z) => [z.name, await z.read()])) : [[file.name, buf]];
+  const out = [];
+  for (const [name, b] of parts) {
+    const f = await parseFitnessFile(name, b), s = f.summary || {}, hr = f.hr.filter((x) => x > 0), min = Math.round((f.end - f.start) / 60000);
+    const sport = FIT_SPORT[f.sport] || 'other';
+    out.push({ date: iso(f.start), time: hhmm(f.start), sport, title: SPORTS[sport][0], min, rpe: 5, ext: 'f:' + Math.round(f.start / 60000), done: { min, kcal: s.kcal ? Math.round(s.kcal) : null, sweatMl: s.sweatMl ? Math.round(s.sweatMl) : null, hr: hr.length ? Math.round(hr.reduce((a, x) => a + x, 0) / hr.length) : null, src: f.device } });
+  }
+  return out;
+}
+
+// Neue Einheit einem Plan zuordnen: gleicher Tag, gleiche Sportart, noch offen; sonst eigener Eintrag. Schon übernommene werden erkannt
+// (gleiche Herkunft oder dieselbe Zeit aus einer zweiten Quelle, z. B. Garmin-Datei und Intervals.icu).
+export function assign(w, list) {
+  const m = (t) => { const [h, x] = (t || '0:0').split(':'); return h * 60 + +x; };
+  const same = list.find((x) => x.ext === w.ext || (x.done && x.date === w.date && x.time && x.ext && Math.abs(m(x.time) - m(w.time)) < 10 && x.ext[0] !== w.ext[0]));
+  if (same) return { dup: same };
+  const plan = list.find((x) => !x.done && x.date === w.date && x.sport === w.sport);
+  return { rec: plan ? { ...plan, ext: w.ext, time: w.time, done: { ...w.done, rpe: plan.rpe } } : { ...w, planned: false } };
+}
+
+// ---- Intervals.icu ----
+const ICU = 'https://intervals.icu/api/v1/athlete/0';
+async function icu(key, path, opt = {}) {
+  let r; try { r = await fetch(ICU + path, { ...opt, headers: { Authorization: 'Basic ' + btoa('API_KEY:' + key), ...(opt.body ? { 'Content-Type': 'application/json' } : {}) } }); }
+  catch { throw new Error('Intervals.icu ist nicht erreichbar (Internet prüfen; möglich ist auch, dass der Dienst Zugriffe aus dem Browser nicht zulässt)'); }
+  if (r.status === 401 || r.status === 403) throw new Error('Intervals.icu lehnt den Schlüssel ab'); if (!r.ok) throw new Error(`Intervals.icu meldet Fehler ${r.status}`);
+  return r.json();
+}
+const ICU_TYPE = { sail: 'Sail', run: 'Run', bike: 'Ride', row: 'Rowing', swim: 'Swim', gym: 'WeightTraining', hiit: 'HighIntensityIntervalTraining', ball: 'Soccer', mob: 'Yoga', other: 'Workout' };
+const icuSport = (t = '') => (/run/i.test(t) ? 'run' : /ride|cycl/i.test(t) ? 'bike' : /sail/i.test(t) ? 'sail' : /row/i.test(t) ? 'row' : /swim/i.test(t) ? 'swim' : /weight/i.test(t) ? 'gym' : /yoga|pilates/i.test(t) ? 'mob' : /interval/i.test(t) ? 'hiit' : /soccer|ball|tennis|hockey/i.test(t) ? 'ball' : 'other');
+export async function icuActivities(key, today, days = 28) {
+  const l = await icu(key, `/activities?oldest=${addDays(today, -days)}&newest=${today}T23:59:59`);
+  return l.filter((a) => a.start_date_local && a.moving_time).map((a) => { const min = Math.round((a.elapsed_time && a.type === 'Sail' ? a.elapsed_time : a.moving_time) / 60);
+    return { date: a.start_date_local.slice(0, 10), time: a.start_date_local.slice(11, 16), sport: icuSport(a.type), title: a.name || a.type, min, rpe: a.icu_rpe || 5, ext: 'i:' + a.id, done: { min, kcal: a.calories || null, rpe: a.icu_rpe || undefined, hr: a.average_heartrate ? Math.round(a.average_heartrate) : null, src: 'Intervals.icu' } }; });
+}
+export async function icuWellness(key, today, days = 28) {
+  const l = await icu(key, `/wellness?oldest=${addDays(today, -days)}&newest=${today}`);
+  return l.map((w) => ({ id: w.id, date: w.id, weight: w.weight ?? undefined, hr: w.restingHR ?? undefined, hrv: w.hrv ?? undefined, sleep: w.sleepSecs ? +(w.sleepSecs / 3600).toFixed(1) : undefined })).filter((w) => w.weight || w.hr || w.hrv || w.sleep);
+}
+export const icuEvent = (w) => ({ category: 'WORKOUT', external_id: 'et-' + w.id, start_date_local: `${w.date}T${w.time || '00:00'}:00`, type: ICU_TYPE[w.sport] || 'Workout', name: w.title || SPORTS[w.sport][0], description: w.note || '', moving_time: (w.min || 0) * 60 });
+export const icuPush = (key, list) => icu(key, '/events/bulk?upsert=true', { method: 'POST', body: JSON.stringify(list.map(icuEvent)) });

@@ -1,6 +1,6 @@
 // Service Worker: App offline verfügbar machen, Kartenkacheln beim Ansehen zwischenspeichern.
 // VERSION bei jeder Veröffentlichung hochzählen – die App wird immer vollständig aus dem Cache dieser Version geliefert.
-const VERSION = 'va-v47';
+const VERSION = 'va-v48';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/analysis.js', 'js/parsers.js', 'js/db.js', 'js/map.js', 'js/charts.js', 'js/fitness.js', 'js/bio.js', 'js/video.js', 'js/speedtest.js', 'js/start.js', 'js/player.js', 'js/cut.js',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css', 'vendor/uplot/uPlot.iife.min.js', 'vendor/uplot/uPlot.min.css',
   'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-180.png', 'icons/icon-192.png'];
@@ -14,10 +14,11 @@ self.addEventListener('install', (e) => {
     await c.put(u, res);
   }))));
 });
+// Nur eigene Caches (va-…) aufräumen: die Kombüse (ernaehrung/) liegt auf derselben Adresse und hat eigene (et-…)
 // Neue Version wartet, bis die App sie übernimmt (beim Start automatisch, sonst über den Hinweis „Neue Version“)
 self.addEventListener('message', (e) => { if (e.data === 'SKIP_WAITING') self.skipWaiting(); });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== TILES).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith('va-') && k !== VERSION && k !== TILES).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
