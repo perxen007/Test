@@ -1,10 +1,13 @@
-// Mahlzeit aus Foto oder Text erkennen: direkter Aufruf der Claude-API aus dem Browser mit dem eigenen Schlüssel des Nutzers.
+// Mahlzeit aus Foto oder Text erkennen: Aufruf der Claude-API oder von OpenRouter aus dem Browser mit dem eigenen Schlüssel des Nutzers.
 // Bewusst ohne SDK: Die App hat keinen Build-Schritt und keine Abhängigkeiten.
 export const MODELS = { // $ je Million Token [Eingabe, Ausgabe]
   'claude-opus-5-6': ['Genau (Opus)', 4, 20],
   'claude-sonnet-5-6': ['Mittel (Sonnet)', 2, 10],
   'claude-haiku-5-5': ['Sparsam (Haiku)', 0.1, 0.5],
 };
+// Modelle über OpenRouter (Name „anbieter/modell“); die Kosten meldet OpenRouter selbst
+export const OR_MODELS = { 'google/gemini-3-flash-preview': 'Gemini 3 Flash (empfohlen)', 'google/gemini-3.8-flash': 'Gemini 3.8 Flash (neuer)', 'google/gemini-3.1-flash-lite': 'Gemini 3.1 Flash Lite (sparsam)' };
+export const isOr = (model) => model.includes('/');
 const num = { type: 'number' }, str = { type: 'string' };
 const PER100 = ['kcal', 'p', 'c', 'f', 'fib', 'ca', 'fe', 'mg', 'vd'];
 const SCHEMA = {
@@ -43,10 +46,12 @@ export async function shrink(file, max = 1400, q = 0.85) {
 }
 
 const ERR = { 401: 'Der API-Schlüssel ist ungültig. Bitte unter „Mehr → KI-Erkennung“ prüfen.', 403: 'Der API-Schlüssel darf das nicht. Bitte im Anthropic-Konto prüfen.', 404: 'Dieses KI-Modell ist für den Schlüssel nicht verfügbar.', 413: 'Das Foto ist zu groß.', 429: 'Zu viele Anfragen – kurz warten und nochmal versuchen.', 529: 'Der KI-Dienst ist überlastet – gleich nochmal versuchen.' };
-export async function recognize({ key, model, image, text, signal }) {
+export async function recognize(o) { return isOr(o.model) ? viaOpenRouter(o) : viaClaude(o); }
+const ask = (image, text) => (text ? `${image ? 'Hinweis des Nutzers: ' : 'Gegessen wurde: '}${text}` : 'Was ist auf dem Foto?');
+async function viaClaude({ key, model, image, text, signal }) {
   const content = [];
   if (image) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image.split(',')[1] } });
-  content.push({ type: 'text', text: text ? `${image ? 'Hinweis des Nutzers: ' : 'Gegessen wurde: '}${text}` : 'Was ist auf dem Foto?' });
+  content.push({ type: 'text', text: ask(image, text) });
   let r;
   try {
     r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', signal,
@@ -59,6 +64,25 @@ export async function recognize({ key, model, image, text, signal }) {
   const fail = (m) => Object.assign(new Error(m), { cost });
   if (j.stop_reason !== 'end_turn') throw fail(j.stop_reason === 'refusal' ? 'Die KI hat dieses Bild abgelehnt.' : 'Die Antwort war unvollständig – bitte nochmal versuchen.');
   let d; try { d = JSON.parse(j.content.find((b) => b.type === 'text').text); } catch { throw fail('Die Antwort war nicht lesbar – bitte nochmal versuchen.'); }
+  return { ...clean(d), cost };
+}
+const OR_ERR = { 401: ERR[401], 402: 'Das Guthaben bei OpenRouter ist aufgebraucht.', 403: 'OpenRouter hat die Anfrage abgelehnt. Bitte Schlüssel und Einstellungen prüfen.', 404: 'Für dieses Modell gibt es bei OpenRouter gerade keinen Anbieter ohne Speicherung. Bitte unter „Mehr → KI-Erkennung“ ein anderes wählen.', 408: 'Das dauert zu lange – bitte nochmal versuchen.', 413: ERR[413], 429: ERR[429], 502: 'Der KI-Dienst ist gestört – gleich nochmal versuchen.', 503: 'Gerade ist kein passender KI-Anbieter erreichbar – später nochmal oder anderes Modell wählen.' };
+async function viaOpenRouter({ key, model, image, text, signal }) {
+  const content = [{ type: 'text', text: ask(image, text) }];
+  if (image) content.push({ type: 'image_url', image_url: { url: image } });
+  let r;
+  try {
+    r = await fetch('https://openrouter.ai/api/v1/chat/completions', { method: 'POST', signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
+      body: JSON.stringify({ model, max_tokens: 8000, messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content }],
+        response_format: { type: 'json_schema', json_schema: { name: 'mahlzeit', strict: true, schema: SCHEMA } },
+        provider: { require_parameters: true, data_collection: 'deny', zdr: true } }) }); // nur Anbieter, die nichts speichern
+  } catch (e) { if (e.name === 'AbortError') throw e; throw new Error('Keine Verbindung zu OpenRouter – Internet prüfen'); }
+  const j = await r.json().catch(() => null), c = j?.choices?.[0], er = j?.error || c?.error, cost = j?.usage?.cost || 0;
+  const fail = (m) => Object.assign(new Error(m), { cost });
+  if (!r.ok || er) { const s = r.ok ? +er.code : r.status; throw fail((s === 403 && er?.metadata?.limit_source ? 'Das Limit deines OpenRouter-Schlüssels ist aufgebraucht.' : OR_ERR[s]) || `OpenRouter meldet Fehler ${s || ''}: ${er?.message || ''}`); }
+  if (c?.finish_reason === 'content_filter' || c?.message?.refusal) throw fail('Die KI hat dieses Bild abgelehnt.');
+  if (c?.finish_reason !== 'stop') throw fail('Die Antwort war unvollständig – bitte nochmal versuchen.');
+  let d; try { d = JSON.parse(c.message.content); } catch { throw fail('Die Antwort war nicht lesbar – bitte nochmal versuchen.'); }
   return { ...clean(d), cost };
 }
 // Antwort prüfen: nur plausible Zahlen übernehmen

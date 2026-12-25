@@ -53,6 +53,22 @@ test('Foto: Anfrage ohne persönliche Daten, Ergebnis änderbar, Fehler verstän
   assert.deepEqual(errs.filter((e) => !/401/.test(e)), []); await ctx.close();
 });
 
+test('OpenRouter: umschalten, richtige Anfrage, Fehler, Claude-Schlüssel bleibt', { skip, timeout: 60000 }, async () => {
+  const { page, errs, calls, ctx } = await open(); await nav(page, 'mehr');
+  await page.click('[data-a=ai]'); await page.fill('[name=key]', 'sk-ant-eins'); await page.click('[data-save]');
+  await page.click('[data-a=ai]'); await page.selectOption('[name=dienst]', 'or'); await page.fill('[name=key]', 'sk-ant-falsch'); await page.click('[data-save]'); await page.waitForFunction(() => /sk-or-/.test(document.querySelector('#toast').textContent));
+  await page.fill('[name=key]', 'sk-or-v1-zwei'); await page.click('[data-save]'); await page.waitForFunction(() => /OpenRouter eingerichtet/.test(document.querySelector('main').textContent));
+  const d = { is_food: true, title: 'Reis', items: [{ name: 'Reis', search: 'Reis gekocht', grams: 200, grams_min: 150, grams_max: 250, per100: { kcal: 130, p: 3, c: 28, f: 0.3, fib: 0.5, ca: 5, fe: 0.3, mg: 10, vd: 0 } }], questions: [] };
+  let answer = { json: { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(d) } }], usage: { cost: 0.03 } } }; ctx.mock = () => answer;
+  await nav(page, 'heute'); await page.click('.btn.pri[data-a=add]'); await page.setInputFiles('[data-photo] >> nth=1', { name: 'a.png', mimeType: 'image/png', buffer: PNG }); await page.click('[data-go]'); await page.waitForSelector('.it');
+  const c = calls[0], b = JSON.parse(c.body); assert.equal(c.url, 'https://openrouter.ai/api/v1/chat/completions'); assert.equal(c.headers.authorization, 'Bearer sk-or-v1-zwei'); assert.equal(b.model, 'google/gemini-3-flash-preview'); assert.equal(b.provider.zdr, true); assert.equal(b.response_format.json_schema.strict, true); assert.match(b.messages[1].content[1].image_url.url, /^data:image\/jpeg;base64,/);
+  answer = { status: 402, json: { error: { code: 402, message: 'x' } } }; await page.click('[data-go]'); await page.waitForFunction(() => /Guthaben/.test(document.querySelector('#ai-s').textContent));
+  answer = { status: 403, json: { error: { code: 403, message: 'x', metadata: { limit_source: 'openrouter_key_limit' } } } }; await page.click('[data-go]'); await page.waitForFunction(() => /Limit deines/.test(document.querySelector('#ai-s').textContent));
+  answer = { json: { error: { code: 503, message: 'x' } } }; await page.click('[data-go]'); await page.waitForFunction(() => /kein passender/.test(document.querySelector('#ai-s').textContent));
+  await page.click('[data-x]'); await nav(page, 'mehr'); assert.match(await tx(page, 'main'), /etwa 0,03 \$/); await page.click('[data-a=ai]'); await page.selectOption('[name=dienst]', 'ai'); assert.match(await page.getAttribute('[name=key]', 'placeholder'), /Gespeichert/); await page.click('[data-save]'); await page.waitForFunction(() => /Claude eingerichtet/.test(document.querySelector('main').textContent));
+  assert.deepEqual(errs.filter((e) => !/40[23]/.test(e)), []); await ctx.close();
+});
+
 test('Barcode: Produkt wird gefunden und gemerkt, unbekanntes lässt sich anlegen', { skip, timeout: 60000 }, async () => {
   const { page, ctx, calls } = await open();
   ctx.mock = (q) => (q.url().includes('4006381333931') ? { json: { product: { product_name: 'Riegel', brands: 'Test', serving_quantity: 40, nutriments: { 'energy-kcal_100g': 400, proteins_100g: 10, carbohydrates_100g: 60, fat_100g: 12 } } } } : { status: 404, json: {} });

@@ -2,7 +2,7 @@
 import * as C from './calc.js';
 import { BASE, search, matchAi, importTable, importXlsx } from './foods.js';
 import { S, all, kv, setKv, put, putMany, del, loadAll, onOtherTab, backup, restore, uid } from './store.js';
-import { MODELS, shrink, recognize } from './ai.js';
+import { MODELS, OR_MODELS, isOr, shrink, recognize } from './ai.js';
 import { checkEan, lookup, searchOff, scanCamera } from './barcode.js';
 import * as L from './link.js';
 import { chart, resetCharts, wireCharts } from './charts.js';
@@ -27,6 +27,7 @@ const fail = (e) => { console.warn(e); toast(e?.name === 'QuotaExceededError' ? 
 
 // ================= Daten =================
 const prof = () => kv('profile'), sets = () => kv('settings', {}), secrets = () => kv('secrets', {});
+const aiModel = () => sets().model || 'claude-opus-5-6', aiKey = () => secrets()[isOr(aiModel()) ? 'or' : 'ai'];
 const body = (d) => S.body.get(d) || { id: d, date: d };
 const onDay = (s, d) => all(s).filter((x) => x.date === d).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
 function person(d) { // Profil mit Alter und Gewicht zum Tag
@@ -199,14 +200,14 @@ function wayOwn(f) { ctl?.abort(); $('#way').innerHTML = `<div class="note"><h3>
 // Foto oder Text mit KI
 let ctl = null;
 function wayAi(img) {
-  ctl?.abort(); const w = $('#way'), key = secrets().ai;
-  if (!key) { w.innerHTML = `${img ? `<img class="shot" src="${img}" alt="Dein Foto">` : ''}<div class="note"><b>Die Foto- und Texterkennung ist noch nicht eingerichtet.</b> Sie braucht einen eigenen API-Schlüssel. Suche und Barcode gehen auch ohne. <button class="link" data-set>Jetzt einrichten</button></div>`; $('[data-set]', w).onclick = aiSheet; if (img) thumb(img); return; }
+  ctl?.abort(); const w = $('#way'), key = aiKey();
+  if (!key) { w.innerHTML = `${img ? `<img class="shot" src="${img}" alt="Dein Foto">` : ''}<div class="note"><b>Die Foto- und Texterkennung ist noch nicht eingerichtet.</b> Sie braucht einen eigenen API-Schlüssel. Suche und Barcode gehen auch ohne. <button class="link" data-set>Jetzt einrichten</button></div>`; $('[data-set]', w).onclick = () => aiSheet(); if (img) thumb(img); return; }
   w.innerHTML = `${img ? `<img class="shot" src="${img}" alt="Dein Foto">` : ''}${field(img ? 'Hinweis (optional)' : 'Was hast du gegessen?', `<textarea name="ai" rows="2" maxlength="600" placeholder="${img ? 'z. B. mit Öl gebraten, Teller 26 cm' : 'z. B. 250 g Nudeln mit Tomatensoße und ein Glas Milch'}"></textarea>`, img ? '' : 'Mit dem Mikrofon auf der Tastatur kannst du diktieren.')}<div id="ai-q"></div><button class="btn pri" data-go>Erkennen</button><div id="ai-s"></div>`;
   const go = $('[data-go]', w), s = $('#ai-s'); if (!img) $('[name=ai]', w).focus();
   let mine = []; // Einträge dieses Fotos; bei erneutem Erkennen ersetzt, von Hand Ergänztes bleibt
   go.onclick = async () => {
     const text = val('ai'); if (!img && !text) return toast('Bitte beschreiben, was du gegessen hast');
-    const model = sets().model || 'claude-opus-5-6', c = ctl = new AbortController(), t = setTimeout(() => c.abort('zeit'), 90000);
+    const model = aiModel(), c = ctl = new AbortController(), t = setTimeout(() => c.abort('zeit'), 90000);
     go.disabled = true; s.innerHTML = '<div class="busy">Schaut sich dein Essen an …</div>';
     try {
       const r = await recognize({ key, model, image: img, text, signal: c.signal }); await addCost(r.cost);
@@ -367,7 +368,7 @@ function vMore() {
   return `<div class="head"><div><h1>Mehr</h1></div></div><div class="cols"><div>
     <section class="card"><h2>Du</h2><div class="list">${item('profile', 'Profil', `${person(today()).age} Jahre, ${p.height ? de(p.height) + ' cm, ' : ''}${de(person(today()).weight, 1)} kg, ${C.SPORTS[p.sport]?.[0] || ''}`)}${item('sweat', 'Schweißtest', sw ? `Du verlierst etwa ${de(sw / 1000, 1)} l je Stunde` : 'Wiegen vor und nach dem Training zeigt, wie viel du trinken solltest')}</div>
       <label class="chk"><input type="checkbox" data-c="hideKcal"${s.hideKcal ? ' checked' : ''}> Ohne Kalorienzahlen anzeigen</label>${field('Darstellung', `<select data-c="theme">${[['', 'Wie das Gerät'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, t]) => `<option value="${k}"${(s.theme || '') === k ? ' selected' : ''}>${t}</option>`).join('')}</select>`)}</section>
-    <section class="card"><h2>Verbindungen</h2><div class="list">${item('ai', 'KI-Erkennung', secrets().ai ? `Eingerichtet · diesen Monat etwa ${de(cost, 2)} $ verbraucht` : 'Noch nicht eingerichtet, für Foto und Text nötig')}${item('icu', 'Intervals.icu / Garmin', secrets().icu ? 'Schlüssel eingetragen' : 'Noch nicht eingerichtet')}<a class="wk" href="../" style="color:inherit;text-decoration:none"><b>Vakaros Analyse öffnen</b><br><span class="muted small">Segel-Sessions auswerten</span></a></div></section>
+    <section class="card"><h2>Verbindungen</h2><div class="list">${item('ai', 'KI-Erkennung', aiKey() ? `${isOr(aiModel()) ? 'OpenRouter' : 'Claude'} eingerichtet · diesen Monat etwa ${de(cost, 2)} $ verbraucht` : 'Noch nicht eingerichtet, für Foto und Text nötig')}${item('icu', 'Intervals.icu / Garmin', secrets().icu ? 'Schlüssel eingetragen' : 'Noch nicht eingerichtet')}<a class="wk" href="../" style="color:inherit;text-decoration:none"><b>Vakaros Analyse öffnen</b><br><span class="muted small">Segel-Sessions auswerten</span></a></div></section>
   </div><div>
     <section class="card"><h2>Lebensmittel</h2><div class="list">${item('recipes', 'Rezepte', `${S.recipes.size} gespeichert`)}${item('foods', 'Eigene Lebensmittel', `${S.foods.size} gespeichert`)}${item('bls', 'Lebensmitteltabelle laden', bls ? `${de(bls.foods.length)} Lebensmittel aus ${esc(bls.name)}` : `Eingebaut sind ${BASE.length} Grundlebensmittel; mit der BLS-Tabelle werden es über 7000`)}</div></section>
     <section class="card"><h2>Daten</h2><p class="muted small">Alles liegt nur auf diesem Gerät. Bitte regelmäßig sichern.</p><div class="row" style="margin-top:10px"><button class="btn" data-a="backup">Backup sichern</button><label class="btn">Backup laden<input type="file" accept=".json,application/json" data-c="restore"></label></div></section>
@@ -385,14 +386,22 @@ function profileSheet(first) {
     close(); render(); navigator.storage?.persist?.().catch(() => {});
   }));
 }
-function aiSheet() {
-  const k = secrets().ai;
-  sheet('KI-Erkennung', `<p>Fotos und Texte wertet Claude von Anthropic aus. Das kostet je Foto wenige Cent und wird über dein eigenes Konto abgerechnet.</p>
-    <ol><li>Auf <b>platform.claude.com</b> ein Konto anlegen (ab 18, sonst ein Elternteil).</li><li>Guthaben aufladen, z. B. 5 $, automatisches Nachladen auslassen.</li><li>API-Schlüssel erstellen und hier einfügen.</li></ol>
-    ${field('API-Schlüssel', `<input name="key" type="password" autocomplete="off" placeholder="${k ? 'Gespeichert – zum Ändern neu einfügen' : 'sk-ant-…'}">`)}${field('Modell', sel('model', sets().model || 'claude-opus-5-6', Object.entries(MODELS).map(([a, b]) => [a, b[0]])), 'Sparsam kostet einen Bruchteil, erkennt aber eventuell schlechter.')}
-    <div class="note">Gesendet werden nur das verkleinerte Foto ohne Ortsdaten und dein Hinweis, nicht Name, Profil oder Tagebuch. Anthropic kann die Anfragen beim Modell „Genau“ 30 Tage speichern. Der Schlüssel liegt nur auf diesem Gerät und nicht im Backup. Wer das Gerät benutzt, kann ihn auslesen.</div>`, `<button class="btn pri" data-save>Speichern</button>${k ? '<button class="btn bad" data-del>Schlüssel löschen</button>' : ''}`, () => {
-    on('[data-save]', async () => { const v = val('key'); need1(v || k, 'Bitte den Schlüssel einfügen'); need1(!v || /^sk-ant-\S+$/.test(v), 'Der Schlüssel beginnt mit „sk-ant-“'); if (v) await setKv('secrets', { ...secrets(), ai: v }); await setKv('settings', { ...sets(), model: val('model') }); close(); render(); toast('Gespeichert'); });
-    on('[data-del]', async () => { const { ai, ...r } = secrets(); await setKv('secrets', r); close(); render(); });
+const DIENST = {
+  ai: { name: 'Claude (Anthropic)', prefix: 'sk-ant-', models: Object.fromEntries(Object.entries(MODELS).map(([k, v]) => [k, v[0]])),
+    steps: '<li>Auf <b>platform.claude.com</b> ein Konto anlegen (ab 18, sonst ein Elternteil).</li><li>Guthaben aufladen, z. B. 5 $, automatisches Nachladen auslassen.</li><li>API-Schlüssel erstellen und hier einfügen.</li>',
+    note: 'Anthropic kann die Anfragen beim Modell „Genau“ 30 Tage speichern.' },
+  or: { name: 'OpenRouter (Gemini)', prefix: 'sk-or-', models: OR_MODELS,
+    steps: '<li>Auf <b>openrouter.ai</b> ein Konto anlegen (ab 18, sonst ein Elternteil).</li><li>In den Einstellungen unter „Privacy“ für Google „ZDR only“ wählen.</li><li>Unter „Credits“ Guthaben aufladen, z. B. 5 $, automatisches Nachladen auslassen.</li><li>Unter „Keys“ einen Schlüssel erstellen, am besten mit Limit, und hier einfügen.</li>',
+    note: 'Die App lässt nur Anbieter zu, die Anfragen laut OpenRouter nicht dauerhaft speichern (Ausnahme: Verdacht auf Straftaten). Die Anfrage läuft über OpenRouter und den Anbieter des Modells.' },
+};
+function aiSheet(_, d = isOr(aiModel()) ? 'or' : 'ai') {
+  const D = DIENST[d], k = secrets()[d], cur = aiModel(), mine = isOr(cur) === (d === 'or');
+  sheet('KI-Erkennung', `${field('Dienst', sel('dienst', d, Object.entries(DIENST).map(([a, b]) => [a, b.name])))}<p>Das kostet je Foto höchstens wenige Cent und wird über dein eigenes Konto abgerechnet.</p><ol>${D.steps}</ol>
+    ${field('API-Schlüssel', `<input name="key" type="password" autocomplete="off" placeholder="${k ? 'Gespeichert – zum Ändern neu einfügen' : D.prefix + '…'}">`)}${field('Modell', sel('model', mine ? cur : '', Object.entries(D.models)), 'Sparsam kostet weniger, erkennt aber eventuell schlechter.')}
+    <div class="note">Gesendet werden nur das verkleinerte Foto ohne Ortsdaten und dein Hinweis, nicht Name, Profil oder Tagebuch. ${D.note} Der Schlüssel liegt nur auf diesem Gerät und nicht im Backup. Wer das Gerät benutzt, kann ihn auslesen.</div>`, `<button class="btn pri" data-save>Speichern</button>${k ? '<button class="btn bad" data-del>Schlüssel löschen</button>' : ''}`, () => {
+    dlg.querySelector('[name=dienst]').onchange = (e) => aiSheet(null, e.target.value);
+    on('[data-save]', async () => { const v = val('key'); need1(v || k, 'Bitte den Schlüssel einfügen'); need1(!v || (v.startsWith(D.prefix) && !/\s/.test(v)), `Der Schlüssel beginnt mit „${D.prefix}“`); if (v) await setKv('secrets', { ...secrets(), [d]: v }); await setKv('settings', { ...sets(), model: val('model') }); close(); render(); toast('Gespeichert'); });
+    on('[data-del]', async () => { const r = { ...secrets() }; delete r[d]; await setKv('secrets', r); close(); render(); });
   });
 }
 function icuSheet() {

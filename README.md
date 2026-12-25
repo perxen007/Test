@@ -120,7 +120,7 @@ Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository
 Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt und offline nutzbar. Verlinkt unter „Sessions“.
 
 - **Heute:** Bedarf aus Grundumsatz, Alltag, Wachstum und Training, Makros als Zielbereich, Essen und Trinken rund ums Training.
-- **Essen eintragen:** Foto oder Text (Claude-API mit eigenem Schlüssel), Barcode, Suche, eigene Lebensmittel, Rezepte.
+- **Essen eintragen:** Foto oder Text (Claude-API oder OpenRouter mit eigenem Schlüssel), Barcode, Suche, eigene Lebensmittel, Rezepte.
 - **Training:** Woche/Monat, geplant und erledigt, Belastung, Saisonphasen, Wettkämpfe. Übernahme aus Garmin-Dateien, Vakaros-Sessions
   (nur im selben Browser) und Intervals.icu.
 - **Verlauf:** Energie, Belastung, Form, Schlaf, Nährstoffe, Blutwerte, CSV-Export.
