@@ -10,7 +10,7 @@ import * as P from './plan.js';
 import * as K from './kitchen.js';
 import { racePlan, packList, FOODS, RACE } from './race.js';
 import { readYearPlan, guessMain } from './yearplan.js';
-import { ALLERGENS, DIETS, mealTarget, suggest, scaled, webQuery, WEB } from './recipes.js';
+import { ALLERGENS, DIETS, mealTarget, suggest, scaled, webQuery, WEB, allergyCheck } from './recipes.js';
 import { chart, resetCharts, wireCharts, formChart } from './charts.js';
 
 const $ = (s, r = document) => r.querySelector(s), main = $('#main'), dlg = $('#sheet');
@@ -53,7 +53,7 @@ const range = (n, end = today()) => Array.from({ length: n }, (_, i) => C.addDay
 const recipesF = () => all('recipes').map((r) => ({ ...C.recipeFood(r), own: true }));
 const foodList = () => [...all('foods').map((f) => ({ ...f, own: true })), ...recipesF(), ...(kv('bls')?.foods || []), ...BASE];
 let useCache = null; const uses = () => (useCache ??= all('meals').flatMap((m) => m.items).reduce((o, i) => { if (i.fid) o[i.fid] = (o[i.fid] || 0) + 1; return o; }, {}));
-const foodItem = (f, g) => ({ name: f.name, g: g ?? f.portion ?? 100, n: { ...f.n }, fid: f.id, src: f.src });
+const foodItem = (f, g) => ({ name: f.name, g: g ?? f.portion ?? 100, n: { ...f.n }, fid: f.id, src: f.src, ...(f.al ? { al: f.al, tr: f.tr, alk: f.alk, no: allergyCheck(f, prefs()) } : {}) });
 const hideK = () => !!sets().hideKcal;
 
 // ================= Dialog =================
@@ -91,13 +91,14 @@ function tape(d, ws, ms) {
   return `<div class="tape" role="group" aria-label="Tagesverlauf: Training oben, Mahlzeiten als Punkte, Essensfenster als Streifen">${h}</div>`;
 }
 const wkMeta = (w) => `${dur(C.minutes(w))} · ${C.INTENS[C.intensOf(C.rpeOf(w))].toLowerCase()}${w.done ? ' · ✓ erledigt' : ' · geplant'}`;
+const sweatNow = (sport) => C.sweatBasis(all('sweat').sort((a, b) => a.date.localeCompare(b.date)), all('workouts'), sport), sweatSrc = (s) => (s.src === 'test' ? 'nach deinen Schweißtests' : `geschätzt aus ${s.n} Trainings mit deiner Uhr`);
 function fuelHtml(w, p, d) {
   const next = all('workouts').filter((x) => x.id !== w.id && (x.date > d || (x.date === d && (x.time || '') > (w.time || '')))).sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')))[0];
   const nextInH = next ? C.daysBetween(d, next.date) * 24 + hOf(next.time) - hOf(w.time) - C.minutes(w) / 60 : Infinity;
-  const f = C.fuelPlan(w, p, { sweat: C.meanSweat(all('sweat').sort((a, b) => a.date.localeCompare(b.date))), nextInH });
+  const sw = sweatNow(w.sport), f = C.fuelPlan(w, p, { sweat: sw?.rate, nextInH });
   return `<dl class="fuel"><dt>Vorher</dt><dd>${f.before.c.join('–')} g Kohlenhydrate, ${f.before.text}</dd>
     <dt>Dabei</dt><dd>${f.during.perH[1] ? `${f.during.perH.join('–')} g Kohlenhydrate je Stunde (zusammen ${f.during.c.join('–')} g), ` : ''}${f.during.text}</dd>
-    <dt>Trinken</dt><dd>ca. ${f.drink.ml.map((x) => de(x / 1000, 1)).join('–')} l ${f.drink.own ? 'nach deinen Schweißtests' : 'als Startwert; mit einem Schweißtest wird es genauer'}. Nicht mehr trinken, als du ausschwitzt.</dd>
+    <dt>Trinken</dt><dd>ca. ${f.drink.ml.map((x) => de(x / 1000, 1)).join('–')} l ${sw ? sweatSrc(sw) : 'als Startwert; mit einem Schweißtest wird es genauer'}. Nicht mehr trinken, als du ausschwitzt.${w.done?.sweatMl ? ` Laut Uhr hast du etwa ${de(w.done.sweatMl / 1000, 1)} l geschwitzt. Was davon noch fehlt, trink in den nächsten Stunden nach und nach.` : ''}</dd>
     <dt>Danach</dt><dd>${f.after.c.join('–')} g Kohlenhydrate und ${f.after.p} g Protein, ${f.after.text}</dd></dl>`;
 }
 function eaNote() {
@@ -222,9 +223,15 @@ async function saveDraft() {
 }
 function drawItems() {
   const t = C.total(draft.items), el = $('#items'); if (!el) return;
-  el.innerHTML = draft.items.length ? `<h3 style="margin:14px 0 4px">${draft.recipe ? 'Zutaten' : 'Auf dem Teller'}</h3>${draft.items.map((i, k) => `<div class="it"><span>${esc(i.name)}</span><input inputmode="decimal" value="${esc(i.g)}" data-g="${k}" aria-label="Menge ${esc(i.name)} in Gramm"><button class="btn sq" data-rm="${k}" aria-label="${esc(i.name)} entfernen">✕</button><span class="small muted">g · <span data-k="${k}">${itemInfo(i)}</span>${i.min && i.max > i.min ? ` · geschätzt ${i.min}–${i.max} g` : ''} · ${esc(i.src)}</span></div>`).join('')}<p id="sum" style="padding:10px 0;border-top:1px solid var(--line)">${sumText(t)}</p>` : '';
+  el.innerHTML = draft.items.length ? `<h3 style="margin:14px 0 4px">${draft.recipe ? 'Zutaten' : 'Auf dem Teller'}</h3>${draft.items.map((i, k) => `<div class="it"><span>${esc(i.name)}</span><input inputmode="decimal" value="${esc(i.g)}" data-g="${k}" aria-label="Menge ${esc(i.name)} in Gramm"><button class="btn sq" data-rm="${k}" aria-label="${esc(i.name)} entfernen">✕</button><span class="small muted">g · <span data-k="${k}">${itemInfo(i)}</span>${i.min && i.max > i.min ? ` · geschätzt ${i.min}–${i.max} g` : ''} · ${esc(i.src)}</span>${alLine(i)}</div>`).join('')}<p id="sum" style="padding:10px 0;border-top:1px solid var(--line)">${sumText(t)}</p>` : '';
   el.querySelectorAll('[data-g]').forEach((x) => { x.oninput = () => { const i = draft.items[+x.dataset.g]; i.g = Math.max(0, Math.min(5000, +x.value.replace(',', '.') || 0)); delete i.min; delete i.max; el.querySelector(`[data-k="${x.dataset.g}"]`).textContent = itemInfo(i); $('#sum').innerHTML = sumText(C.total(draft.items)); }; });
   el.querySelectorAll('[data-rm]').forEach((x) => { x.onclick = () => { draft.items.splice(+x.dataset.rm, 1); drawItems(); }; });
+}
+// Allergene aus der Barcode-Datenbank. Angaben können fehlen oder falsch sein, deshalb nie „frei von“ behaupten.
+function alLine(i) {
+  if (!i.al) return ''; const p = prefs(), a = { ...allergyCheck(i, { allergy: p.allergy }) }, hit = [...new Set([...a.hit, ...(i.no?.hit || [])])], trace = [...new Set([...a.trace, ...(i.no?.trace || [])])].filter((x) => !hit.includes(x)), care = p.allergy.length || p.dislike;
+  if (hit.length) return `<span class="small al bad"><b>⚠️ Enthält ${esc(hit.join(', '))}</b></span>`; if (trace.length) return `<span class="small al"><b>⚠️ Kann Spuren enthalten: ${esc(trace.join(', '))}</b></span>`;
+  if (!a.known) return care ? '<span class="small al"><b>Keine Angaben zu Allergenen.</b> Schau auf die Packung.</span>' : ''; return `<span class="small muted al">${a.has.length ? `Enthält laut Datenbank: ${esc(a.has.join(', '))}` : 'Keine Allergene angegeben'}${care ? '. Trotzdem Packung prüfen.' : ''}</span>`;
 }
 const itemInfo = (i) => `${hideK() ? '' : de(i.n.kcal * i.g / 100) + ' kcal, '}${de((i.n.c || 0) * i.g / 100)} g KH, ${de((i.n.p || 0) * i.g / 100)} g Protein`;
 const sumText = (t) => `<b>${hideK() ? '' : de(r5(t.kcal)) + ' kcal · '}${de(t.c)} g Kohlenhydrate · ${de(t.p)} g Protein · ${de(t.f)} g Fett</b>`;
@@ -234,7 +241,7 @@ function drawHits(extra) {
   const el = $('#hits'); if (!el) return; const q = draft.q.trim();
   if (!q && !extra) { const u = uses(); hitList = foodList().filter((f) => u[f.id]).sort((a, b) => u[b.id] - u[a.id]).slice(0, 5); }
   else hitList = extra || search(foodList(), q, { uses: uses() });
-  el.innerHTML = (!q && hitList.length ? '<p class="muted small" style="padding-top:8px">Oft gegessen</p>' : '') + hitList.map((f, i) => `<button data-i="${i}"><span>${esc(f.name)}</span><span class="muted small">${hideK() ? '' : de(f.n.kcal) + ' kcal/100 g'}</span></button>`).join('')
+  el.innerHTML = (!q && hitList.length ? '<p class="muted small" style="padding-top:8px">Oft gegessen</p>' : '') + hitList.map((f, i) => `<button data-i="${i}"><span>${esc(f.name)}${f.al && allergyCheck(f, prefs()).hit.length ? `<br><span class="small">⚠️ enthält ${esc(allergyCheck(f, prefs()).hit.join(', '))}</span>` : ''}</span><span class="muted small">${hideK() ? '' : de(f.n.kcal) + ' kcal/100 g'}</span></button>`).join('')
     + (q ? `<div class="row" style="padding:8px 0">${hitList.length ? '' : '<span class="muted">Nichts gefunden.</span>'}${extra ? '' : '<button class="link" data-off>Markenprodukte online suchen</button>'}<button class="link" data-own>Selbst anlegen</button></div>` : '');
   el.querySelectorAll('[data-i]').forEach((b) => { b.onclick = () => addItem(hitList[+b.dataset.i]); });
   const off = $('[data-off]', el), own = $('[data-own]', el);
@@ -283,15 +290,20 @@ async function addCost(c) { const m = today().slice(0, 7), k = kv('cost', {}); a
 function wayCode() {
   ctl?.abort(); const c = ctl = new AbortController(), w = $('#way');
   w.innerHTML = `<div class="cam"><video playsinline muted></video></div><p class="muted small" id="cam-s">Halte den Strichcode in den Rahmen.</p><div class="row nowrap"><input name="ean" inputmode="numeric" placeholder="oder Nummer eintippen" aria-label="Barcode-Nummer" class="grow"><button class="btn" data-ean>Suchen</button></div>`;
+  const offer = (f) => { // bei einem Treffer erst nachfragen
+    const a = allergyCheck(f, prefs()); if (!a.hit.length) { w.innerHTML = ''; return addItem(f); }
+    w.innerHTML = `<div class="note bad" role="alert"><b>⚠️ ${esc(f.name)} enthält ${esc(a.hit.join(', '))}.</b><p>Das hast du bei deinen Allergien und Vorlieben eingetragen.</p><div class="row" style="margin-top:8px"><button class="btn" data-no>Nicht eintragen</button><button class="btn" data-yes>Trotzdem eintragen</button></div></div>`;
+    $('[data-no]', w).onclick = () => { w.innerHTML = ''; }; $('[data-yes]', w).onclick = () => { w.innerHTML = ''; addItem(f); };
+  };
   const find = async (code) => {
     if (!checkEan(code)) return toast('Diese Nummer ist kein gültiger Barcode');
-    c.abort(); const own = all('foods').find((f) => f.code === code); if (own) { w.innerHTML = ''; return addItem(own); }
+    c.abort(); const own = all('foods').find((f) => f.code === code); const old = own && !own.al && own.src === 'Open Food Facts'; if (own && !old) return offer(own); // ältere Produkte: Allergene einmal nachholen
     w.innerHTML = '<div class="busy">Sucht das Produkt …</div>';
     try {
       const f = await lookup(code); if (!w.isConnected) return;
-      if (!f) return wayOwn({ name: '', code });
-      await put('foods', f); w.innerHTML = ''; addItem(f);
-    } catch (e) { w.innerHTML = `<p class="note bad"><b>${esc(e.message)}</b></p>`; }
+      if (!f) return own ? offer(own) : wayOwn({ name: '', code });
+      const r = own ? { ...own, al: f.al, tr: f.tr, alk: f.alk, ing: f.ing } : f; await put('foods', r); offer(r);
+    } catch (e) { if (own && w.isConnected) { offer(own); if (prefs().allergy.length) toast('Allergene konnten nicht geprüft werden. Schau auf die Packung.'); return; } w.innerHTML = `<p class="note bad"><b>${esc(e.message)}</b></p>`; }
   };
   $('[data-ean]', w).onclick = () => find(val('ean'));
   if (!navigator.mediaDevices) { $('.cam', w).remove(); $('#cam-s').textContent = 'Hier ist keine Kamera verfügbar.'; return; }
@@ -547,10 +559,21 @@ function yearPick(r) {
   });
 }
 const skipDay = async (d) => { const p = plan(); if (p) await setKv('plan', { ...p, skip: { ...p.skip, [d]: 1 } }); };
+// Zeit in Pulszonen: locker / mittel / hart
+const HRP = [['easy', 'locker'], ['mid', 'mittel'], ['hard', 'hart']];
+const hrBar = (s) => `<div class="hrb" role="img" aria-label="${HRP.map(([k, t]) => `${t} ${Math.round(s[k] * 100)} Prozent`).join(', ')}">${HRP.map(([k]) => `<i class="${k}" style="width:${s[k] * 100}%"></i>`).join('')}</div><p class="small hrl">${HRP.map(([k, t]) => `<span><i class="${k}"></i>${t} <b>${Math.round(s[k] * 100)} %</b></span>`).join('')}</p>`;
+function hrBox(w) {
+  const d = w.done, s = C.hrSplit(d?.hrz); if (!s) return ''; const b = d.hrb || [];
+  return `<div class="note"><b>Pulszonen</b>${hrBar(s)}${C.hrTooHard(w) ? '<p><b>Geplant war locker.</b> Ein Teil war aber deutlich anstrengender. Lauf oder fahr beim nächsten Mal ruhig langsamer.</p>' : ''}<details><summary class="small">Genaue Zonen</summary><table><tbody>${d.hrz.map((x, i) => `<tr><td>Zone ${i + 1}${b[i] ? ` <span class="muted small">${i === d.hrz.length - 1 && b[i - 1] ? `ab ${b[i - 1] + 1}` : `bis ${b[i]}`}</span>` : ''}</td><td class="right">${dur(Math.round((x || 0) / 60))}</td></tr>`).join('')}</tbody></table></details><p class="muted small">${d.hrMax ? `Höchster Puls ${d.hrMax}. ` : ''}Die Zonen stellst du bei Intervals.icu ein.</p></div>`;
+}
+function hrCard(days) {
+  const l = all('workouts').filter((w) => w.date >= days[0] && w.date <= days.at(-1)), s = C.hrTotal(l), hard = l.filter(C.hrTooHard).length;
+  return `<section class="card" id="hrz"><h2>Pulszonen im Training</h2>${s ? `${hrBar(s)}<p class="muted small">Aus ${s.n} ${s.n === 1 ? 'Training' : 'Trainings'} mit Puls, zusammen ${dur(Math.round(s.sec / 60))}. Im Ausdauertraining ist meist der größte Teil locker. Beim Segeln und Krafttraining sagt der Puls weniger aus.</p>${hard ? `<p class="note">${hard === 1 ? 'Eine locker geplante Einheit war' : `${hard} locker geplante Einheiten waren`} zum Teil deutlich anstrengender. Locker trainieren hilft dir, dich zu erholen.</p>` : ''}` : `<p class="muted">${secrets().icu ? 'In diesem Zeitraum gibt es keine Trainings mit Pulszonen.' : 'Die Pulszonen kommen von Intervals.icu. Verbinden kannst du es unter „Mehr“.'}</p>`}</section>`;
+}
 function openWk(w, d) {
   const n = w || { date: d || st.date, sport: prof().sport || 'sail', min: 90, rpe: 5, time: '16:00', title: '' }, dn = n.done;
   const rpe = (name, v) => `<select name="${name}">${['', 'sehr leicht', 'leicht', 'locker', 'etwas anstrengend', 'mittel', 'anstrengend', 'hart', 'sehr hart', 'extrem', 'maximal'].map((t, i) => (i ? `<option value="${i}"${i === Math.round(v) ? ' selected' : ''}>${i} – ${t}</option>` : '')).join('')}</select>`;
-  sheet(w ? 'Einheit' : 'Neue Einheit', `${dn?.sail ? sailBox(dn.sail) : ''}<div class="g2">${field('Sportart', sel('sport', n.sport, Object.entries(C.SPORTS).map(([k, v]) => [k, v[0]])))}${field('Titel', inp('title', n.title, 'maxlength="80"'))}</div>
+  sheet(w ? 'Einheit' : 'Neue Einheit', `${dn?.sail ? sailBox(dn.sail) : ''}${w ? hrBox(w) : ''}<div class="g2">${field('Sportart', sel('sport', n.sport, Object.entries(C.SPORTS).map(([k, v]) => [k, v[0]])))}${field('Titel', inp('title', n.title, 'maxlength="80"'))}</div>
     <div class="g2">${field('Tag', inp('date', n.date, 'type="date"'))}${field('Beginn', inp('time', n.time, 'type="time"'))}</div>
     <div class="g2">${field('Geplante Dauer (min)', numI('min', n.min))}${field('Geplante Anstrengung', rpe('rpe', n.rpe))}</div>
     ${field('Inhalt', `<textarea name="note" rows="${n.note ? 7 : 3}" placeholder="z. B. 15 min einfahren, 3 Startübungen, 4 kurze Kreuzen">${esc(n.note)}</textarea>`)}
@@ -590,18 +613,18 @@ function openEv(e, type = 'race') {
 }
 async function takeIn(list, since = '') { // Trainings übernehmen; ältere als „since“ ergänzen nur schon vorhandene
   let added = 0, dup = 0;
-  for (const w of list) { const r = L.assign(w, all('workouts')); if (r.dup) { dup++; const d = r.dup.done; if (d && w.done.tl && d.tl !== w.done.tl) await put('workouts', { ...r.dup, done: { ...d, tl: w.done.tl } }); continue; } if (w.date < since) continue; await put('workouts', r.rec); added++; }
+  for (const w of list) { const r = L.assign(w, all('workouts')); if (r.dup) { dup++; const d = r.dup.done, neu = d && { ...d, ...(w.done.tl ? { tl: w.done.tl } : {}), ...(w.done.hrz ? { hrz: w.done.hrz, hrb: w.done.hrb } : {}), ...Object.fromEntries(['sweatMl', 'hrMax', 'hr'].filter((k) => d[k] == null && w.done[k] != null).map((k) => [k, w.done[k]])) }; if (d && JSON.stringify(neu) !== JSON.stringify(d)) await put('workouts', { ...r.dup, done: neu }); continue; } if (w.date < since) continue; await put('workouts', r.rec); added++; }
   return `${added} übernommen${dup ? `, ${dup} schon vorhanden` : ''}`;
 }
 // ---- Intervals.icu: holen (auf Knopfdruck beliebig weit zurück, sonst still beim Öffnen) ----
 const icuRange = () => sel('icudays', 365, [[28, 'Letzte 4 Wochen'], [90, 'Letzte 3 Monate'], [365, 'Letztes Jahr'], [1095, 'Letzte 3 Jahre']]);
 let icuBusy = false;
 async function icuSync(days, auto = false) { // einmalig ein Jahr zurück, um die Belastungswerte schon geholter Trainings zu ergänzen
-  const old = auto && !kv('icuTl'), since = old ? C.addDays(today(), -days) : ''; const wd = days; if (old) days = 365;
+  const old = auto && !(kv('icuTl') && kv('icuHr')), since = old ? C.addDays(today(), -days) : ''; const wd = days; if (old) days = 365;
   const key = secrets().icu, t = today(), skip = auto ? kv('icuSkip', []) : [], r = await L.icuActivities(key, t, days), w = await L.icuWellness(key, t, wd), list = r.list.filter((x) => !skip.includes(x.ext));
   const n0 = all('workouts').filter((x) => x.done).length, msg = await takeIn(list, since), full = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== ''));
   if (w.length) await putMany('body', w.map((x) => ({ ...full(x), ...full(body(x.id)), id: x.id, date: x.id }))); // selbst Eingetragenes geht vor
-  if (days >= 365) await setKv('icuTl', 1); await setKv('icuLast', Date.now()); return { msg, n: list.length, added: all('workouts').filter((x) => x.done).length - n0, hidden: r.hidden, last: list.map((x) => x.date).sort().at(-1) };
+  if (days >= 365) { await setKv('icuTl', 1); await setKv('icuHr', 1); } await setKv('icuLast', Date.now()); return { msg, n: list.length, added: all('workouts').filter((x) => x.done).length - n0, hidden: r.hidden, last: list.map((x) => x.date).sort().at(-1) };
 }
 async function icuFetch(b) {
   if (icuBusy) return toast('Holt gerade schon Daten'); const days = +val('icudays'), g = sheetGen, name = b.textContent; icuBusy = b.disabled = true; b.textContent = 'Holt Daten …'; let r;
@@ -789,7 +812,7 @@ function raceTimes() {
 }
 function vRace() {
   const l = races(), e = curRace(), t = today(); if (!e) return `<div class="head"><div><h1>Wettkampf</h1></div></div><section class="card"><p>Trag deinen nächsten Wettkampf ein. Dann siehst du hier Countdown, Wetter, einen Plan für Essen und Trinken und deine Packliste.</p><button class="btn pri" data-a="ev" data-t="race" style="margin-top:12px">＋ Wettkampf</button></section>`;
-  const n = C.daysBetween(t, e.date), s = raceSet(e), r = racePlan(person(e.date), { start: s.start, hours: s.hours, sweat: C.meanSweat(all('sweat').sort((a, b) => a.date.localeCompare(b.date))) }), pack = packOf(e), g = (x) => `${x.join('–')} g`, days = Array.from({ length: Math.max(1, e.days || 1) }, (_, i) => C.addDays(e.date, i)), wx = days.map((d) => [d, wxDay(d)]).filter(([, x]) => x), eve = C.addDays(e.date, -1);
+  const n = C.daysBetween(t, e.date), s = raceSet(e), sw = sweatNow(prof().sport), r = racePlan(person(e.date), { start: s.start, hours: s.hours, sweat: sw?.rate }), pack = packOf(e), g = (x) => `${x.join('–')} g`, days = Array.from({ length: Math.max(1, e.days || 1) }, (_, i) => C.addDays(e.date, i)), wx = days.map((d) => [d, wxDay(d)]).filter(([, x]) => x), eve = C.addDays(e.date, -1);
   const lit = (x) => x.map((v) => de(v / 1000, 1)).join('–') + ' l';
   return `<div class="head"><div><h1>Wettkampf</h1></div><div class="row">${l.length > 1 ? `<select data-c="race" aria-label="Wettkampf wählen" style="width:auto;max-width:260px">${l.slice(0, 20).map((x) => `<option value="${esc(x.id)}"${x === e ? ' selected' : ''}>${esc(evName(x))}, ${dShort(x.date)}</option>`).join('')}</select>` : ''}<button class="btn" data-a="ev" data-t="race">＋ Wettkampf</button></div></div>
   <div class="cols"><div>
@@ -799,7 +822,7 @@ function vRace() {
       <dl class="fuel rf"><dt>Tag davor<br><span class="muted small">${dShort(eve)}</span></dt><dd>Über den Tag verteilt ${g(r.eve.c)} Kohlenhydrate: Nudeln, Reis, Kartoffeln, Brot. Nichts Neues ausprobieren, genug trinken, früh schlafen.</dd>
         <dt>Frühstück<br><span class="muted small">gegen ${r.morning.at}</span></dt><dd>${g(r.morning.c)} Kohlenhydrate, wenig Fett und Ballaststoffe, zum Beispiel Porridge mit Banane oder Brötchen mit Honig. Dazu ${r.morning.ml.join('–')} ml trinken.</dd>
         <dt>Kurz vorher<br><span class="muted small">gegen ${r.snack.at}</span></dt><dd>Kleiner Snack, wenn du magst: Banane oder ein paar Reiswaffeln.</dd>
-        <dt>Zwischen den Rennen</dt><dd>${g(r.during.perH)} Kohlenhydrate je Stunde, zusammen ${g(r.during.c)}. Lieber oft kleine Mengen. Zu trinken etwa ${lit(r.during.ml)} einpacken${r.during.own ? ', nach deinen Schweißtests' : ', bei Hitze eher mehr'}. Nicht mehr trinken, als du ausschwitzt.<br><span class="muted small">${FOODS.map(([f, c]) => `${f} ≈ ${c} g`).join(' · ')}</span></dd>
+        <dt>Zwischen den Rennen</dt><dd>${g(r.during.perH)} Kohlenhydrate je Stunde, zusammen ${g(r.during.c)}. Lieber oft kleine Mengen. Zu trinken etwa ${lit(r.during.ml)} einpacken${sw ? `, ${sweatSrc(sw)}` : ', bei Hitze eher mehr'}. Nicht mehr trinken, als du ausschwitzt.<br><span class="muted small">${FOODS.map(([f, c]) => `${f} ≈ ${c} g`).join(' · ')}</span></dd>
         <dt>Danach<br><span class="muted small">gegen ${r.after.at}</span></dt><dd>In der ersten Stunde ${g(r.after.c)} Kohlenhydrate und ${r.after.p} g Protein, später normal warm essen.${days.length > 1 ? ' Das ist wichtig, weil es am nächsten Tag weitergeht.' : ''}</dd></dl>
       <p class="muted small">Startwerte zum Ausprobieren im Training. Iss nur, was du kennst und verträgst.</p></section>
   </div><div>
@@ -819,6 +842,7 @@ function vRecovery() {
   <div class="cols" style="margin-top:12px"><div>
     <section class="card"><h2>Morgen-Check</h2>${cnt.length ? `${n <= 28 ? `<div class="amp">${days.map((d) => { const l = lv(d); return `<span role="img" aria-label="${dShort(d)}: ${l ? TX[l] : 'kein Check'}" title="${dShort(d)}: ${l ? TX[l] : 'kein Check'}">${l ? SY[l] : '<i>·</i>'}<small>${+d.slice(8)}.</small></span>`; }).join('')}</div>` : ''}<p class="small" style="margin-top:8px">${Object.keys(SY).map((k) => `${SY[k]} ${TX[k]} ${cnt.filter((x) => x === k).length}×`).join(' · ')}</p>` : '<p class="muted">Erscheint, sobald du unter „Heute“ den kurzen Check machst.</p>'}</section>
     <section class="card"><h2>Müdigkeit und Muskelkater</h2>${chart({ title: 'Müdigkeit und Muskelkater, 1 bis 5', dates: days, series: [{ name: 'Müdigkeit', color: '--s3', type: 'line', join: true, v: B('tired') }, { name: 'Muskelkater', color: '--s2', type: 'line', join: true, v: B('sore') }] })}<p class="muted small">1 ist gut, 5 ist viel.</p></section>
+    ${hrCard(days)}
     <section class="card"><h2>Trainingsbelastung dazu</h2>${chart({ title: 'Belastung je Tag', dates: days, series: [{ name: 'Belastung', color: '--s1', type: 'bar', v: days.map(ld) }] })}</section>
   </div><div>
     <section class="card"><h2>Schlaf</h2>${chart({ title: 'Schlaf je Tag', dates: days, unit: 'h', dec: 1, series: [{ name: 'Schlaf', color: '--s3', type: 'bar', v: B('sleep') }] })}${B('sleep').some(Boolean) ? '' : '<p class="muted small">Die Stunden kommen von Intervals.icu oder du trägst sie mit „Heute eintragen“ ein.</p>'}</section>
@@ -864,10 +888,10 @@ function bestList(b) {
 
 // ================= Mehr =================
 function vMore() {
-  const p = prof(), s = sets(), cost = kv('cost', {})[today().slice(0, 7)] || 0, bls = kv('bls'), sw = C.meanSweat(all('sweat').sort((a, b) => a.date.localeCompare(b.date)));
+  const p = prof(), s = sets(), cost = kv('cost', {})[today().slice(0, 7)] || 0, bls = kv('bls'), sw = sweatNow(p.sport);
   const item = (a, t, d) => `<button class="wk" data-a="${a}"><b>${t}</b><br><span class="muted small">${d}</span></button>`;
   return `<div class="head"><div><h1>Mehr</h1></div></div><div class="cols"><div>
-    <section class="card"><h2>Du</h2><div class="list">${item('profile', 'Profil', `${person(today()).age} Jahre, ${p.height ? de(p.height) + ' cm, ' : ''}${de(person(today()).weight, 1)} kg, ${C.SPORTS[p.sport]?.[0] || ''}`)}${item('sweat', 'Schweißtest', sw ? `Du verlierst etwa ${de(sw / 1000, 1)} l je Stunde` : 'Wiegen vor und nach dem Training zeigt, wie viel du trinken solltest')}</div>
+    <section class="card"><h2>Du</h2><div class="list">${item('profile', 'Profil', `${person(today()).age} Jahre, ${p.height ? de(p.height) + ' cm, ' : ''}${de(person(today()).weight, 1)} kg, ${C.SPORTS[p.sport]?.[0] || ''}`)}${item('sweat', 'Schweißtest', sw ? `Du verlierst etwa ${de(sw.rate / 1000, 1)} l je Stunde, ${sweatSrc(sw)}` : 'Wiegen vor und nach dem Training zeigt, wie viel du trinken solltest')}</div>
       <label class="chk"><input type="checkbox" data-c="hideKcal"${s.hideKcal ? ' checked' : ''}> Ohne Kalorienzahlen anzeigen</label>${field('Darstellung', `<select data-c="theme">${[['', 'Wie das Gerät'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, t]) => `<option value="${k}"${(s.theme || '') === k ? ' selected' : ''}>${t}</option>`).join('')}</select>`)}</section>
     <section class="card"><h2>Verbindungen</h2><div class="list">${item('ai', 'KI-Erkennung', aiKey() ? `${isOr(aiModel()) ? 'OpenRouter' : 'Claude'} eingerichtet · diesen Monat etwa ${de(cost, 2)} $ verbraucht` : 'Noch nicht eingerichtet, für Foto und Text nötig')}${item('wxset', 'Wetter', kv('wxHome') ? `Vorhersage für ${esc(kv('wxHome').name)} im Wochenplan` : 'Noch kein Ort gewählt')}${item('icu', 'Intervals.icu / Garmin', secrets().icu ? `Verbunden${kv('icuLast') ? ` · zuletzt geholt ${new Date(kv('icuLast')).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ', noch nichts geholt'}` : 'Noch nicht eingerichtet')}<a class="wk" href="../" style="color:inherit;text-decoration:none"><b>Vakaros Analyse öffnen</b><br><span class="muted small">Segel-Sessions auswerten</span></a></div></section>
   </div><div>
@@ -914,7 +938,7 @@ function icuSheet() {
 }
 function sweatSheet() {
   const l = all('sweat').sort((a, b) => b.date.localeCompare(a.date));
-  sheet('Schweißtest', `<p>Vor und nach dem Training mit wenig, trockener Kleidung wiegen. Wer dabei zur Toilette geht, verfälscht den Test.</p><div class="g2">${field('Vorher (kg)', numI('before'))}${field('Nachher (kg)', numI('after'))}${field('Getrunken (ml)', numI('drank', 500))}${field('Dauer (min)', numI('min', 90))}${field('Temperatur (°C)', numI('temp'))}${field('Tag', inp('date', today(), 'type="date"'))}</div>
+  sheet('Schweißtest', `<p>Vor und nach dem Training mit wenig, trockener Kleidung wiegen. Wer dabei zur Toilette geht, verfälscht den Test.</p>${!l.length && sweatNow(prof().sport) ? `<p class="note">Bis zum ersten Test rechnet die App mit der Schätzung deiner Uhr: etwa ${de(sweatNow(prof().sport).rate / 1000, 1)} l je Stunde. Ein eigener Test ist genauer und geht dann vor.</p>` : ''}<div class="g2">${field('Vorher (kg)', numI('before'))}${field('Nachher (kg)', numI('after'))}${field('Getrunken (ml)', numI('drank', 500))}${field('Dauer (min)', numI('min', 90))}${field('Temperatur (°C)', numI('temp'))}${field('Tag', inp('date', today(), 'type="date"'))}</div>
     ${l.map((x) => `<div class="row nowrap" style="border-top:1px solid var(--line);padding:6px 0"><span class="grow">${dShort(x.date)}: ${de(x.perHour / 1000, 2)} l je Stunde${x.temp != null ? ` bei ${de(x.temp)} °C` : ''}</span><button class="btn sq" data-del="${esc(x.id)}" aria-label="Test löschen">✕</button></div>`).join('')}`, '<button class="btn pri" data-save>Speichern</button>', () => {
     on('[data-save]', async () => { const t = { before: nval('before'), after: nval('after'), drank: nval('drank') || 0, min: nval('min') }; need1(t.before > 15 && t.after > 15 && t.min >= 20 && val('date'), 'Bitte beide Gewichte und mindestens 20 Minuten eingeben'); const r = C.sweatRate(t); need1(r.perHour > 50 && r.perHour < 3500, 'Das Ergebnis ist nicht plausibel – bitte Werte prüfen'); await put('sweat', { ...t, ...r, temp: nval('temp'), date: val('date') }); render(); sweatSheet(); toast(`${de(r.perHour / 1000, 2)} l je Stunde${r.pct > 2 ? '. Du hast über 2 % Gewicht verloren – nächstes Mal mehr trinken' : r.pct < -0.5 ? '. Du hast mehr getrunken als geschwitzt – nächstes Mal weniger' : ''}`); });
     on('[data-del]', async (_, b) => { await del('sweat', b.dataset.del); render(); sweatSheet(); });

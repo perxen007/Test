@@ -63,6 +63,21 @@ export function allowed(r, { diet = 'alles', allergy = [], dislike = '' } = {}) 
 }
 const words = (s) => String(s || '').split(/[,;\n]| und /).map(norm).filter((w) => w.length > 1).map((w) => (w.length > 4 ? w.replace(/(en|n|e)$/, '') : w));
 
+// Produkt aus der Barcode-Datenbank gegen die eigenen Angaben prüfen. hit = enthalten, trace = Spuren, known = Angaben vorhanden (null: Lebensmittel ohne solche Daten)
+// Die Kennzeichen der Datenbank sind lückenhaft, deshalb zählt auch die Zutatenliste. Im Zweifel lieber einmal zu viel warnen.
+const IN_TEXT = { gluten: /gluten|weizen|roggen|gerste|dinkel|hafer|gruenkern|emmer|einkorn|kamut|wheat|barley|\brye\b|\boats?\b/, milch: /milch|laktose|lactose|molke|sahne|joghurt|quark|kaese|kasein|casein|butter|\bmilk|whey|cream|cheese/, ei: /\bei(er|es|weiss|klar|gelb)?\b|eier|\bvollei|eigelb|eiweisspulver|\beggs?\b/, nuss: /nuss|nuess|mandel|cashew|pistazi|\bpekan|macadamia|\bnuts?\b|hazelnut|almond|walnut/, erdnuss: /erdnuss|erdnuess|peanut/, soja: /soja|\bsoy/, fisch: /fisch|lachs|sardelle|anchovi|\bfish/, sesam: /sesam/ };
+const plain = (t) => norm(t).replace(/\b\w*frei(e[rsnm]?)?\b/g, ' ').replace(/\b(ohne|without) \w+/g, ' ').replace(/buchweizen|kokosnuss|kokosnuess|muskatnuss|milchsaeure|kakaobutter|cocoa butter|sheabutter|(hafer|soja|mandel|kokos|reis)milch/g, (m) => ({ hafermilch: 'hafer', sojamilch: 'soja', mandelmilch: 'mandel' })[m] || ' ');
+const cut = (t) => { const x = plain(t), i = x.search(/(kann|koennen|may)( \w+){0,3} (spuren|traces|contain)|spuren (von|an)/); return i < 0 ? [x, ''] : [x.slice(0, i), x.slice(i)]; };
+const inTxt = (k, t) => IN_TEXT[k].test(k === 'nuss' ? t.replace(/erdnuss|erdnuess|peanut/g, ' ') : t);
+export function allergyCheck(f, { allergy = [], dislike = '' } = {}) {
+  if (!Array.isArray(f.al)) return { known: null, hit: [], trace: [], has: [] };
+  const name = (k) => ALLERGENS[k] || k, [ing, may] = cut(f.ing || ''), text = `${plain(f.name)} ${ing} ${f.al.map((k) => norm(name(k))).join(' ')}`, soft = `${may} ${(f.tr || []).map((k) => norm(name(k))).join(' ')}`;
+  const own = String(dislike).split(/[,;\n]| und /).map((x) => [x.trim(), words(x)[0]]).filter(([, w]) => w), has = (w, t) => (w.length < 4 ? t.split(' ').includes(w) : t.includes(w));
+  const hit = [...new Set([...allergy.filter((k) => f.al.includes(k) || inTxt(k, `${plain(f.name)} ${ing}`)).map(name), ...own.filter(([, w]) => has(w, text)).map(([l]) => l)])];
+  const trace = [...new Set([...allergy.filter((k) => (f.tr || []).includes(k) || inTxt(k, may)).map(name), ...own.filter(([, w]) => has(w, soft)).map(([l]) => l)])].filter((x) => !hit.includes(x));
+  return { known: !!f.alk, has: f.al.map(name), hit, trace };
+}
+
 // Wie viel dieser Bereich vom Rest des Tages abdecken sollte
 export const SHARE = [0.25, 0.3, 0.3, 0.15];
 export function mealTarget(need, eaten, kind, doneKinds = []) {

@@ -5,6 +5,7 @@ import * as C from '../ernaehrung/js/calc.js';
 import { zip, yearXlsx } from './zip.mjs';
 import { BASE, search, matchAi, importTable, importXlsx } from '../ernaehrung/js/foods.js';
 import { checkEan, decodeImage, offFood } from '../ernaehrung/js/barcode.js';
+import { allergyCheck } from '../ernaehrung/js/recipes.js';
 import { clean, costOf } from '../ernaehrung/js/ai.js';
 import { compass, hints, parse as wxParse, sky, sum as wxSum } from '../ernaehrung/js/weather.js';
 import { assign, icuDiff, icuEvent, icuList, matchSail } from '../ernaehrung/js/link.js';
@@ -233,4 +234,32 @@ test('Wettkampf: Zeiten und Mengen, auch über Mitternacht', async () => {
 test('Erholung und Bestwerte', () => {
   const d = (n, f) => Array.from({ length: n }, (_, i) => ({ date: C.addDays('2026-06-01', i), ...f(i) })), r = C.recovery(d(28, (i) => ({ b: { sleep: 8.5, tired: i > 20 ? 4 : 2 }, load: 300 })), 16); assert.deepEqual(r.notes.map((x) => x[0]), ['tired']); assert.match(r.notes[0][1], /obwohl/); assert.deepEqual(C.recovery(d(28, () => ({ b: null, load: 0 }))).notes, []); assert.equal(C.recovery(d(28, () => ({ b: { sleep: 7.5 }, load: 0 })), 25).notes.length, 0);
   const b = C.bests([{ name: 'Rudern', unit: 't', value: 460, date: '2026-01-01' }, { name: 'rudern ', unit: 't', value: 440, date: '2026-02-01' }, { name: 'Rudern', unit: 't', value: 450, date: '2026-03-01' }]); assert.equal(b.length, 1); assert.deepEqual([b[0].best.value, b[0].first.value, b[0].last.value], [440, 460, 450]);
+});
+
+test('Allergene: Kennzeichen, Zutatenliste, Spuren, fehlende Angaben', () => {
+  const pr = (o) => offFood({ code: '1', product_name: 'Riegel', nutriments: { 'energy-kcal_100g': 400 }, ...o }), hit = (o, allergy, dislike) => { const r = allergyCheck(pr(o), { allergy, dislike }); return [r.hit.join('|'), r.trace.join('|'), r.known]; };
+  const nut = { allergens_tags: ['en:milk', 'en:nuts', 'en:celery'], traces_tags: ['en:peanuts', 'en:milk'], ingredients_text_de: 'Zucker, HASELNÜSSE 13 %' };
+  assert.deepEqual(pr(nut).al, ['milch', 'nuss', 'Sellerie']); assert.deepEqual(pr(nut).tr, ['erdnuss']);
+  assert.deepEqual(hit(nut, ['nuss', 'erdnuss', 'ei']), ['Nüsse', 'Erdnuss', true]); assert.deepEqual(hit(nut, [], 'Sellerie, Zucker und Pilze'), ['Sellerie|Zucker', '', true]);
+  // nicht markiert, aber in der Zutatenliste
+  assert.equal(hit({ ingredients_text_de: 'Weizenmehl, Magermilchpulver, Eiweißpulver' }, ['gluten', 'milch', 'ei', 'soja'])[0], 'Gluten|Milch / Laktose|Ei'); assert.deepEqual(hit({ ingredients_text_de: 'Reis, Salz. Kann Spuren von Nüssen und Sesam enthalten.' }, ['nuss', 'sesam']), ['', 'Nüsse|Sesam', true]);
+  assert.equal(hit({ ingredients_text: 'wheat flour, whey, peanuts' }, ['gluten', 'milch', 'erdnuss', 'nuss'])[0], 'Gluten|Milch / Laktose|Erdnuss');
+  // Wörter, die nur so klingen
+  assert.deepEqual(hit({ product_name: 'Glutenfreie Kekse', ingredients_text_de: 'Buchweizen, Kokosnuss, Kakaobutter, Muskatnuss, Säuerungsmittel Milchsäure, Reis, Wein' }, ['gluten', 'nuss', 'milch', 'ei']), ['', '', true]);
+  assert.equal(hit({ ingredients_text_de: 'Hafermilch' }, ['gluten', 'milch'])[0], 'Gluten');
+  assert.deepEqual(hit({}, ['nuss']), ['', '', false]); assert.equal(allergyCheck({ name: 'Apfel' }, { allergy: ['nuss'] }).known, null); assert.deepEqual(pr({ allergens_tags: ['en:none'] }).al, []); assert.deepEqual(pr({ allergens_tags: ['fr:pollen'] }).al, ['pollen']);
+});
+
+test('Schweißrate: Tests vor Uhr, gleiche Sportart, mindestens zwei Trainings', () => {
+  const w = (date, sport, min, sweatMl) => ({ date, sport, done: { min, sweatMl } }), l = [w('2026-01-01', 'run', 60, 800), w('2026-01-02', 'run', 30, 600), w('2026-01-03', 'sail', 120, 800), w('2026-01-04', 'run', 20, 900), w('2026-01-05', 'run', 60, null)];
+  assert.deepEqual(C.sweatBasis([{ perHour: 700 }], l, 'run'), { rate: 700, src: 'test', n: 1 }); assert.deepEqual(C.sweatBasis([], l, 'run'), { rate: 1000, src: 'watch', n: 2 }); assert.equal(C.sweatBasis([], l, 'sail').n, 3); assert.equal(C.sweatBasis([], l.slice(0, 1), 'run'), null);
+  const v = (min) => [{ ext: 'v:1', start: new Date('2026-01-03T10:00').getTime(), min, sweatMl: 900, boat: 'A', sail: { id: '1' } }], s = [{ date: '2026-01-03', time: '10:00', sport: 'sail', done: { min: 120 } }];
+  assert.equal(matchSail(s, v(110)).changed[0].done.sweatMl, 900); assert.equal(matchSail(s, v(40)).changed[0].done.sweatMl, undefined);
+});
+
+test('Pulszonen: Anteile, zu harte lockere Einheit, Summe, Übernahme aus Intervals.icu', () => {
+  assert.deepEqual(C.hrSplit([600, 1200, 600, 0, 600]), { sec: 3000, easy: 0.6, mid: 0.2, hard: 0.2 }); assert.equal(C.hrSplit([600, 600, 0, 300, 300, 200, 0]).mid, 0.15); assert.equal(C.hrSplit([1000, 0, 0]).easy, 1); assert.equal(C.hrSplit(null), null); assert.equal(C.hrSplit([10, 0, 0, 0, 0]), null);
+  const w = { sport: 'run', min: 50, rpe: 3, done: { hrz: [600, 1200, 600, 0, 600] } }; assert.ok(C.hrTooHard(w)); assert.ok(!C.hrTooHard({ ...w, rpe: 5 })); assert.ok(!C.hrTooHard({ ...w, planned: false })); assert.ok(!C.hrTooHard({ ...w, sport: 'sail' })); assert.ok(!C.hrTooHard({ ...w, done: {} }));
+  const t = C.hrTotal([w, { done: { hrz: [3000, 0, 0, 0, 0] } }, { done: null }]); near(t.easy, 0.8, 1e-9); assert.equal(t.n, 2); assert.equal(C.hrTotal([]), null);
+  const a = { id: 1, start_date_local: '2026-01-01T10:00:00', type: 'Run', moving_time: 3000 }, d = (o) => icuList([{ ...a, ...o }]).list[0].done; assert.deepEqual(d({ icu_hr_zone_times: [1, 2, 3], icu_hr_zones: [140, 160, 200], max_heartrate: 188 }).hrz, [1, 2, 3]); assert.equal(d({ max_heartrate: 188 }).hrMax, 188); assert.ok(!('hrz' in d({ icu_hr_zone_times: [0, 0, 0] }))); assert.ok(!('hrz' in d({})));
 });

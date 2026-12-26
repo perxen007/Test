@@ -135,6 +135,10 @@ summary { cursor: pointer; padding: 9px 0; min-height: 40px; font-weight: 550; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 12px; } .mid { font-size: 1.35rem; }
 .amp { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px 2px; text-align: center; } .amp i { font-style: normal; color: var(--muted); } .amp small { display: block; color: var(--muted); font-size: .72rem; }
 
+/* Pulszonen und Allergene */
+.hrb { display: flex; gap: 2px; height: 14px; border-radius: 7px; overflow: hidden; margin: 8px 0 6px; } i.easy { background: color-mix(in srgb, var(--s1) 35%, var(--card)); } i.mid { background: color-mix(in srgb, var(--s1) 68%, var(--card)); } i.hard { background: var(--fg); }
+.hrl { margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 4px 16px; } .hrl i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; } .al { grid-column: 1 / -1; } .al.bad { color: var(--bad); }
+
 /* Wetter */
 .wx { display: block; width: 100%; min-height: 36px; padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; font-size: .88rem; text-align: left; cursor: pointer; }
 

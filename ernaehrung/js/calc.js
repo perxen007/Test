@@ -95,6 +95,22 @@ export function sweatRate({ before, after, drank = 0, min }) {
 export const baseDrink = (age) => (age < 10 ? 950 : age < 13 ? 1150 : age < 15 ? 1300 : 1500);
 export function meanSweat(tests) { const l = tests.filter((t) => t.perHour > 50 && t.perHour < 3500).slice(-5); return l.length ? sum(l, (t) => t.perHour) / l.length : null; }
 
+// Schweißrate fürs Trinken: eigene Tests gehen vor, sonst die Schätzung der Uhr (mindestens zwei Trainings, möglichst dieselbe Sportart)
+export function sweatBasis(tests, workouts, sport) {
+  const t = meanSweat(tests); if (t) return { rate: t, src: 'test', n: Math.min(5, tests.length) };
+  const l = workouts.filter((w) => w.done?.sweatMl > 0 && w.done.min >= 30).sort((a, b) => a.date.localeCompare(b.date)).map((w) => ({ sport: w.sport, r: w.done.sweatMl / (w.done.min / 60) })).filter((x) => x.r > 50 && x.r < 3500), own = l.filter((x) => x.sport === sport), use = (own.length >= 2 ? own : l).slice(-5);
+  return use.length < 2 ? null : { rate: sum(use, (x) => x.r) / use.length, src: 'watch', n: use.length };
+}
+// ---- Pulszonen ---- Sekunden je Zone (3 bis 7 Zonen, wie bei Intervals.icu eingestellt) → Anteile locker / mittel / hart
+export function hrSplit(z) {
+  const n = z?.length || 0, all = sum(z || [], (x) => x || 0); if (n < 3 || all < 300) return null;
+  const [a, b] = n >= 6 ? [2, 4] : n >= 4 ? [2, 3] : [1, 2], part = (i, j) => sum(z.slice(i, j), (x) => x || 0) / all; return { sec: all, easy: part(0, a), mid: part(a, b), hard: part(b, n) };
+}
+export const hrTooHard = (w) => { const s = hrSplit(w.done?.hrz); return !!s && w.planned !== false && ['run', 'bike', 'row', 'swim'].includes(w.sport) && w.min > 0 && w.rpe <= 3 && s.easy < 0.7; };
+export function hrTotal(workouts) { // gewichtet nach Zeit
+  const l = workouts.map((w) => hrSplit(w.done?.hrz)).filter(Boolean), sec = sum(l, (x) => x.sec); return sec ? { n: l.length, sec, ...Object.fromEntries(['easy', 'mid', 'hard'].map((k) => [k, sum(l, (x) => x[k] * x.sec) / sec])) } : null;
+}
+
 // Essen und Trinken rund um eine Einheit
 export function fuelPlan(w, p, { sweat = null, nextInH = Infinity } = {}) {
   const min = minutes(w), h = min / 60, hard = intensOf(rpeOf(w)), adult = p.age >= 19, out = {};

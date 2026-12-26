@@ -134,6 +134,9 @@ Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt
 - **Küche:** Essensplan je Woche aus den festen Rezepten passend zu Training, Allergien und Abwechslung, Einkaufsliste für mehrere Personen (`kitchen.js`; gespeichert in `kv` `menu`, `menuSet`, `shop`).
 - **Wettkampf:** Countdown, Wetter am Ort, Essen und Trinken nach Startzeit, Packliste je Wettkampf (`race.js`; `kv` `race`, `packList`).
 - **Erholung:** Schlaf, Müdigkeit, Muskelkater, Ruhepuls und Morgen-Check im Vergleich zu den drei Wochen davor (`recovery` in `calc.js`).
+- **Pulszonen:** Zeit in Zonen von Intervals.icu, zusammengefasst zu locker, mittel, hart (`hrSplit` in `calc.js`), an der Einheit und unter Erholung.
+- **Trinken:** eigene Schweißtests gehen vor, sonst die Schätzung der Uhr aus Garmin-Datei oder Vakaros Analyse (`sweatBasis`).
+- **Allergene:** Barcode-Produkte werden gegen Allergien und Vorlieben geprüft (`allergyCheck` in `recipes.js`); fehlende Angaben werden gemeldet, nie „frei von“ behauptet.
 - **Ziele:** eigene Ziele (keine Abnehmziele), Wassertage, Bestwerte, Wochenrückblick (`kv` `goals`, `best`).
 - **Plan senden:** geplante Einheiten der nächsten 14 Tage gehen auf Knopfdruck an den Kalender von Intervals.icu (von dort an Garmin); Gestrichenes wird dort gelöscht, nur Eigenes (`icuDiff` in `link.js`).
 - **Wassertage:** Tage mit erledigtem Segeln je Saison, dazu geplante. Kennzahlen aus der Vakaros Analyse stehen an der Einheit und im Verlauf; `../#s=<Kennung>` öffnet die Session.
