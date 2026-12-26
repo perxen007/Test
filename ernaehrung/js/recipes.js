@@ -68,24 +68,38 @@ export const RECIPES = RAW.map(([name, k, min, z, steps], i) => { const items = 
 export function allowed(r, { diet = 'alles', allergy = [], dislike = '' } = {}) {
   if (r.allergens.some((a) => allergy.includes(a))) return false;
   if (diet === 'schwein' && /s/.test(r.kinds_) || diet === 'veggie' && /[fsm]/.test(r.kinds_) || diet === 'vegan' && /[fsmt]/.test(r.kinds_)) return false;
-  const no = words(dislike), txt = norm([r.name, ...r.items.map((i) => i.name)].join(' ')); return !no.some((w) => txt.includes(w));
+  const txt = norm([r.name, ...r.items.map((i) => i.name)].join(' ')); return !wishes(dislike).some(({ w, al }) => (al ? r.allergens.includes(al) : false) || (/^fleisch/.test(w) && /[fs]/.test(r.kinds_)) || (/^kaes/.test(w) && CHEESE.test(txt)) || hasWord(w, txt));
 }
+// Freitext „Mag ich nicht / weitere Allergien“: { t: Text, w: Wortstamm, al: gemeinte Allergie }. „Nüsse“ muss auch Mandeln treffen, „Eier“ auch Hühnerei.
+const MEANT = [['erdnuss', /^erdnuss|^erdnuess/], ['nuss', /^(nuss|nuess|schalenfr)/], ['ei', /^(ei|eier|huehnerei(er)?|vollei)$/], ['milch', /^(milch|kuhmilch|laktose?|lactose?)/], ['gluten', /^(gluten|weizen|getreide|zoeliakie)/], ['fisch', /^fisch/], ['soja', /^soja/], ['sesam', /^sesam/]];
+const CHEESE = /kaes|gouda|mozzarella|feta|parmesan|emmentaler/;
 const words = (s) => String(s || '').split(/[,;\n]| und /).map(norm).filter((w) => w.length > 1).map((w) => (w.length > 4 ? w.replace(/(en|n|e)$/, '') : w));
+const wishes = (s) => String(s || '').split(/[,;/\n]| und | oder /).map((t) => [t.trim(), norm(t).replace(/^(kein(e|en)?|ohne|nicht) /, '')]).filter(([, w]) => w.length > 1).map(([t, w]) => ({ t, w: w.length > 4 ? w.replace(/(en|n|e)$/, '') : w, al: MEANT.find(([, re]) => re.test(w))?.[0] }));
+const one = (t) => t.replace(/nuess/g, 'nuss'), hasWord = (w, t) => (w.length < 4 ? t.split(' ').includes(w) : one(t).includes(one(w))); // kurze Wörter nur ganz: „Ei“ steckt sonst in „Reis“
 
 // Produkt aus der Barcode-Datenbank gegen die eigenen Angaben prüfen. hit = enthalten, trace = Spuren, known = Angaben vorhanden (null: Lebensmittel ohne solche Daten)
 // Die Kennzeichen der Datenbank sind lückenhaft, deshalb zählt auch die Zutatenliste. Im Zweifel lieber einmal zu viel warnen.
-const IN_TEXT = { gluten: /gluten|weizen|roggen|gerste|dinkel|hafer|gruenkern|emmer|einkorn|kamut|wheat|barley|\brye\b|\boats?\b/, milch: /milch|laktose|lactose|molke|sahne|joghurt|quark|kaese|kasein|casein|butter|\bmilk|whey|cream|cheese/, ei: /\bei(er|es|weiss|klar|gelb)?\b|eier|\bvollei|eigelb|eiweisspulver|\beggs?\b/, nuss: /nuss|nuess|mandel|cashew|pistazi|\bpekan|macadamia|\bnuts?\b|hazelnut|almond|walnut/, erdnuss: /erdnuss|erdnuess|peanut/, soja: /soja|\bsoy/, fisch: /fisch|lachs|sardelle|anchovi|\bfish/, sesam: /sesam/ };
-const plain = (t) => norm(t).replace(/\b\w*frei(e[rsnm]?)?\b/g, ' ').replace(/\b(ohne|without) \w+/g, ' ').replace(/buchweizen|kokosnuss|kokosnuess|muskatnuss|milchsaeure|kakaobutter|cocoa butter|sheabutter|(hafer|soja|mandel|kokos|reis)milch/g, (m) => ({ hafermilch: 'hafer', sojamilch: 'soja', mandelmilch: 'mandel' })[m] || ' ');
-const cut = (t) => { const x = plain(t), i = x.search(/(kann|koennen|may)( \w+){0,3} (spuren|traces|contain)|spuren (von|an)/); return i < 0 ? [x, ''] : [x.slice(0, i), x.slice(i)]; };
+const IN_TEXT = { gluten: /gluten|weizen|roggen|gerste|dinkel|hafer|gruenkern|\bemmer|einkorn|kamut|couscous|bulgur|seitan|wheat|barley|\brye\b|\boats?\b/, milch: /milch|laktose|lactose|molke|sahne|joghurt|quark|kaese|kasein|casein|butter|skyr|kefir|mozzarella|parmesan|gouda|emmentaler|\bfeta\b|ricotta|mascarpone|\bmilk|whey|cream|cheese/, ei: /\bei(er|es|weiss|klar|gelb)?\b|eier|\bvollei|eigelb|eiweisspulver|\beggs?\b/, nuss: /nuss|nuess|mandel|cashew|pistazi|marzipan|nougat|\bpekan|macadamia|\bnuts?\b|hazelnut|almond|walnut/, erdnuss: /erdnuss|erdnuess|peanut/, soja: /soja|tofu|tempeh|edamame|\bsoy/, fisch: /fisch|lachs|hering|makrele|kabeljau|forelle|sardine|seelachs|sardelle|anchovi|\bfish/, sesam: /sesam|tahin|hummus/ };
+const sure = (t) => norm(t).replace(/\b\w*frei(e[rsnm]?)?\b/g, ' ').replace(/\b(ohne|without) \w+/g, ' ');
+const plain = (t) => sure(t).replace(/buchweizen|kokosnuss|kokosnuess|muskatnuss|milchsaeure|kakaobutter|cocoa butter|sheabutter|(hafer|soja|mandel|kokos|reis)milch/g, (m) => ({ hafermilch: 'hafer', sojamilch: 'soja', mandelmilch: 'mandel' })[m] || ' ');
+const cut = (t, f = plain) => { const x = f(t), i = x.search(/(kann|koennen|may)( \w+){0,3} (spuren|traces|contain)|spuren (von|an)/); return i < 0 ? [x, ''] : [x.slice(0, i), x.slice(i)]; };
 const inTxt = (k, t) => IN_TEXT[k].test(k === 'nuss' ? t.replace(/erdnuss|erdnuess|peanut/g, ' ') : t);
 export function allergyCheck(f, { allergy = [], dislike = '' } = {}) {
   if (!Array.isArray(f.al)) return { known: null, hit: [], trace: [], has: [] };
   const name = (k) => ALLERGENS[k] || k, [ing, may] = cut(f.ing || ''), text = `${plain(f.name)} ${ing} ${f.al.map((k) => norm(name(k))).join(' ')}`, soft = `${may} ${(f.tr || []).map((k) => norm(name(k))).join(' ')}`;
-  const own = String(dislike).split(/[,;\n]| und /).map((x) => [x.trim(), words(x)[0]]).filter(([, w]) => w), has = (w, t) => (w.length < 4 ? t.split(' ').includes(w) : t.includes(w));
-  const hit = [...new Set([...allergy.filter((k) => f.al.includes(k) || inTxt(k, `${plain(f.name)} ${ing}`)).map(name), ...own.filter(([, w]) => has(w, text)).map(([l]) => l)])];
-  const trace = [...new Set([...allergy.filter((k) => (f.tr || []).includes(k) || inTxt(k, may)).map(name), ...own.filter(([, w]) => has(w, soft)).map(([l]) => l)])].filter((x) => !hit.includes(x));
+  const own = wishes(dislike).map(({ t, w, al }) => [t, w, al]), [ing2, may2] = cut(f.ing || '', sure), has = (w, al, t, raw) => hasWord(w, al ? t : `${t} ${raw}`) || (!!al && inTxt(al, t)); // „Kokosnuss“ oder „Buchweizen“ stehen nur im ungekürzten Text
+  const hit = [...new Set([...allergy.filter((k) => f.al.includes(k) || inTxt(k, `${plain(f.name)} ${ing}`)).map(name), ...own.filter(([, w, al]) => has(w, al, text, `${sure(f.name)} ${ing2}`)).map(([l]) => l)])];
+  const trace = [...new Set([...allergy.filter((k) => (f.tr || []).includes(k) || inTxt(k, may)).map(name), ...own.filter(([, w, al]) => has(w, al, soft, may2)).map(([l]) => l)])].filter((x) => !hit.includes(x));
   return { known: !!f.alk, has: f.al.map(name), hit, trace };
 }
+
+// Allergene eines eigenen Rezepts aus seinen Zutaten. Lose Lebensmittel haben keine Zutatenliste, deshalb zählen auch typische Fertiggerichte.
+const WHOLE = { gluten: /brot|broet|toast|brezel|croissant|nudel|pasta|spaghetti|cornflakes|muesli|keks|kuchen|pizza|paniert|staebchen|burger|doener|lasagne|mehl|griess/, milch: /pizza|lasagne|schokolade|eiscreme|pueree|kuchen|keks|croissant|burger/, ei: /kuchen|mayonnaise|omelett|lasagne/, nuss: /studentenfutter/ };
+export function allergensOf(items) {
+  const one = (i) => { if (INGR[i.name]) return INGR[i.name][0].split(' ').filter(Boolean); const t = plain(i.name), w = t.replace(/(reis|mais|glas|buchweizen|kichererbsen|linsen|mandel|kokos)(nudel|mehl|griess|brot)\w*/g, ' '), gf = /glutenfrei/.test(norm(i.name)); return Object.keys(ALLERGENS).filter((k) => i.al?.includes(k) || (!(k === 'gluten' && gf) && (inTxt(k, t) || WHOLE[k]?.test(w)))); };
+  return Object.keys(ALLERGENS).filter((k) => items.some((i) => one(i).includes(k)));
+}
+export const disliked = (r, dislike) => { const txt = norm(r.items.map((i) => i.name).join(' ')), al = allergensOf(r.items); return wishes(dislike).some((x) => al.includes(x.al) || hasWord(x.w, txt)); };
 
 // Wie viel dieser Bereich vom Rest des Tages abdecken sollte
 export const SHARE = [0.25, 0.3, 0.3, 0.15];
