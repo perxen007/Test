@@ -319,3 +319,32 @@ test('Abgleich: zufällige Änderungen, alle Geräte enden gleich', async () => 
     assert.equal(flat(D[0]), flat(D[1])); assert.equal(flat(D[1]), flat(D[2])); const ex = [...D[0].workouts.values()].map((x) => x.ext); assert.equal(new Set(ex).size, ex.length);
   }
 });
+
+test('Packliste: für alle, nur hier, alter Stand, Packtag', async () => {
+  const R = await import('../ernaehrung/js/race.js'), ts = (l, r) => R.packItems(l, r).map((x) => x.t); let s = { list: ['A', 'B'], race: { old: { start: '9:00', pack: [{ t: 'A', ok: true }, { t: 'X' }] } } }; const go = (...a) => { s = R.packChange(s.list, s.race, ...a); };
+  go('e', 'add', 'C'); assert.deepEqual(ts(s.list, s.race.old), ['A', 'B', 'C', 'X']); assert.equal(s.race.old.start, '9:00'); assert.ok(R.packItems(s.list, s.race.old)[0].ok); assert.ok(!s.race.old.pack);
+  go('e', 'del', 'A', true); assert.deepEqual(ts(s.list, s.race.e), ['B', 'C']); assert.deepEqual(R.packOff(s.list, s.race.e), ['A']); assert.ok(ts(s.list, s.race.neu).includes('A'));
+  go('e', 'add', 'D', true); assert.ok(!s.list.includes('D')); go('e', 'tick', 'D'); go('e', 'add', 'D'); assert.deepEqual(R.packItems(s.list, s.race.e).filter((x) => x.t === 'D'), [{ t: 'D', own: false, ok: true }]); assert.ok(ts(s.list, s.race.old).includes('D'));
+  go('old', 'del', 'D'); assert.ok(!ts(s.list, s.race.e).includes('D')); go('old', 'add', 'D'); assert.equal(R.packItems(s.list, s.race.e).find((x) => x.t === 'D').ok, false); go('old', 'del', 'X'); assert.ok(!ts(s.list, s.race.old).includes('X'));
+  const E = (id, type, date, days = 1) => ({ id, type, date, days }), d = (...e) => R.packDays(e).map((x) => [x.e.id, x.date]);
+  assert.deepEqual(d(E('t', 'travel', '2026-05-07'), E('r', 'race', '2026-05-08', 2), E('z', 'travel', '2026-05-10')), [['r', '2026-05-06']]); assert.deepEqual(d(E('r', 'camp', '2026-05-01')), [['r', '2026-04-30']]); assert.deepEqual(d(E('t', 'travel', '2026-05-07')), [['t', '2026-05-06']]); assert.deepEqual(d(E('r', 'race', '2026-05-20'), E('t', 'travel', '2026-05-07')).sort(), [['r', '2026-05-19'], ['t', '2026-05-06']]);
+});
+
+test('Kraftprogramm: letztes Mal, Vorgabe, Text, Uhr wird zusammengeführt', async () => {
+  const G = await import('../ernaehrung/js/gym.js'), p = { id: 'p', name: 'A', ex: [{ name: 'Rudern', sets: 3, n: 10, unit: 'x', kg: 20 }, { name: 'Plank', sets: 2, n: 40, unit: 's', kg: null }] };
+  const w = (id, date, sets, pk = 20) => ({ id, date, sport: 'gym', time: '10:00', gym: { pid: 'x', name: 'B', ex: [{ name: 'rudern ', unit: 'x', pk, sets }] } }), s = (n, kg, ok = true) => ({ n, kg, ok });
+  const l = [w('1', '2026-01-01', [s(10, 20)]), w('2', '2026-01-03', [s(10, 22.5), s(8, 25), s(8, 30, false)]), w('3', '2026-01-05', [s(10, 40, false)])];
+  assert.equal(G.lastOf(l, p.ex[0]).date, '2026-01-03'); assert.equal(G.lastOf(l, p.ex[0], '2').date, '2026-01-01'); assert.equal(G.lastOf(l, p.ex[1]), null);
+  const g = G.start(p, l); assert.deepEqual(g.ex[0].sets.map((x) => [x.n, x.kg, x.ok]), [[10, 22.5, false], [10, 25, false], [10, 25, false]]); assert.equal(g.ex[1].sets.length, 2); assert.equal(G.allSets(g), 5); assert.equal(G.doneSets(g), 0);
+  assert.equal(G.start({ ...p, ex: [{ ...p.ex[0], kg: 30 }] }, l).ex[0].sets[0].kg, 30, 'neues Gewicht im Programm gilt');
+  assert.equal(G.setsText([s(10, 20), s(10, 20), s(10, 20)], 'x'), '3 × 10 mit 20 kg'); assert.equal(G.setsText([s(10, 20), s(8, 22.5)], 'x'), '10 mit 20 kg, 8 mit 22,5 kg'); assert.equal(G.setsText([s(40, null)], 's'), '1 × 40 s');
+  const { assign } = await import('../ernaehrung/js/link.js'), own = { ...l[0], done: { min: 50, rpe: 7, note: 'gut' } }, r = assign({ ext: 'i:1', date: '2026-01-01', time: '10:20', sport: 'gym', done: { min: 55, kcal: 300, hr: 110 } }, [own]).rec; assert.equal(r.id, '1'); assert.ok(r.gym); assert.deepEqual(r.done, { min: 55, kcal: 300, hr: 110, rpe: 7, note: 'gut' });
+  assert.ok(assign({ ext: 'i:1', date: '2026-01-01', time: '10:20', sport: 'gym', done: { min: 55 } }, [r]).dup); assert.ok(!assign({ ext: 'i:2', date: '2026-01-01', time: '18:00', sport: 'run', done: { min: 30 } }, [own]).rec.gym);
+});
+
+test('Reisetag: Gerichte zum Mitnehmen, Allergien gehen vor', async () => {
+  const K = await import('../ernaehrung/js/kitchen.js'), R = await import('../ernaehrung/js/recipes.js'), need = { kcal: 3000, p: 110, c: 420 }, days = ['2026-05-06', '2026-05-07'], goOf = (d, k) => d === days[1] && (k === 1 || k === 3);
+  for (const prefs of [{}, { diet: 'vegan' }, { allergy: ['gluten', 'milch', 'nuss'] }, { diet: 'vegan', allergy: Object.keys(R.ALLERGENS) }]) { const { menu } = K.fillMenu({ days, kinds: [0, 1, 2, 3], needOf: () => need, goOf, prefs }), m = menu[days[1]]; for (const k of [1, 3]) { assert.ok(R.isGo(m[k].name), m[k].name); assert.ok(K.fits(m[k], prefs)); } }
+  const l = R.suggest({ kind: 1, target: { kcal: 900, p: 30, c: 120 }, go: true }), i = l.findIndex((x) => !x.r.go); assert.ok(i > 3 && l.slice(i).every((x) => !x.r.go)); assert.deepEqual(K.missingBuy(), []);
+  const none = K.fillMenu({ days: [days[1]], kinds: [1], needOf: () => need, goOf, prefs: { dislike: 'Wraps, Couscous, Brot, Nudeln, Reis' } }).menu; assert.ok(!R.isGo(none[days[1]][1].name), 'sonst ein anderes Gericht statt keins');
+});

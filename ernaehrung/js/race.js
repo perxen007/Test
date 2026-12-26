@@ -1,5 +1,5 @@
 // Wettkampf: Essen und Trinken rund um den Wettkampftag, Packliste. Ohne DOM – läuft auch in Node (Tests).
-import { fuelPlan, RACE_C, addDays } from './calc.js';
+import { fuelPlan, RACE_C, addDays, daysBetween } from './calc.js';
 import { typeOf, covers, endOf } from './plan.js';
 
 const g5 = (x) => Math.round(x / 5) * 5, g50 = (x) => Math.round(x / 50) * 50;
@@ -29,3 +29,29 @@ export const FOODS = [['Banane', 25], ['Müsliriegel', 20], ['Brötchen mit Marm
 const PACK = ['Trinkflaschen, gefüllt', 'Essen für unterwegs', 'Essen für danach', 'Startunterlagen und Ausweis', 'Eigene Medikamente', 'Wechselkleidung und Handtuch', 'Sonnencreme und Mütze', 'Ladekabel'];
 const SAIL = ['Schwimmweste', 'Neopren oder Trockenanzug', 'Segelschuhe und Handschuhe', 'Uhr und Vakaros, geladen'];
 export const packList = (sport) => [...PACK, ...(sport === 'sail' ? SAIL : ['Sportkleidung und Schuhe'])];
+
+// Eine gemeinsame Liste für alle Termine. Je Termin stehen in kv „race“ nur Haken (ok) und Abweichungen: nur hier (own), hier weggelassen (off).
+// Ältere Stände hatten je Termin eine ganze Liste (pack): Was nicht in der gemeinsamen steht, bleibt als „nur hier“ erhalten.
+const packRec = (list, r = {}) => (r.pack ? { ok: r.pack.filter((x) => x.ok).map((x) => x.t), own: r.pack.map((x) => x.t).filter((t) => !list.includes(t)), off: [] } : { ok: r.ok || [], own: r.own || [], off: r.off || [] });
+export const packItems = (list, rec) => { const r = packRec(list, rec); return [...list.filter((t) => !r.off.includes(t)).map((t) => ({ t, own: false })), ...r.own.filter((t) => !list.includes(t)).map((t) => ({ t, own: true }))].map((x) => ({ ...x, ok: r.ok.includes(x.t) })); };
+export const packOff = (list, rec) => packRec(list, rec).off.filter((t) => list.includes(t));
+// op: tick, add, del, back (wieder dazunehmen). here = nur für diesen Termin. Gibt die neue Liste und die neuen Einträge zurück.
+export function packChange(list, race, id, op, t, here = false) {
+  const all = { ...race }, no = (l) => l.filter((x) => x !== t), set = (k, f) => { const { pack, ...rest } = all[k] || {}; all[k] = { ...rest, ...f(packRec(list, all[k])) }; }; let next = list;
+  if (op === 'tick') set(id, (r) => ({ ...r, ok: r.ok.includes(t) ? no(r.ok) : [...r.ok, t] }));
+  else if (op === 'back') set(id, (r) => ({ ...r, off: no(r.off) }));
+  else if (op === 'add' && here) set(id, (r) => ({ ...r, own: list.includes(t) ? r.own : [...no(r.own), t], off: no(r.off) }));
+  else if (op === 'del' && (here || !list.includes(t))) set(id, (r) => ({ ok: no(r.ok), own: no(r.own), off: list.includes(t) ? [...no(r.off), t] : r.off }));
+  else {
+    next = op === 'add' ? [...no(list), t] : no(list);
+    for (const k of Object.keys(all)) { const r = packRec(list, all[k]); if (all[k].pack || r.own.includes(t) || r.off.includes(t) || (op === 'del' && r.ok.includes(t))) set(k, () => ({ ok: op === 'del' && !r.own.includes(t) ? no(r.ok) : r.ok, own: op === 'add' ? no(r.own) : r.own, off: no(r.off) })); }
+  }
+  return { list: next, race: all };
+}
+// Wann packen? Am Tag vor dem Reisetag zum Wettkampf oder Trainingslager, ohne Reisetag am Tag vor dem Beginn. Ein Reisetag ohne Termin bekommt eine eigene Liste, die Rückreise keine.
+export function packDays(events) {
+  const trips = events.filter((e) => ['race', 'camp'].includes(typeOf(e))), travel = events.filter((e) => typeOf(e) === 'travel').sort((a, b) => a.date.localeCompare(b.date)), used = new Set(), gap = (a, b) => daysBetween(endOf(a), b.date);
+  const out = trips.map((e) => { const l = travel.filter((t) => t.date <= e.date && gap(t, e) <= 2); l.forEach((t) => used.add(t)); return { date: addDays((l[0] || e).date, -1), e }; });
+  for (const t of travel) if (!used.has(t) && !trips.some((e) => e.date <= t.date && gap(e, t) <= 2)) out.push({ date: addDays(t.date, -1), e: t });
+  return out;
+}

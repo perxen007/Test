@@ -233,3 +233,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 #toast { position: fixed; z-index: 30; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 11px 18px; border-radius: 12px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
 #toast.on { opacity: 1; }
 dialog .sb a:not(.btn, .wk) { color: var(--accent); }
+.packnote { display: block; width: 100%; border: 0; color: inherit; font: inherit; font-size: .92rem; text-align: left; cursor: pointer; }
+.gx { border: 0; border-top: 1px solid var(--line); padding: 10px 0; margin: 8px 0 0; min-width: 0; } .gx legend { float: left; width: 100%; font-weight: 650; padding: 0; margin-bottom: 6px; } .gx legend + * { clear: both; }
+.g4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 8px; } .g4 input, .g4 select { padding-inline: 8px; min-width: 0; }
+.gs { display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(0, 1fr) 44px; gap: 8px; align-items: center; min-height: 48px; } .gs label { display: flex; align-items: center; gap: 6px; font-size: .88rem; } .gs label input { width: 100%; min-width: 0; max-width: 90px; } .gs > input { width: 28px; height: 28px; justify-self: center; }

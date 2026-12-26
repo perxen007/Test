@@ -53,6 +53,9 @@ export function assign(w, list) {
   const m = (t) => { const [h, x] = (t || '0:0').split(':'); return h * 60 + +x; };
   const same = list.find((x) => x.ext === w.ext || (x.done && x.date === w.date && x.time && x.ext && Math.abs(m(x.time) - m(w.time)) < 10 && x.ext[0] !== w.ext[0]));
   if (same) return { dup: same };
+  // Kraftprogramm schon in der App abgehakt: Dauer und Puls der Uhr dazunehmen, nicht als zweites Training zählen
+  const gym = w.sport === 'gym' && list.find((x) => x.gym && x.done && !x.ext && x.date === w.date);
+  if (gym) return { rec: { ...gym, ext: w.ext, time: w.time, done: { ...w.done, rpe: gym.done.rpe, note: gym.done.note } } };
   const plan = list.find((x) => !x.done && x.date === w.date && x.sport === w.sport);
   return { rec: plan ? { ...plan, ext: w.ext, time: w.time, done: { ...w.done, rpe: plan.rpe } } : { ...w, planned: false } };
 }
