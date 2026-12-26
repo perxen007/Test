@@ -399,9 +399,11 @@ function vTraining() {
     <div class="row"><div class="seg">${[['week', 'Woche'], ['month', 'Monat'], ['plan', 'Plan']].map(([k, n]) => `<button data-a="cal" data-v="${k}" aria-pressed="${st.cal === k}">${n}</button>`).join('')}</div>${isPlan ? '' : '<span class="row nowrap"><button class="btn sq" data-a="wknav" data-n="-1" aria-label="Zurück">‹</button><button class="btn" data-a="wknav" data-n="0">Heute</button><button class="btn sq" data-a="wknav" data-n="1" aria-label="Weiter">›</button></span>'}</div></div>
   ${!isPlan && ramp ? `<div class="note bad"><b>Großer Sprung:</b> Diese Woche ist ${Math.round((ramp.ratio - 1) * 100)} % belastender als der Schnitt der letzten Wochen. Langsamer steigern senkt das Risiko für Überlastung.</div>` : ''}
   ${!isPlan && vakMissing.length ? `<div class="note"><b>In der Vakaros Analyse</b> ${vakMissing.length === 1 ? 'gibt es eine Session' : `gibt es Sessions von ${vakMissing.length} Tagen`}, die hier noch fehlen. <button class="link" data-a="import">Übernehmen</button></div>` : ''}
+  ${secrets().icu && icuPlan().changed ? '<div class="note"><b>Dein Plan hat sich geändert,</b> bei Intervals.icu steht noch der alte Stand. <button class="link" data-a="icusend">Neu senden</button></div>' : ''}
   ${st.cal === 'week' && pw ? `<div class="note"><b>Woche ${pw.no} von ${pw.of} · ${C.PHASES[pw.phase][0]} · ${weekKind(pw)}</b><br>${P.FOCUS[pw.phase]}</div>` : ''}
   ${cal}
   ${isPlan ? '' : `<div class="row" style="margin:12px 0"><button class="btn pri" data-a="newwk" data-d="${week.includes(t) ? t : mon}">＋ Einheit</button><button class="btn" data-a="copyweek">Woche in die nächste kopieren</button><button class="btn" data-a="import">Training holen</button></div>`}
+  ${secrets().icu && all_.some((x) => !x.done && x.date >= t) ? '<div class="row" style="margin:12px 0"><button class="btn" data-a="icusend">Geplantes an Intervals.icu senden</button></div>' : ''}
   ${sails ? waterCard() : ''}
   <section class="card" style="margin-top:12px"><div class="row"><h2 class="grow" style="min-width:90px">Termine</h2><button class="btn sm" data-a="ev">＋ Termin</button><button class="btn sm" data-a="year">Jahresplan laden</button>${isPlan ? '' : `<button class="btn sm" data-a="${plan() ? 'toplan' : 'planedit'}">${plan() ? 'Zum Plan' : 'Plan erstellen'}</button>`}</div>
     ${ev.length ? `<div class="list">${ev.slice(0, 8).map(evRow).join('')}</div>${ev.length > 8 ? `<details><summary>Alle ${ev.length} Termine</summary><div class="list">${ev.slice(8).map(evRow).join('')}</div></details>` : ''}` : '<p class="muted">Trag deinen Hauptwettkampf mit Priorität A ein oder lade euren Jahresplan. Dann kann die App einen Plan bis dahin erstellen.</p>'}</section>`;
@@ -520,6 +522,19 @@ async function icuFetch(b) {
     on('[data-show]', () => { st.week = C.monday(r.last); st.cal = 'month'; close(); if (st.view === 'training') render(); else location.hash = 'training'; }); on('[data-again]', () => (r.n ? close() : openImport()));
   });
 }
+// Geplante Einheiten der nächsten 14 Tage in den Kalender von Intervals.icu; von dort weiter zu Garmin
+const icuPlan = () => L.icuDiff(all('workouts'), kv('icuSent', {}), today());
+let sendBusy = false;
+async function icuSend(b) {
+  const key = secrets().icu; if (!key) return icuSheet(); if (sendBusy) return;
+  const x = icuPlan(); need1(x.events.length || x.gone.length, 'Keine geplanten Einheiten in den nächsten 14 Tagen'); const name = b.textContent; sendBusy = b.disabled = true; b.textContent = 'Sendet …';
+  try {
+    if (x.events.length) { await L.icuPush(key, x.events); await setKv('icuSent', { ...kv('icuSent', {}), ...x.now }); }
+    if (x.gone.length) await L.icuDelete(key, x.gone);
+    await setKv('icuSent', x.now); // erst wenn beides geklappt hat; sonst wird das Löschen beim nächsten Mal nachgeholt
+  } finally { sendBusy = b.disabled = false; b.textContent = name; }
+  render(); sheet('An Intervals.icu gesendet', `<p><b>${x.events.length} ${x.events.length === 1 ? 'Einheit steht' : 'Einheiten stehen'} jetzt dort im Kalender</b> (nächste 14 Tage).${x.gone.length ? ` ${x.gone.length} gestrichene ${x.gone.length === 1 ? 'wurde' : 'wurden'} dort gelöscht.` : ''}</p><p style="margin-top:8px">Änderst du etwas am Plan, sende ihn einfach noch mal. Doppelt wird nichts.</p><div class="note"><b>Auf die Garmin-Uhr</b><p>Auf intervals.icu in den Einstellungen bei Garmin „Upload planned workouts“ einschalten, danach Garmin Connect mit der Uhr abgleichen. Nicht jede Sportart kommt dort an.</p></div>`, '<button class="btn pri" data-ok>Fertig</button>', () => on('[data-ok]', close));
+}
 async function icuAuto() { // höchstens einmal pro Stunde, Fehler stören nicht
   if (!secrets().icu || icuBusy || !navigator.onLine || Date.now() - kv('icuLast', 0) < 36e5) return; icuBusy = true;
   try { const r = await icuSync(14, true); if (!dlg.open) render(); if (r.added) toast(`${r.added} neue ${r.added === 1 ? 'Aktivität' : 'Aktivitäten'} von Intervals.icu`); } catch (e) { console.warn(e); } finally { icuBusy = false; }
@@ -551,11 +566,11 @@ async function openImport() {
   const key = secrets().icu;
   sheet('Training holen', `<div class="note"><b>Garmin-Datei</b><p>In Garmin Connect die Aktivität öffnen und „Original exportieren“ wählen. Auch .tcx und .gpx gehen.</p><label class="btn" style="margin-top:8px">Datei wählen<input type="file" multiple accept=".fit,.zip,.tcx,.gpx,application/octet-stream,application/zip" data-fit></label></div>
     <div class="note"><b>Vakaros Analyse</b><div id="vak">Sucht Sessions …</div></div>
-    <div class="note"><b>Intervals.icu</b>${key ? `<p>Neue Aktivitäten kommen beim Öffnen der App von selbst. Hier holst du ältere oder schickst geplante Einheiten der nächsten 14 Tage.</p>${field('Zeitraum', icuRange())}<div class="row" style="margin-top:8px"><button class="btn" data-get>Holen</button><button class="btn" data-push>Geplantes senden</button></div>` : '<p>Verbindet Garmin automatisch. <button class="link" data-set>Schlüssel eintragen</button></p>'}</div>`, '', () => {
+    <div class="note"><b>Intervals.icu</b>${key ? `<p>Neue Aktivitäten kommen beim Öffnen der App von selbst. Hier holst du ältere oder sendest die geplanten Einheiten der nächsten 14 Tage.</p>${field('Zeitraum', icuRange())}<div class="row" style="margin-top:8px"><button class="btn" data-get>Holen</button><button class="btn" data-push>Geplantes senden</button></div>` : '<p>Verbindet Garmin automatisch. <button class="link" data-set>Schlüssel eintragen</button></p>'}</div>`, '', () => {
     dlg.querySelector('[data-fit]').onchange = async (e) => { const fs = [...e.target.files], l = [], bad = []; for (const f of fs) { try { l.push(...await L.fromFitness(f)); } catch (x) { console.warn(x); bad.push(f.name); } } const m = l.length ? await takeIn(l).catch((x) => x.message) : ''; if (l.length) { st.week = C.monday(l[0].date); close(); render(); } toast([m, bad.length && `Nicht lesbar: ${bad.join(', ')}`].filter(Boolean).join(' · ')); };
     on('[data-set]', icuSheet);
     on('[data-get]', (_, b) => icuFetch(b));
-    on('[data-push]', async (_, b) => { const l = all('workouts').filter((w) => !w.done && w.date >= today() && w.date <= C.addDays(today(), 14)); need1(l.length, 'Keine geplanten Einheiten in den nächsten 14 Tagen'); b.disabled = true; try { await L.icuPush(key, l); toast(`${l.length} Einheiten gesendet`); } finally { b.disabled = false; } });
+    on('[data-push]', (_, b) => icuSend(b));
   });
   const g = sheetGen, l = await L.vakarosSessions(); if (g !== sheetGen) return; const el = $('#vak');
   if (!l?.length) { el.innerHTML = `<p>${l ? 'In diesem Browser sind keine Sessions der letzten 60 Tage.' : 'Die Sessions sind gerade nicht lesbar.'} Liegen beide Apps einzeln auf dem Home-Bildschirm, nimm stattdessen die Garmin-Datei.</p>`; return; }
@@ -653,8 +668,8 @@ function aiSheet(_, d = isOr(aiModel()) ? 'or' : 'ai') {
 function icuSheet() {
   const k = secrets().icu;
   sheet('Intervals.icu / Garmin', `<ol><li>Auf <b>intervals.icu</b> anmelden und in den Einstellungen Garmin verbinden.</li><li>Dort „Upload planned workouts“ einschalten, damit geplante Einheiten auf die Uhr kommen.</li><li>Ganz unten unter „Developer Settings“ den API-Schlüssel kopieren und hier einfügen.</li></ol>${field('API-Schlüssel', `<input name="key" type="password" autocomplete="off" placeholder="${k ? 'Gespeichert – zum Ändern neu einfügen' : ''}">`)}<p class="muted small">Der Schlüssel bleibt auf diesem Gerät und kommt nicht ins Backup.</p>${field('Alte Aktivitäten holen', icuRange())}`, `<button class="btn pri" data-save>Speichern und holen</button>${k ? '<button class="btn bad" data-del>Schlüssel löschen</button>' : ''}`, () => {
-    on('[data-save]', async (_, b) => { need1(val('key') || k, 'Bitte den Schlüssel einfügen'); if (val('key')) await setKv('secrets', { ...secrets(), icu: val('key') }); await icuFetch(b); });
-    on('[data-del]', async () => { const { icu, ...r } = secrets(); await setKv('secrets', r); close(); render(); });
+    on('[data-save]', async (_, b) => { need1(val('key') || k, 'Bitte den Schlüssel einfügen'); if (val('key') && val('key') !== k) { await setKv('secrets', { ...secrets(), icu: val('key') }); await setKv('icuSent', {}); } await icuFetch(b); });
+    on('[data-del]', async () => { const { icu, ...r } = secrets(); await setKv('secrets', r); await setKv('icuSent', {}); close(); render(); });
   });
 }
 function sweatSheet() {
@@ -702,7 +717,7 @@ function render() {
   resetCharts(); main.innerHTML = VIEWS[st.view]();
 }
 const ACT = {
-  first: () => profileSheet(true), profile: () => profileSheet(false), ai: aiSheet, icu: icuSheet, sweat: sweatSheet, recipes: () => listSheet('recipes'), foods: () => listSheet('foods'), bls: blsSheet, body: openBody, import: openImport, csv,
+  icusend: icuSend, first: () => profileSheet(true), profile: () => profileSheet(false), ai: aiSheet, icu: icuSheet, sweat: sweatSheet, recipes: () => listSheet('recipes'), foods: () => listSheet('foods'), bls: blsSheet, body: openBody, import: openImport, csv,
   go: (b) => { location.hash = b.dataset.v; }, day: (b) => { const n = +b.dataset.n; st.date = n ? C.addDays(st.date, n) : today(); render(); },
   add: (b) => openMeal(null, b.dataset.slot == null ? undefined : +b.dataset.slot), meal: (b) => openMeal(S.meals.get(b.dataset.id)), move: (b) => { if (Date.now() - dragged > 400) moveSheet(b.dataset.id); },
   wk: (b) => openWk(S.workouts.get(b.dataset.id)), newwk: (b) => openWk(null, b.dataset.d), ev: (b) => openEv(S.events.get(b.dataset.id), b.dataset.t), planedit: planSheet, year: () => yearSheet(), toplan: () => { st.cal = 'plan'; render(); scrollTo(0, 0); }, ideas: () => ideaSheet(), lab: (b) => openLab(S.labs.get(b.dataset.id)),

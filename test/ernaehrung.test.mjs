@@ -6,7 +6,7 @@ import { zip, yearXlsx } from './zip.mjs';
 import { BASE, search, matchAi, importTable, importXlsx } from '../ernaehrung/js/foods.js';
 import { checkEan, decodeImage, offFood } from '../ernaehrung/js/barcode.js';
 import { clean, costOf } from '../ernaehrung/js/ai.js';
-import { assign, icuEvent, icuList, matchSail } from '../ernaehrung/js/link.js';
+import { assign, icuDiff, icuEvent, icuList, matchSail } from '../ernaehrung/js/link.js';
 
 const teen = { sex: 'm', age: 16, weight: 60, pal: 1.5 };
 const near = (a, b, t) => assert.ok(Math.abs(a - b) <= t, `${a} statt ${b}`);
@@ -183,4 +183,10 @@ test('Analyse zu Segel-Einheiten: eigenes Boot, mehrdeutig bleibt leer, fehlende
 });
 test('Plan: Wassertraining nur als Platzhalter', () => {
   const b = P.build({ ...PLAN, open: true }, { events: EV }).workouts, s = b.filter((x) => x.sport === 'sail' && !/^Wettkampf/.test(x.title)); assert.ok(s.length > 20 && s.every((x) => x.title === 'Segeln' && /Trainer/.test(x.note))); assert.ok(b.some((x) => x.sport === 'gym' && /Hauptteil/.test(x.note)));
+});
+test('Plan senden: nur Geplantes, Gelöschtes weg, Erledigtes und Fremdes bleibt', () => {
+  const T = '2026-12-26', w = (id, date, x = {}) => ({ id, date, sport: 'run', title: 'L', min: 60, ...x }), a = icuDiff([w('a', T), w('b', '2027-01-09'), w('c', '2027-01-10'), w('d', '2026-12-25'), w('e', T, { min: 0 }), w('f', T, { done: { min: 5 } })], {}, T);
+  assert.deepEqual([a.events.map((e) => e.external_id), a.gone, a.changed], [['et-a', 'et-b'], [], 0]);
+  assert.equal(icuDiff([w('a', T), w('b', '2027-01-09')], a.now, T).changed, 0); assert.equal(icuDiff([w('a', T, { min: 50 }), w('b', '2027-01-09')], a.now, T).changed, 1);
+  const g = icuDiff([w('a', T, { done: { min: 60 } })], { ...a.now, 'et-alt': { d: '2026-12-01', s: '' } }, T); assert.deepEqual([g.events.length, g.gone], [0, ['et-b']]);
 });
