@@ -6,7 +6,7 @@ import { zip, yearXlsx } from './zip.mjs';
 import { BASE, search, matchAi, importTable, importXlsx } from '../ernaehrung/js/foods.js';
 import { checkEan, decodeImage, offFood } from '../ernaehrung/js/barcode.js';
 import { clean, costOf } from '../ernaehrung/js/ai.js';
-import { assign, icuEvent, icuList } from '../ernaehrung/js/link.js';
+import { assign, icuEvent, icuList, matchSail } from '../ernaehrung/js/link.js';
 
 const teen = { sex: 'm', age: 16, weight: 60, pal: 1.5 };
 const near = (a, b, t) => assert.ok(Math.abs(a - b) <= t, `${a} statt ${b}`);
@@ -164,4 +164,23 @@ test('Plan: Schulferien ändern nichts, Reisetage frei, Stützpunkttraining fest
 test('Intervals.icu: Aktivität ohne Bewegungszeit zählt, Einträge ohne Daten werden gemeldet', () => {
   const r = icuList([{ id: 1, start_date_local: '2026-12-20T10:00:00', type: 'Sail', moving_time: 0, elapsed_time: 7200 }, { id: 2, start_date_local: '2026-12-21T10:00:00', type: 'WeightTraining', moving_time: null, elapsed_time: 1800 }, { id: 3, source: 'STRAVA', start_date_local: '2026-12-22T10:00:00', _note: 'x' }]);
   assert.equal(r.hidden, 1); assert.deepEqual(r.list.map((x) => x.done.min), [120, 30]);
+});
+test('Morgen-Check: Ampel, Schmerzen und Krankheit gehen vor, eigener Ruhepuls', () => {
+  const ok = { sleepQ: 2, tired: 1, sore: 1, pain: 0, sick: 0 }, L = (x, h) => C.readiness({ ...ok, ...x }, h).level; assert.ok(C.checkDone(ok) && !C.checkDone({ sleepQ: 2, tired: 1 }));
+  assert.equal(L({}), 'ok'); assert.equal(L({ tired: 3, sore: 3 }), 'watch'); assert.equal(L({ sleepQ: 0, tired: 5 }), 'easy'); assert.equal(L({ pain: 1 }), 'watch'); assert.equal(L({ pain: 1, tired: 5 }), 'easy'); assert.equal(L({ pain: 2 }), 'rest'); assert.equal(L({ sick: 1 }), 'rest');
+  const h = Array.from({ length: 6 }, () => ({ hr: 50 })); assert.equal(L({ tired: 3, hr: 58 }, h), 'watch'); assert.equal(L({ tired: 3, hr: 55 }, h), 'ok'); assert.equal(L({ tired: 3, hr: 58 }, h.slice(3)), 'ok');
+  const w = { id: 'a', auto: true, min: 100, rpe: 7, title: 'X' }, e = C.soften(w, 'easy'); assert.deepEqual([e.min, e.rpe, e.auto], [60, 4, undefined]); assert.deepEqual(C.unsoften(e), w); assert.equal(C.soften(e, 'rest').min, 0); assert.deepEqual(C.unsoften(C.soften(e, 'rest')), w);
+});
+test('Wassertage: jeder Tag einmal, geplant ohne Doppelte, Saisonwechsel', () => {
+  const s = C.waterSeason('2026-12-26'); assert.deepEqual(s, { from: '2026-08-01', to: '2027-07-31' }); assert.equal(C.waterSeason('2026-08-01').from, '2026-08-01'); assert.equal(C.waterSeason('2026-07-31').from, '2025-08-01');
+  const w = (date, sport, done, min = 60) => ({ date, sport, min, ...(done ? { done: { min } } : {}) }), r = C.waterDays([w('2026-07-30', 'sail', 1), w('2026-08-02', 'sail', 1), w('2026-08-02', 'sail', 1), w('2026-09-02', 'run', 1), w('2026-12-20', 'sail'), w('2027-01-16', 'sail'), w('2027-02-01', 'sail'), w('2027-02-02', 'sail', 0, 0)], [{ type: 'camp', date: '2027-01-16', days: 5 }, { type: 'travel', date: '2027-01-20', days: 1 }, { type: 'race', date: '2027-08-01', days: 3 }, { type: 'hol', date: '2027-03-01', days: 9 }], s, '2026-12-26');
+  assert.deepEqual([r.done, r.plan, r.months], [1, 5, { '2026-08': 1 }]);
+});
+test('Analyse zu Segel-Einheiten: eigenes Boot, mehrdeutig bleibt leer, fehlende Tage', () => {
+  const t = (h) => new Date(`2026-12-20T${h}`).getTime(), w = [{ id: 1, date: '2026-12-20', time: '10:00', sport: 'sail', ext: 'i:1', done: { min: 120 } }], v = (id, boat, start = t('10:10')) => ({ ext: 'v:' + id, boat, start, min: 100, sail: { id, tackLoss: 8 } });
+  assert.equal(matchSail(w, [v('a', 'A')]).changed[0].done.sail.id, 'a'); assert.equal(matchSail(w, [v('a', 'A'), v('b', 'B')]).changed.length, 0); assert.equal(matchSail(w, [v('a', 'A'), v('b', 'B')], ['B']).changed[0].done.sail.id, 'b'); assert.equal(matchSail(w, [v('a', 'A')], ['B']).changed.length, 0);
+  assert.deepEqual(matchSail(w, [v('c', 'A', new Date('2026-12-18T10:00').getTime())]).missing, ['2026-12-18']); assert.equal(matchSail(matchSail(w, [v('a', 'A')]).changed, [v('a', 'A')]).changed.length, 0);
+});
+test('Plan: Wassertraining nur als Platzhalter', () => {
+  const b = P.build({ ...PLAN, open: true }, { events: EV }).workouts, s = b.filter((x) => x.sport === 'sail' && !/^Wettkampf/.test(x.title)); assert.ok(s.length > 20 && s.every((x) => x.title === 'Segeln' && /Trainer/.test(x.note))); assert.ok(b.some((x) => x.sport === 'gym' && /Hauptteil/.test(x.note)));
 });

@@ -15,12 +15,24 @@ export function vakarosSessions(days = 60) {
       if (!db.objectStoreNames.contains('sessions')) { db.close(); return res([]); }
       const t = db.transaction('sessions', 'readonly'), q = t.objectStore('sessions').index('start').openCursor(IDBKeyRange.lowerBound(Date.now() - days * 86400000), 'prev');
       q.onsuccess = () => { const c = q.result; if (!c) return; const v = c.value, s = v.summary || {}; // Rohdaten werden sofort verworfen
-        out.push({ ext: 'v:' + v.id, name: v.name || 'Segel-Session', boat: v.boat || '', start: s.start ?? v.start, min: Math.round((s.duration || 0) / 60), kcal: s.kcal || null, sweatMl: s.sweatMl || null }); c.continue(); };
+        out.push({ ext: 'v:' + v.id, name: v.name || 'Segel-Session', boat: v.boat || '', start: s.start ?? v.start, min: Math.round((s.duration || 0) / 60), kcal: s.kcal || null, sweatMl: s.sweatMl || null, sail: sailOf(v.id, s) }); c.continue(); };
       t.oncomplete = () => { db.close(); res(out); }; t.onerror = () => { db.close(); res(null); };
     };
   });
 }
-export const fromVakaros = (v) => ({ date: iso(v.start), time: hhmm(v.start), sport: 'sail', title: v.name, min: v.min, rpe: 5, ext: v.ext, done: { min: v.min, kcal: v.kcal, sweatMl: v.sweatMl, src: 'Vakaros Analyse' } });
+// Kennzahlen aus der Analyse, so wie sie dort auf der Session-Karte stehen (Tempo in Knoten, Strecke in m)
+const sailOf = (id, s) => ({ id, end: s.end ?? null, ...Object.fromEntries(['distance', 'maxSpeed', 'avgSpeed', 'nTacks', 'nGybes', 'tackLoss', 'tackAngle', 'vmgUp', 'vmgDown', 'tws'].filter((k) => Number.isFinite(s[k])).map((k) => [k, +s[k].toFixed(2)])), wind: !!s.hasWindSensor, issues: (s.issues || []).length });
+// Analyse-Sessions zu schon erledigten Segel-Einheiten finden. Mehrere Boote zur selben Zeit: nur das eigene (bekannte) Boot, sonst keins.
+export function matchSail(workouts, sessions, boats = []) {
+  const out = [], used = new Set(), ids = new Set(workouts.map((w) => w.ext));
+  for (const w of workouts) if (w.sport === 'sail' && w.done && w.time) {
+    const own = sessions.find((v) => v.ext === w.ext), a = new Date(`${w.date}T${w.time}`).getTime(), b = a + (w.done.min || 0) * 60000, hit = own ? [own] : sessions.filter((v) => !ids.has(v.ext) && Math.min(b, v.start + v.min * 60000) - Math.max(a, v.start) > 10 * 60000), mine = hit.length > 1 || (boats.length && !own) ? hit.filter((v) => boats.includes(v.boat)) : hit;
+    if (mine.length === 1) { used.add(mine[0].ext); if (JSON.stringify(w.done.sail) !== JSON.stringify(mine[0].sail)) out.push({ ...w, done: { ...w.done, sail: mine[0].sail } }); }
+  }
+  const days = new Set(workouts.filter((w) => w.sport === 'sail' && w.done).map((w) => w.date));
+  return { changed: out, missing: [...new Set(sessions.filter((v) => !ids.has(v.ext) && !used.has(v.ext)).map((v) => iso(v.start)))].filter((d) => !days.has(d)) };
+}
+export const fromVakaros = (v) => ({ date: iso(v.start), time: hhmm(v.start), sport: 'sail', title: v.name, min: v.min, rpe: 5, ext: v.ext, done: { min: v.min, kcal: v.kcal, sweatMl: v.sweatMl, src: 'Vakaros Analyse', sail: v.sail } });
 
 // ---- Garmin-Datei (.fit, .zip, .tcx, .gpx) ----
 const FIT_SPORT = { 1: 'run', 2: 'bike', 5: 'swim', 10: 'gym', 4: 'other', 7: 'ball', 8: 'ball', 15: 'row', 32: 'sail', 43: 'mob', 62: 'hiit' };

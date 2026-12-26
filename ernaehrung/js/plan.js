@@ -65,8 +65,9 @@ const WANT = { // Reihenfolge der Haupt- und Landeinheiten, Anteil Land
   peak: [['race', 'start', 'speed'], ['gym', 'mob'], 0.25], taper: [['easy', 'start', 'tech'], ['mob', 'end'], 0.25],
 };
 const r5 = (x) => Math.round(x / 5) * 5;
-function unit(key, min, { sport, wk, title }) {
+function unit(key, min, { sport, wk, title, open }) {
   const d = DRY[key], m = d ? null : (sport === 'sail' ? SAIL : MAIN)[key], [name, rpe, goal, mains] = d ? d.slice(1) : m; min = Math.max(20, r5(min));
+  if (open && !d && sport === 'sail') return { sport, title: 'Segeln', min, rpe: key === 'easy' ? 4 : 5, note: 'Inhalt kommt vom Trainer oder der Trainerin.' };
   const warm = Math.max(5, Math.min(15, r5(min * 0.15))), cool = Math.max(5, Math.min(10, r5(min * 0.1)));
   return { sport: d ? d[0] : sport, title: title || name, min, rpe, note: `Ziel: ${goal}\nAufwärmen ${warm} min: ${d || sport !== 'sail' ? 'locker beginnen, Gelenke bewegen' : 'locker einfahren, 4 Wenden und 4 Halsen'}\nHauptteil ${min - warm - cool} min: ${mains[wk % mains.length]}\nAusklang ${cool} min: locker, dann kurz notieren, was gut war` };
 }
@@ -77,7 +78,7 @@ export function build(plan, { events = [], workouts = [], age = 18, sport = 'sai
   const after = (t, d, n) => events.some((e) => typeOf(e) === t && endOf(e) < d && daysBetween(endOf(e), d) <= n);
   const put = (d, ...u) => { if (d < from || taken.has(d) || plan.skip?.[d]) return; u.forEach((x, i) => out.push({ id: `p:${d}:${i}`, date: d, time: x.time, auto: true, ...x })); };
   for (const w of weeks) {
-    const ctx = { sport, wk: w.no }, normal = [], end = addDays(w.mon, 6);
+    const ctx = { sport, wk: w.no, open: plan.open }, normal = [], end = addDays(w.mon, 6);
     // Eigene und erledigte Einheiten zählen zum Wochenumfang
     const own = workouts.filter((x) => taken.has(x.date) && (!x.auto || x.done) && x.date >= w.mon && x.date <= end), ownMin = own.reduce((s, x) => s + (x.done?.min ?? x.min ?? 0), 0), fixed = [0, 1, 2, 3, 4, 5, 6].filter((i) => on('base', addDays(w.mon, i))).length; let extra = 0;
     for (let i = 0; i < 7; i++) {

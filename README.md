@@ -125,6 +125,8 @@ Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt
 - **Training:** Woche/Monat, geplant und erledigt, Belastung, Termine. Übernahme aus Garmin-Dateien, Vakaros-Sessions
   (nur im selben Browser) und Intervals.icu.
 - **Trainingsplan:** rückwärts vom Hauptwettkampf in Blöcken mit leichten Wochen, mit Trainingslager, Trainingswettkampf, Ferien und Krankheit.
+- **Morgen-Check:** Schlaf, Müdigkeit, Muskelkater, Schmerzen, krank; schlägt bei Bedarf leichteres Training oder Pause vor (`readiness` in `calc.js`).
+- **Wassertage:** Tage mit erledigtem Segeln je Saison, dazu geplante. Kennzahlen aus der Vakaros Analyse stehen an der Einheit und im Verlauf; `../#s=<Kennung>` öffnet die Session.
 - **Jahresplan laden:** Excel-Kalender (.xlsx) mit Datumszeile je Monat, farbigen Balken und Farblegende; Vorschau vor dem Übernehmen, nur lokal.
   Neu berechnet werden nur künftige, unveränderte Plan-Einheiten (`auto`); Eigenes, Geändertes und Erledigtes bleibt.
 - **Verlauf:** Energie, Belastung, Form, Schlaf, Nährstoffe, Blutwerte, CSV-Export.

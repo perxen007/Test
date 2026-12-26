@@ -103,6 +103,19 @@ function eaNote() {
   if (s.level === 'watch') return `<div class="note"><b>Etwas mehr essen wäre gut.</b> In den letzten Tagen (${s.n} vollständig erfasst) war die Energie neben dem Training eher knapp.</div>`;
   return '';
 }
+// Morgen-Check: antippen genügt, wird sofort gespeichert
+const CHECK = [['sleepQ', 'Schlaf', [[2, 'gut'], [1, 'mittel'], [0, 'schlecht']]], ['tired', 'Müde?', [[1, 'fit'], [3, 'etwas'], [5, 'sehr']]], ['sore', 'Muskelkater?', [[1, 'nein'], [3, 'etwas'], [5, 'stark']]], ['pain', 'Schmerzen?', [[0, 'nein'], [1, 'leicht'], [2, 'stark']]], ['sick', 'Krank?', [[0, 'nein'], [1, 'ja']]]];
+const LEVEL = { ok: ['Alles gut', 'Du kannst trainieren wie geplant.'], watch: ['Achte heute auf dich', 'Trainiere wie geplant, aber hör früher auf, wenn es sich nicht gut anfühlt.'], easy: ['Heute besser leichter', 'Dein Körper braucht Erholung. Kürzer und locker bringt heute mehr als hart.'], rest: ['Heute Pause', 'Heute kein Training.'] };
+function checkCard(b, ws) {
+  const bucket = (k, v) => (v == null || v === '' ? null : k === 'tired' || k === 'sore' ? (v >= 4 ? 5 : v === 3 ? 3 : 1) : +v), done = C.checkDone(b), open = !done || st.check;
+  const rows = CHECK.map(([k, t, o]) => { const v = bucket(k, b[k]); return `<div class="chkrow"><span>${t}</span><div class="seg" role="group" aria-label="${t}">${o.map(([n, l]) => `<button data-a="chk" data-k="${k}" data-n="${n}" aria-pressed="${v === n}">${l}</button>`).join('')}</div></div>`; }).join('');
+  if (!done) return `<section class="card"><h2>Kurzer Check: Wie geht’s dir heute?</h2>${rows}</section>`;
+  const r = C.readiness(b, range(28, C.addDays(today(), -1)).map((x) => S.body.get(x) || {})), [t, txt] = LEVEL[r.level], race = evOn(today()).some((e) => P.typeOf(e) === 'race'), todo = ws.filter((w) => !w.done), soft = todo.filter((w) => w.was), act = todo.filter((w) => !w.was && w.min > 0), bad = range(4, today()).filter((x) => { const y = S.body.get(x); return y && C.checkDone(y) && ['easy', 'rest'].includes(C.readiness(y).level); }).length;
+  const more = r.cause === 'sick' ? 'Mit Fieber keinen Sport machen. Wird es nicht besser, geh zum Arzt.' : r.cause === 'pain' ? (r.level === 'rest' ? 'Sag deinem Trainer und deinen Eltern Bescheid und lass es ärztlich anschauen, wenn es nicht schnell besser wird.' : 'Schone die Stelle und sag deinem Trainer Bescheid. Wird es beim Training schlimmer, hör auf.') : '';
+  return `<section class="card"><div class="row"><h2 class="grow">${{ ok: '🟢', watch: '🟡', easy: '🟠', rest: '🔴' }[r.level]} ${t}</h2><button class="btn sm" data-a="chkopen">${open ? 'Fertig' : 'Ändern'}</button></div><p>${txt}${r.why.length ? ` <span class="muted">(${r.why.join(', ')})</span>` : ''}</p>${more ? `<p style="margin-top:6px">${more}</p>` : ''}
+    ${race && r.level !== 'ok' ? '<p style="margin-top:6px">Heute ist Wettkampf. Besprich mit deinem Trainer, ob du startest.</p>' : ''}${bad >= 3 ? '<p class="note bad">Das geht schon mehrere Tage so. Sprich mit deinem Trainer oder deinen Eltern.</p>' : ''}
+    <div class="row" style="margin-top:10px">${!race && act.length && ['easy', 'rest'].includes(r.level) ? `<button class="btn pri" data-a="soften" data-l="${r.level}">${r.level === 'rest' ? 'Training heute streichen' : 'Training heute leichter machen'}</button>` : ''}${soft.length ? '<button class="btn" data-a="unsoften">Training wieder wie geplant</button>' : ''}${r.cause === 'sick' && !evOn(today()).some((e) => P.typeOf(e) === 'sick') ? '<button class="btn" data-a="ev" data-t="sick">Krank eintragen</button>' : ''}</div>${open ? rows : ''}</section>`;
+}
 function vToday() {
   const d = st.date, p = person(d), n = need(d), e = eaten(d), ws = onDay('workouts', d), ms = onDay('meals', d), b = body(d);
   const portions = SLOTS.filter((_, i) => ms.filter((m) => slotOf(m.time) === i).reduce((s, m) => s + C.total(m.items).p, 0) >= 15).length;
@@ -112,7 +125,7 @@ function vToday() {
   const wk = range(7, d).map(dayInfo).filter((x) => x.has), ref = C.microRef(p, n.kcal);
   return `<div class="head"><div><h1>${d === today() ? 'Heute' : dLong(d)}</h1><p class="muted">${d === today() ? dLong(d) + ' · ' : ''}${n.corridor.label}${next ? ` · ${days ? `noch ${days} ${days === 1 ? 'Tag' : 'Tage'} bis ${esc(next.name)}` : esc(next.name)}` : ''}</p></div>
     <div class="row"><button class="btn sq" data-a="day" data-n="-1" aria-label="Tag zurück">‹</button>${d !== today() ? '<button class="btn" data-a="day" data-n="0">Heute</button>' : ''}<button class="btn sq" data-a="day" data-n="1" aria-label="Tag vor">›</button></div></div>
-  ${d === today() ? eaNote() : ''}${tape(d, ws, ms)}
+  ${d === today() ? eaNote() + checkCard(b, ws) : ''}${tape(d, ws, ms)}
   <div class="cols"><div>
     <section class="card"><div class="row nowrap"><div class="grow">${hideK() ? `<div class="big">${pct} %</div><p class="muted">deines Energiebedarfs gegessen</p>` : `<div class="big">${de(r10(e.kcal))} kcal</div><p class="muted">gegessen, Bedarf etwa ${de(lo)}–${de(hi)} kcal</p>`}</div><button class="btn pri" data-a="add">＋ Essen</button></div>
       ${meter('c', e.c, n.cRange)}${meter('p', e.p, n.pRange)}${meter('f', e.f, n.fRange)}
@@ -380,14 +393,17 @@ function vTraining() {
     const m0 = C.addDays(mon, 3).slice(0, 7), start = C.monday(m0 + '-01'), days = Array.from({ length: 42 }, (_, i) => C.addDays(start, i)).filter((d, i) => i < 35 || C.addDays(start, 35).slice(0, 7) === m0);
     cal = `<div class="month">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((x) => `<span class="muted small">${x}</span>`).join('')}${days.map((d) => { const l = onDay('workouts', d); return `<button data-a="pick" data-d="${d}" class="${d.slice(0, 7) === m0 ? '' : 'off'}${d === t ? ' today' : ''}" aria-label="${dLong(d)}, ${l.length} Einheiten"><b>${+d.slice(8)}</b><span>${evOn(d).map(evIcon).join('')}${l.map((x) => C.SPORTS[x.sport][1]).join('')}</span>${l.length ? `<span class="muted">${dur(l.reduce((s, x) => s + C.minutes(x), 0))}</span>` : ''}</button>`; }).join('')}</div>`;
   }
+  const sails = prof().sport === 'sail' || all_.some((x) => x.sport === 'sail');
   const isPlan = st.cal === 'plan', title = isPlan ? 'Trainingsplan' : st.cal === 'week' ? `${dShort(mon)} – ${dShort(week[6])}` : C.fromIso(C.addDays(mon, 3)).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
   return `<div class="head"><div><h1>${title}</h1>${isPlan ? '' : `<p class="muted">${ph && !pw ? `Phase: ${C.PHASES[ph.phase][0]} · ` : ''}${dur(w.doneMin)} von ${dur(w.planMin)} trainiert · Belastung ${de(w.doneLoad)}${w.planLoad ? ` von ${de(w.planLoad)} geplant` : ''}</p>`}</div>
     <div class="row"><div class="seg">${[['week', 'Woche'], ['month', 'Monat'], ['plan', 'Plan']].map(([k, n]) => `<button data-a="cal" data-v="${k}" aria-pressed="${st.cal === k}">${n}</button>`).join('')}</div>${isPlan ? '' : '<span class="row nowrap"><button class="btn sq" data-a="wknav" data-n="-1" aria-label="Zurück">‹</button><button class="btn" data-a="wknav" data-n="0">Heute</button><button class="btn sq" data-a="wknav" data-n="1" aria-label="Weiter">›</button></span>'}</div></div>
   ${!isPlan && ramp ? `<div class="note bad"><b>Großer Sprung:</b> Diese Woche ist ${Math.round((ramp.ratio - 1) * 100)} % belastender als der Schnitt der letzten Wochen. Langsamer steigern senkt das Risiko für Überlastung.</div>` : ''}
+  ${!isPlan && vakMissing.length ? `<div class="note"><b>In der Vakaros Analyse</b> ${vakMissing.length === 1 ? 'gibt es eine Session' : `gibt es Sessions von ${vakMissing.length} Tagen`}, die hier noch fehlen. <button class="link" data-a="import">Übernehmen</button></div>` : ''}
   ${st.cal === 'week' && pw ? `<div class="note"><b>Woche ${pw.no} von ${pw.of} · ${C.PHASES[pw.phase][0]} · ${weekKind(pw)}</b><br>${P.FOCUS[pw.phase]}</div>` : ''}
   ${cal}
   ${isPlan ? '' : `<div class="row" style="margin:12px 0"><button class="btn pri" data-a="newwk" data-d="${week.includes(t) ? t : mon}">＋ Einheit</button><button class="btn" data-a="copyweek">Woche in die nächste kopieren</button><button class="btn" data-a="import">Training holen</button></div>`}
-  <section class="card"${isPlan ? ' style="margin-top:12px"' : ''}><div class="row"><h2 class="grow">Termine</h2><button class="btn sm" data-a="ev">＋ Termin</button><button class="btn sm" data-a="year">Jahresplan laden</button>${isPlan ? '' : `<button class="btn sm" data-a="${plan() ? 'toplan' : 'planedit'}">${plan() ? 'Zum Plan' : 'Plan erstellen'}</button>`}</div>
+  ${sails ? waterCard() : ''}
+  <section class="card" style="margin-top:12px"><div class="row"><h2 class="grow" style="min-width:90px">Termine</h2><button class="btn sm" data-a="ev">＋ Termin</button><button class="btn sm" data-a="year">Jahresplan laden</button>${isPlan ? '' : `<button class="btn sm" data-a="${plan() ? 'toplan' : 'planedit'}">${plan() ? 'Zum Plan' : 'Plan erstellen'}</button>`}</div>
     ${ev.length ? `<div class="list">${ev.slice(0, 8).map(evRow).join('')}</div>${ev.length > 8 ? `<details><summary>Alle ${ev.length} Termine</summary><div class="list">${ev.slice(8).map(evRow).join('')}</div></details>` : ''}` : '<p class="muted">Trag deinen Hauptwettkampf mit Priorität A ein oder lade euren Jahresplan. Dann kann die App einen Plan bis dahin erstellen.</p>'}</section>`;
 }
 function planSheet() {
@@ -398,13 +414,14 @@ function planSheet() {
   sheet(p ? 'Plan ändern' : 'Plan erstellen', `${field('Hauptwettkampf', sel('pev', n.eventId, races.map((e) => [e.id, `${e.name}, ${dShort(e.date)}`])))}<div class="g2">${field('Hauptsportart', sel('psport', sport, Object.entries(C.SPORTS).filter(([k]) => !['gym', 'mob'].includes(k)).map(([k, v]) => [k, v[0]])))}${field('Training zur Zeit (Stunden pro Woche)', numI('phours', n.hours), 'Ehrlich schätzen. Der Plan steigert von hier langsam.')}</div>
     <h3 style="margin-top:14px">Wann hast du Zeit?</h3><p class="muted small">Minuten pro Tag, 0 = frei. Mindestens ein freier Tag pro Woche muss sein.</p>
     <div class="avail">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((d, i) => `<div><b>${d}</b>${numI(`pd${i}`, n.days[i].min || 0, `aria-label="${d}: Minuten"`)}<input type="time" name="pt${i}" value="${n.days[i].time || (i > 4 ? '10:00' : '16:30')}" aria-label="${d}: Beginn"><label class="chk" data-wasser><input type="checkbox" name="pw${i}"${n.days[i].water ? ' checked' : ''}> Boot</label></div>`).join('')}</div>
+    <label class="chk" data-wasser><input type="checkbox" name="popen"${(p ? p.open : true) ? ' checked' : ''}> Inhalt vom Wassertraining kommt vom Trainer, die App schlägt dafür nichts vor</label>
     <div class="note">Trainingslager, Trainingswettkämpfe (Priorität B oder C) und Ferien trägst du als <b>Termin</b> ein. Der Plan passt sich dann an. Einheiten, die du selbst eingetragen, geändert oder erledigt hast, bleiben erhalten.</div>`, `<button class="btn pri" data-save>${p ? 'Neu berechnen' : 'Plan erstellen'}</button>${p ? '<button class="btn bad" data-del>Plan löschen</button>' : ''}`, () => {
     const boat = () => dlg.querySelectorAll('[data-wasser]').forEach((x) => { x.hidden = val('psport') !== 'sail'; }); boat(); dlg.querySelector('[name=psport]').onchange = boat;
     on('[data-save]', async () => {
       const e = S.events.get(val('pev')), days = Array.from({ length: 7 }, (_, i) => ({ min: nval(`pd${i}`) || 0, time: val(`pt${i}`), water: dlg.querySelector(`[name=pw${i}]`).checked })), hours = nval('phours');
       need1(days.every((d) => d.min >= 0 && d.min <= 300), 'Höchstens 300 Minuten pro Tag'); need1(days.filter((d) => d.min >= 20).length >= 2, 'Bitte mindestens zwei Tage mit Zeit angeben'); need1(days.some((d) => !d.min), 'Bitte mindestens einen Tag pro Woche frei lassen'); need1(hours > 0 && hours <= 30, 'Bitte die Stunden pro Woche angeben');
       const same = p && p.eventId === e.id && p.target >= today(), other = all('phases').some((x) => !x.plan && x.from <= e.date && x.to >= week0); if (other && !confirm('Deine eigenen Phasen in diesem Zeitraum werden durch den Plan ersetzt. Weiter?')) return;
-      const r = await replan({ start: same ? p.start : week0, target: e.date, eventId: e.id, sport: val('psport'), hours, days, skip: same ? p.skip || {} : {} }); close(); st.cal = 'plan'; render(); toast(`${r.workouts.length} Einheiten geplant`);
+      const r = await replan({ start: same ? p.start : week0, target: e.date, eventId: e.id, sport: val('psport'), open: dlg.querySelector('[name=popen]').checked, hours, days, skip: same ? p.skip || {} : {} }); close(); st.cal = 'plan'; render(); toast(`${r.workouts.length} Einheiten geplant`);
     });
     on('[data-del]', async () => { if (!confirm('Plan und alle künftigen, noch unveränderten Plan-Einheiten löschen?')) return; for (const w of all('workouts')) if (w.auto && !w.done && w.date >= today()) await del('workouts', w.id); for (const x of all('phases')) if (x.plan) await del('phases', x.id); await del('kv', 'plan'); close(); render(); });
   });
@@ -423,7 +440,7 @@ function yearPick(r) {
   sheet('Das habe ich erkannt', `<p class="muted">${l.length} kommende Termine${old ? `, ${old} vergangene werden weggelassen` : ''}. Hake ab, was nicht für dich gilt.</p>
     ${r.groups.length ? field('Zu welcher Gruppe gehörst du?', sel('ygrp', kv('yearGroup', ''), [['', 'Bitte wählen'], ...r.groups.map((g) => [g.code, g.code || g.label])]), 'Danach richten sich Schulferien und Termine „nur für …“.') : ''}
     ${races.length ? field('Hauptwettkampf', sel('ymain', cur && races.some((e) => id(e) === cur.id) ? cur.id : main ? id(main) : '', [['', 'Keiner'], ...races.map((e) => [id(e), `${e.name}, ${dShort(e.date)}`])]), 'Nur ein Vorschlag. Frag im Zweifel deinen Trainer.') : ''}
-    <h3 style="margin:14px 0 4px">Lager und Regatten</h3>${big.map((e) => `<label class="chk"><input type="checkbox" data-y="${l.indexOf(e)}"${dup(e) ? '' : ' checked'}><span>${P.EVENTS[e.kind][1]} <b>${esc(e.name)}</b> <span class="muted small">${span(e)}${dup(e) ? ' · schon eingetragen' : ''}${e.unsure ? ' · <b>noch unsicher</b>' : ''}${e.note ? `<br>${esc(e.note)}` : ''}</span></span></label>`).join('')}
+    <h3 style="margin:14px 0 4px">Trainingslager und Regatten</h3>${big.map((e) => `<label class="chk"><input type="checkbox" data-y="${l.indexOf(e)}"${dup(e) ? '' : ' checked'}><span>${P.EVENTS[e.kind][1]} <b>${esc(e.name)}</b> <span class="muted small">${span(e)}${dup(e) ? ' · schon eingetragen' : ''}${e.unsure ? ' · <b>noch unsicher</b>' : ''}${e.note ? `<br>${esc(e.note)}` : ''}</span></span></label>`).join('')}
     ${rest.length ? `<h3 style="margin:14px 0 4px">Weitere Tage</h3>${rest.map(([k, x]) => `<label class="chk"><input type="checkbox" data-k="${k}" checked><span>${P.EVENTS[k][1]} <b>${k === 'off' ? 'Layday / frei' : P.EVENTS[k][0]}</b> <span class="muted small">${x.length} × · ${x.slice(0, 12).map(span).join(', ')}${x.length > 12 ? ' …' : ''}</span></span></label>`).join('')}` : ''}
     <div class="note">Lädst du später eine neue Version, ersetzt sie die kommenden Termine aus der alten. Was du selbst eingetragen oder geändert hast, bleibt.</div>`, '<button class="btn pri" data-save>Übernehmen</button><button class="btn" data-back>Andere Datei</button>', () => {
     const g = dlg.querySelector('[name=ygrp]'), only = () => { for (const c of dlg.querySelectorAll('[data-y]')) { const e = l[+c.dataset.y]; if (e.only.length && g?.value) c.checked = e.only.includes(g.value) && !dup(e); } }; if (g) { g.onchange = only; only(); }
@@ -443,7 +460,7 @@ const skipDay = async (d) => { const p = plan(); if (p) await setKv('plan', { ..
 function openWk(w, d) {
   const n = w || { date: d || st.date, sport: prof().sport || 'sail', min: 90, rpe: 5, time: '16:00', title: '' }, dn = n.done;
   const rpe = (name, v) => `<select name="${name}">${['', 'sehr leicht', 'leicht', 'locker', 'etwas anstrengend', 'mittel', 'anstrengend', 'hart', 'sehr hart', 'extrem', 'maximal'].map((t, i) => (i ? `<option value="${i}"${i === Math.round(v) ? ' selected' : ''}>${i} – ${t}</option>` : '')).join('')}</select>`;
-  sheet(w ? 'Einheit' : 'Neue Einheit', `<div class="g2">${field('Sportart', sel('sport', n.sport, Object.entries(C.SPORTS).map(([k, v]) => [k, v[0]])))}${field('Titel', inp('title', n.title, 'maxlength="80"'))}</div>
+  sheet(w ? 'Einheit' : 'Neue Einheit', `${dn?.sail ? sailBox(dn.sail) : ''}<div class="g2">${field('Sportart', sel('sport', n.sport, Object.entries(C.SPORTS).map(([k, v]) => [k, v[0]])))}${field('Titel', inp('title', n.title, 'maxlength="80"'))}</div>
     <div class="g2">${field('Tag', inp('date', n.date, 'type="date"'))}${field('Beginn', inp('time', n.time, 'type="time"'))}</div>
     <div class="g2">${field('Geplante Dauer (min)', numI('min', n.min))}${field('Geplante Anstrengung', rpe('rpe', n.rpe))}</div>
     ${field('Inhalt', `<textarea name="note" rows="${n.note ? 7 : 3}" placeholder="z. B. 15 min einfahren, 3 Startübungen, 4 kurze Kreuzen">${esc(n.note)}</textarea>`)}
@@ -456,7 +473,7 @@ function openWk(w, d) {
       const sport = val('sport'), r = { ...n, sport, title: val('title') || C.SPORTS[sport][0], date: val('date'), time: val('time'), min: nval('min') || 0, rpe: +val('rpe'), note: val('note') };
       const dd = dlg.querySelector('[name=done]').checked; need1(r.date, 'Bitte einen Tag wählen'); need1(dd || (r.min > 0 && r.min <= 1440), 'Bitte die Dauer in Minuten eingeben');
       if (dd) { r.done = { ...dn, min: nval('dmin') || r.min, rpe: +val('drpe'), kcal: nval('dkcal'), note: val('dnote') }; need1(r.done.min > 0 && r.done.min <= 1440, 'Bitte die tatsächliche Dauer eingeben'); } else delete r.done;
-      if (r.auto) { delete r.auto; if (r.date !== n.date) await skipDay(n.date); }
+      delete r.was; if (r.auto) { delete r.auto; if (r.date !== n.date) await skipDay(n.date); }
       const rep = +val('rep') || 1; await putMany('workouts', Array.from({ length: rep }, (_, i) => ({ ...r, id: i || !r.id ? uid() : r.id, date: C.addDays(r.date, 7 * i), ...(i ? { done: undefined } : {}) })));
       close(); render(); toast('Gespeichert');
     });
@@ -507,6 +524,29 @@ async function icuAuto() { // höchstens einmal pro Stunde, Fehler stören nicht
   if (!secrets().icu || icuBusy || !navigator.onLine || Date.now() - kv('icuLast', 0) < 36e5) return; icuBusy = true;
   try { const r = await icuSync(14, true); if (!dlg.open) render(); if (r.added) toast(`${r.added} neue ${r.added === 1 ? 'Aktivität' : 'Aktivitäten'} von Intervals.icu`); } catch (e) { console.warn(e); } finally { icuBusy = false; }
 }
+// ---- Vakaros Analyse: Kennzahlen zu Segel-Einheiten dazuholen (still, höchstens stündlich) ----
+const kn = (v) => `${de(v, 1)} kn`;
+let vakMissing = [], vakAt = 0;
+async function vakAuto(force) {
+  if (!prof() || (!force && Date.now() - vakAt < 36e5)) return; vakAt = Date.now();
+  try { const l = await L.vakarosSessions(120); if (!l?.length) return; const m = L.matchSail(all('workouts').filter((w) => w.date >= C.addDays(today(), -121)), l, kv('myBoats', [])); if (m.changed.length) await putMany('workouts', m.changed); vakMissing = m.missing.filter((d) => d >= C.addDays(today(), -14)); if ((m.changed.length || vakMissing.length) && !dlg.open) render(); } catch (e) { console.warn(e); }
+}
+const sailRows = (s) => [['Strecke', s.distance && `${de(s.distance / 1852, 1)} sm`], ['Höchstes Tempo', s.maxSpeed && kn(s.maxSpeed)], ['Wenden / Halsen', s.nTacks != null && `${s.nTacks} / ${s.nGybes ?? 0}`], ['Verlust je Wende', s.tackLoss != null && `${de(s.tackLoss, 1)} m`], ['Höhe machen (VMG)', s.vmgUp && kn(Math.abs(s.vmgUp))], ['Vor dem Wind (VMG)', s.vmgDown && kn(Math.abs(s.vmgDown))], ['Wind gemessen', s.wind && s.tws && kn(s.tws)]].filter(([, v]) => v);
+const sailBox = (s) => `<div class="note"><b>Aus der Vakaros Analyse</b><table><tbody>${sailRows(s).map(([k, v]) => `<tr><td>${k}</td><td class="right">${v}</td></tr>`).join('')}</tbody></table>${s.issues ? '<p class="small">Die Analyse meldet Hinweise zur Datenqualität. Schau dort nach.</p>' : ''}<a class="btn sm" style="margin-top:8px" href="../#s=${encodeURIComponent(s.id)}">In der Analyse öffnen</a></div>`;
+// ---- Wassertage ----
+const water = () => ({ start: '08-01', goal: 140, extra: 0, ...kv('water', {}) });
+function waterCard() {
+  const w = water(), sea = C.waterSeason(today(), w.start), r = C.waterDays(all('workouts'), all('events'), sea, today()), n = r.done + (w.extra?.[sea.from] || 0), pct = Math.min(100, n / w.goal * 100), ms = Object.entries(r.months).sort();
+  return `<section class="card" id="water"><div class="row"><h2 class="grow">Wassertage</h2><button class="btn sm" data-a="water">Ändern</button></div><p><b class="big">${n}</b> <span class="muted">von ${w.goal} seit ${C.fromIso(sea.from).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' })}</span></p><div class="wbar" role="img" aria-label="${n} von ${w.goal} Wassertagen"><i style="width:${pct}%"></i><i class="p" style="width:${Math.min(100 - pct, r.plan / w.goal * 100)}%"></i></div>
+    <p class="muted small">Bis zum Ende der Saison noch ${r.plan} geplant, zusammen etwa ${n + r.plan}.${ms.length ? ` ${ms.map(([m, x]) => `${C.fromIso(m + '-01').toLocaleDateString('de-DE', { month: 'short' })} ${x}`).join(' · ')}` : ''}</p></section>`;
+}
+function waterSheet() {
+  const w = water(), sea = C.waterSeason(today(), w.start);
+  sheet('Wassertage', `<p>Gezählt wird jeder Tag mit einer erledigten Segel-Einheit, auch aus Garmin oder der Analyse. Geplant sind Trainingslager, Regatten und Segel-Einheiten aus dem Kalender.</p><div class="g2">${field('Ziel pro Saison', numI('wgoal', w.goal))}${field('Saison beginnt im', sel('wstart', w.start, Array.from({ length: 12 }, (_, i) => [`${String(i + 1).padStart(2, '0')}-01`, new Date(2026, i, 1).toLocaleDateString('de-DE', { month: 'long' })])))}${field('Tage nachtragen', numI('wextra', w.extra?.[sea.from] || 0), 'Tage dieser Saison, die nicht in der App stehen')}</div><p class="muted small">Das Ziel ist eine Orientierung. Bei Schmerzen oder Krankheit zählt Erholung mehr als ein Wassertag.</p>`, '<button class="btn pri" data-save>Speichern</button>', () => on('[data-save]', async () => {
+    const goal = Math.round(nval('wgoal') || 0), x = Math.round(nval('wextra') || 0), start = val('wstart'); need1(goal >= 1 && goal <= 365, 'Das Ziel muss zwischen 1 und 365 liegen'); need1(x >= 0 && x <= 365, 'Bitte 0 bis 365 Tage nachtragen');
+    await setKv('water', { goal, start, extra: { ...(w.extra || {}), [C.waterSeason(today(), start).from]: x } }); close(); render();
+  }));
+}
 async function openImport() {
   const key = secrets().icu;
   sheet('Training holen', `<div class="note"><b>Garmin-Datei</b><p>In Garmin Connect die Aktivität öffnen und „Original exportieren“ wählen. Auch .tcx und .gpx gehen.</p><label class="btn" style="margin-top:8px">Datei wählen<input type="file" multiple accept=".fit,.zip,.tcx,.gpx,application/octet-stream,application/zip" data-fit></label></div>
@@ -521,10 +561,15 @@ async function openImport() {
   if (!l?.length) { el.innerHTML = `<p>${l ? 'In diesem Browser sind keine Sessions der letzten 60 Tage.' : 'Die Sessions sind gerade nicht lesbar.'} Liegen beide Apps einzeln auf dem Home-Bildschirm, nimm stattdessen die Garmin-Datei.</p>`; return; }
   const have = new Set(all('workouts').map((w) => w.ext));
   el.innerHTML = `<p>Nur deine eigenen Sessions anhaken, nicht die anderer Boote.</p>${l.map((v, i) => `<label class="chk"><input type="checkbox" data-v="${i}"${have.has(v.ext) ? ' disabled checked' : ''}><span>${esc(v.name)} <span class="muted small">${dShort(C.iso(v.start))} · ${dur(v.min)}${v.kcal ? ` · ${v.kcal} kcal` : ''}${v.boat ? ` · ${esc(v.boat)}` : ''}</span></span></label>`).join('')}<button class="btn" data-tv>Übernehmen</button>`;
-  on('[data-tv]', async () => { const p = [...el.querySelectorAll('[data-v]:checked:not(:disabled)')].map((c) => L.fromVakaros(l[+c.dataset.v])); need1(p.length, 'Noch nichts angehakt'); const m = await takeIn(p); close(); render(); toast(m); });
+  on('[data-tv]', async () => { const v = [...el.querySelectorAll('[data-v]:checked:not(:disabled)')].map((c) => l[+c.dataset.v]), p = v.map(L.fromVakaros); need1(p.length, 'Noch nichts angehakt'); const m = await takeIn(p); await setKv('myBoats', [...new Set([...kv('myBoats', []), ...v.map((x) => x.boat).filter(Boolean)])]); await vakAuto(true); close(); render(); toast(m); });
 }
 
 // ================= Verlauf =================
+function sailHist(days) { // Werte aus der Analyse, ohne Trainingsvorschlag
+  const l = all('workouts').filter((w) => w.done?.sail && w.date >= days[0] && w.date <= days.at(-1)); if (!l.length) return '';
+  const v = (k, f = (x) => x) => days.map((d) => { const x = l.filter((w) => w.date === d && Number.isFinite(w.done.sail[k])).map((w) => f(w.done.sail[k])); return x.length ? x.reduce((a, b) => a + b, 0) / x.length : null; }), loss = v('tackLoss'), up = v('vmgUp', (x) => Math.abs(x));
+  return `<section class="card"><h2>Segeln, aus der Analyse</h2>${loss.some((x) => x != null) ? `<h3>Verlust je Wende</h3>${chart({ title: 'Verlust je Wende', dates: days, unit: 'm', dec: 1, series: [{ name: 'Verlust je Wende', color: '--s1', type: 'line', join: true, v: loss }] })}` : ''}${up.some((x) => x != null) ? `<h3 style="margin-top:10px">Höhe machen (VMG)</h3>${chart({ title: 'VMG am Wind', dates: days, unit: 'kn', dec: 1, zero: false, series: [{ name: 'VMG am Wind', color: '--s2', type: 'line', join: true, v: up }] })}` : ''}<p class="muted small">Wind und Welle ändern die Werte stark. Vergleiche nur ähnliche Tage. <a href="../">Analyse öffnen</a></p></section>`;
+}
 function vHistory() {
   const n = st.range, days = range(n), inf = days.map(dayInfo), ok = inf.filter((x) => x.complete), p = person(today()), logged = inf.filter((x) => x.has), src = ok.length ? ok : logged;
   const avg = (f) => src.reduce((s, x) => s + f(x), 0) / (src.length || 1), ref = C.microRef(p, src.length ? avg((x) => x.n.kcal) : 2500), ea = C.eaStatus(inf.slice(-7));
@@ -536,6 +581,7 @@ function vHistory() {
     <section class="card"><h2>${hideK() ? 'Kohlenhydrate' : 'Energie'}</h2>${hideK() ? chart({ title: 'Kohlenhydrate je Tag', dates: days, unit: 'g', series: [{ name: 'Gegessen', color: '--s1', type: 'bar', v: inf.map((x) => (x.has ? x.e.c : null)) }], band: inf.map((x) => x.n.cRange) }) : chart({ title: 'Energie je Tag', dates: days, unit: 'kcal', series: [{ name: 'Gegessen', color: '--s1', type: 'bar', v: inf.map((x) => (x.has ? x.e.kcal : null)) }], band: inf.map((x) => x.n.range) })}</section>
     <section class="card"><h2>Trainingsbelastung</h2>${chart({ title: 'Belastung je Tag', dates: days, series: [{ name: 'Belastung (Minuten × Anstrengung)', color: '--s2', type: 'bar', v: F('load') }] })}</section>
     <section class="card"><h2>Fitness, Ermüdung, Form</h2>${chart({ title: 'Fitness, Ermüdung und Form', dates: days, dec: 0, series: [{ name: 'Fitness (42 Tage)', color: '--s1', type: 'line', dots: false, v: F('fit') }, { name: 'Ermüdung (7 Tage)', color: '--s2', type: 'line', dots: false, v: F('fat') }, { name: 'Form', color: '--s3', type: 'line', dots: false, v: F('form') }] })}<p class="muted small">Form über 0 heißt erholt, deutlich unter 0 heißt viel Belastung. Aussagekräftig erst nach etwa sechs Wochen mit eingetragenem Training.</p></section>
+    ${sailHist(days)}
     <section class="card"><h2>Schlaf</h2>${chart({ title: 'Schlaf je Tag', dates: days, unit: 'h', dec: 1, series: [{ name: 'Schlaf', color: '--s3', type: 'bar', v: B('sleep') }] })}</section>
     <section class="card"><h2>Ruhepuls</h2>${chart({ title: 'Ruhepuls', dates: days, unit: '/min', zero: false, series: [{ name: 'Ruhepuls', color: '--s4', type: 'line', join: true, v: B('hr') }] })}</section>
     ${B('weight').some(Boolean) ? `<section class="card"><h2>Gewicht</h2>${chart({ title: 'Gewicht', dates: days, unit: 'kg', dec: 1, zero: false, series: [{ name: 'Gewicht', color: '--s1', type: 'line', join: true, v: B('weight') }] })}${p.age < 18 ? '<p class="muted small">Im Wachstum ist Zunehmen normal und richtig.</p>' : ''}</section>` : ''}
@@ -660,6 +706,9 @@ const ACT = {
   go: (b) => { location.hash = b.dataset.v; }, day: (b) => { const n = +b.dataset.n; st.date = n ? C.addDays(st.date, n) : today(); render(); },
   add: (b) => openMeal(null, b.dataset.slot == null ? undefined : +b.dataset.slot), meal: (b) => openMeal(S.meals.get(b.dataset.id)), move: (b) => { if (Date.now() - dragged > 400) moveSheet(b.dataset.id); },
   wk: (b) => openWk(S.workouts.get(b.dataset.id)), newwk: (b) => openWk(null, b.dataset.d), ev: (b) => openEv(S.events.get(b.dataset.id), b.dataset.t), planedit: planSheet, year: () => yearSheet(), toplan: () => { st.cal = 'plan'; render(); scrollTo(0, 0); }, ideas: () => ideaSheet(), lab: (b) => openLab(S.labs.get(b.dataset.id)),
+  chk: async (b) => { await put('body', { ...body(today()), [b.dataset.k]: +b.dataset.n }); render(); }, chkopen: () => { st.check = !st.check; render(); },
+  soften: async (b) => { await putMany('workouts', onDay('workouts', today()).filter((w) => !w.done && !w.was && w.min > 0).map((w) => C.soften(w, b.dataset.l))); render(); toast(b.dataset.l === 'rest' ? 'Training gestrichen. Gute Erholung!' : 'Training gekürzt und lockerer'); },
+  unsoften: async () => { await putMany('workouts', onDay('workouts', today()).filter((w) => w.was).map(C.unsoften)); render(); }, water: waterSheet,
   drink: async (b) => { const x = body(st.date); await put('body', { ...x, drink: Math.max(0, (x.drink || 0) + +b.dataset.n) }); render(); },
   cal: (b) => { st.cal = b.dataset.v; render(); }, rng: (b) => { st.range = +b.dataset.n; render(); }, pick: (b) => { st.week = C.monday(b.dataset.d); st.cal = 'week'; render(); scrollTo(0, 0); },
   wknav: (b) => { const n = +b.dataset.n; if (!n) st.week = C.monday(today()); else if (st.cal === 'week') st.week = C.addDays(st.week, 7 * n); else { const m = C.fromIso(C.addDays(st.week, 3)); st.week = C.monday(C.iso(new Date(m.getFullYear(), m.getMonth() + n, 4, 12))); } render(); },
@@ -678,8 +727,8 @@ main.addEventListener('change', async (e) => {
 });
 function route() { const v = location.hash.slice(1); st.view = VIEWS[v] ? v : 'heute'; if (dlg.open) close(); render(); scrollTo(0, 0); }
 addEventListener('hashchange', route);
-let lastDay = today(); document.addEventListener('visibilitychange', () => { if (!document.hidden) icuAuto(); if (!document.hidden && today() !== lastDay) { if (st.date === lastDay) st.date = today(); lastDay = today(); if (!dlg.open) render(); } });
+let lastDay = today(); document.addEventListener('visibilitychange', () => { if (!document.hidden) { icuAuto(); vakAuto(); } if (!document.hidden && today() !== lastDay) { if (st.date === lastDay) st.date = today(); lastDay = today(); if (!dlg.open) render(); } });
 wireCharts(main, $('#tip'));
 onOtherTab(async () => { await loadAll().catch(() => {}); useCache = null; if (!dlg.open) render(); });
-try { await loadAll(); route(); icuAuto(); } catch (e) { console.error(e); main.innerHTML = '<div class="note bad"><b>Die Daten lassen sich nicht öffnen.</b> Im privaten Modus des Browsers kann die App nichts speichern. Sonst die App schließen und neu öffnen.</div>'; }
+try { await loadAll(); route(); icuAuto(); setTimeout(vakAuto, 800); } catch (e) { console.error(e); main.innerHTML = '<div class="note bad"><b>Die Daten lassen sich nicht öffnen.</b> Im privaten Modus des Browsers kann die App nichts speichern. Sonst die App schließen und neu öffnen.</div>'; }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch((e) => console.warn(e));

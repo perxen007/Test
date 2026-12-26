@@ -3002,5 +3002,12 @@ async function init() {
   const last = localStore('last');
   if (last && state.sessions.some((s) => s.id === last)) { state.cur = await loadSession(last).catch(() => null); if (state.cur) { $('#current-label').textContent = `${state.cur.rec.name} · ${fmt.date(state.cur.A.summary.start)}`; updateTabs(); renderSessions(); } }
   if (state.simple) setView('home');
+  await openLinked(); addEventListener('hashchange', openLinked);
+}
+// Verweis aus der Kombüse: …/#s=<Kennung> öffnet diese Session
+async function openLinked() {
+  const m = location.hash.match(/^#s=(.+)$/); if (!m) return; let id = m[1]; try { id = decodeURIComponent(id); } catch { /* unverändert */ }
+  history.replaceState(null, '', location.pathname + location.search);
+  const s = state.sessions.find((x) => String(x.id) === id); if (s) await openSession(s.id); else toast('Diese Session ist in diesem Browser nicht gespeichert', 6000);
 }
 init();
