@@ -301,3 +301,26 @@ test('Handy und iPad: nichts ragt seitlich heraus', { skip, timeout: 90000 }, as
     assert.deepEqual(errs, []); await ctx.close();
   }
 });
+
+test('Allergene beim Barcode: Rückfrage, Hinweis, fehlende Angaben, ältere Produkte', { skip, timeout: 60000 }, async () => {
+  const { page, errs, ctx, calls } = await open({ width: 375, height: 812 }), P = (o) => ({ json: { product: { product_name: 'Riegel', nutriments: { 'energy-kcal_100g': 400 }, ...o } } });
+  let answer = P({ allergens_tags: ['en:nuts', 'en:milk'], traces_tags: ['en:peanuts'], ingredients_text_de: 'Zucker, Haselnüsse' }); ctx.mock = () => answer;
+  await page.evaluate(async () => { const s = await import('./js/store.js'); await s.setKv('food', { diet: 'all', allergy: ['nuss'], dislike: '' }); await s.put('foods', { id: 'o:96385074', code: '96385074', name: 'Altes Produkt', n: { kcal: 100 }, portion: 50, src: 'Open Food Facts' }); });
+  const scan = async (c) => { await page.click('[data-w=code]'); await page.fill('[name=ean]', c); await page.click('[data-ean]'); };
+  await page.click('.btn.pri[data-a=add]'); await scan('4006381333931'); await page.waitForSelector('[data-yes]'); assert.match(await tx(page, '#way'), /Riegel enthält Nüsse/); if (SHOTS) await page.screenshot({ path: `${SHOTS}/al1.png` });
+  await page.click('[data-no]'); assert.equal(await page.locator('.it').count(), 0); await scan('4006381333931'); await page.click('[data-yes]'); assert.match(await tx(page, '.it'), /Enthält Nüsse/); assert.equal(calls.length, 1);
+  answer = P({ allergens_tags: ['en:nuts'] }); await scan('96385074'); await page.waitForSelector('[data-yes]'); assert.equal(calls.length, 2, 'Allergene einmal nachgeholt'); assert.match(await tx(page, '#way'), /Altes Produkt enthält Nüsse/); await page.click('[data-no]');
+  answer = P({ product_name: 'Ohne Angaben' }); await scan('4000417025005'); await page.waitForFunction(() => document.querySelectorAll('.it').length === 2); assert.match(await page.locator('.it').last().textContent(), /Keine Angaben zu Allergenen/);
+  await page.locator('#items').scrollIntoViewIfNeeded(); if (SHOTS) await page.screenshot({ path: `${SHOTS}/al2.png` }); await page.click('[data-save]'); await page.waitForSelector('.entry'); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); assert.deepEqual(errs, []); await ctx.close();
+});
+
+test('Pulszonen und Schweiß von der Uhr: Einheit, Erholung, Trinken', { skip, timeout: 60000 }, async () => {
+  for (const [name, o] of [['desk', {}], ['handy', { width: 375, height: 812 }], ['dunkel', { dark: true }]]) {
+    const { page, errs, ctx } = await open(o); await nav(page, 'erholung'); assert.match(await tx(page, '#hrz'), /kommen von Intervals\.icu/);
+    await page.evaluate(async () => { const s = await import('./js/store.js'), c = await import('./js/calc.js'), t = c.iso(Date.now()); await s.putMany('workouts', [0, 1, 2].map((k) => ({ id: 'p' + k, date: c.addDays(t, -k), time: '10:00', sport: 'run', title: 'Lockerer Lauf', min: 50, rpe: 3, ext: 'i:' + k, done: { min: 50, hr: 150, hrMax: 188, sweatMl: 750, hrz: [600, 1200, 600, 400, 200], hrb: [130, 148, 162, 175, 200] } }))); });
+    await nav(page, 'heute'); assert.match(await tx(page, '.fuel'), /geschätzt aus 3 Trainings mit deiner Uhr.*Laut Uhr hast du etwa 0,8 l geschwitzt/);
+    await nav(page, 'erholung'); assert.match(await tx(page, '#hrz'), /locker 60 %.*mittel 20 %.*hart 20 %.*Aus 3 Trainings.*3 locker geplante/); await page.locator('#hrz').scrollIntoViewIfNeeded(); if (SHOTS) await page.screenshot({ path: `${SHOTS}/hr-${name}.png` });
+    await nav(page, 'training'); await page.locator('.wk', { hasText: 'Lockerer Lauf' }).first().click(); assert.match(await tx(page, 'dialog'), /Geplant war locker.*Zone 5 ab 176.*Höchster Puls 188/); if (SHOTS) await page.screenshot({ path: `${SHOTS}/hr2-${name}.png` });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); assert.deepEqual(errs, []); await ctx.close();
+  }
+});

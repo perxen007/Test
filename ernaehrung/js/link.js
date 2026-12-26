@@ -27,7 +27,7 @@ export function matchSail(workouts, sessions, boats = []) {
   const out = [], used = new Set(), ids = new Set(workouts.map((w) => w.ext));
   for (const w of workouts) if (w.sport === 'sail' && w.done && w.time) {
     const own = sessions.find((v) => v.ext === w.ext), a = new Date(`${w.date}T${w.time}`).getTime(), b = a + (w.done.min || 0) * 60000, hit = own ? [own] : sessions.filter((v) => !ids.has(v.ext) && Math.min(b, v.start + v.min * 60000) - Math.max(a, v.start) > 10 * 60000), mine = hit.length > 1 || (boats.length && !own) ? hit.filter((v) => boats.includes(v.boat)) : hit;
-    if (mine.length === 1) { used.add(mine[0].ext); if (JSON.stringify(w.done.sail) !== JSON.stringify(mine[0].sail)) out.push({ ...w, done: { ...w.done, sail: mine[0].sail } }); }
+    if (mine.length === 1) { used.add(mine[0].ext); const sw = !w.done.sweatMl && Math.abs(mine[0].min - w.done.min) <= 0.2 * w.done.min && mine[0].sweatMl; if (sw || JSON.stringify(w.done.sail) !== JSON.stringify(mine[0].sail)) out.push({ ...w, done: { ...w.done, sail: mine[0].sail, ...(sw ? { sweatMl: sw } : {}) } }); }
   }
   const days = new Set(workouts.filter((w) => w.sport === 'sail' && w.done).map((w) => w.date));
   return { changed: out, missing: [...new Set(sessions.filter((v) => !ids.has(v.ext) && !used.has(v.ext)).map((v) => iso(v.start)))].filter((d) => !days.has(d)) };
@@ -75,7 +75,7 @@ export async function icuActivities(key, today, days = 28) {
 export function icuList(l) {
   const secs = (a) => (a.type === 'Sail' ? a.elapsed_time || a.moving_time : a.moving_time || a.elapsed_time) || 0, ok = l.filter((a) => a.start_date_local && secs(a) >= 30);
   return { hidden: l.filter((a) => !secs(a) && (a._note || /strava/i.test(a.source || '') || !a.start_date_local)).length, list: ok.map((a) => { const min = Math.max(1, Math.round(secs(a) / 60));
-    return { date: a.start_date_local.slice(0, 10), time: a.start_date_local.slice(11, 16), sport: icuSport(a.type), title: a.name || a.type, min, rpe: a.icu_rpe || 5, ext: 'i:' + a.id, done: { min, kcal: a.calories || null, tl: a.icu_training_load || undefined, rpe: a.icu_rpe || undefined, hr: a.average_heartrate ? Math.round(a.average_heartrate) : null, src: 'Intervals.icu' } }; }) };
+    return { date: a.start_date_local.slice(0, 10), time: a.start_date_local.slice(11, 16), sport: icuSport(a.type), title: a.name || a.type, min, rpe: a.icu_rpe || 5, ext: 'i:' + a.id, done: { min, kcal: a.calories || null, tl: a.icu_training_load || undefined, rpe: a.icu_rpe || undefined, hr: a.average_heartrate ? Math.round(a.average_heartrate) : null, hrMax: a.max_heartrate || undefined, ...(Array.isArray(a.icu_hr_zone_times) && a.icu_hr_zone_times.some((x) => x > 0) ? { hrz: a.icu_hr_zone_times, hrb: a.icu_hr_zones || undefined } : {}), src: 'Intervals.icu' } }; }) };
 }
 export async function icuWellness(key, today, days = 28) {
   const l = await icu(key, `/wellness?oldest=${addDays(today, -days)}&newest=${today}`);

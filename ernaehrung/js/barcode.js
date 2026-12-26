@@ -68,7 +68,10 @@ export function decodeImage(img, need = 2) {
 }
 
 // ---- Open Food Facts ----
-const OFF = 'https://world.openfoodfacts.org', FIELDS = 'code,product_name,product_name_de,brands,serving_quantity,nutriments';
+const OFF = 'https://world.openfoodfacts.org', FIELDS = 'code,product_name,product_name_de,brands,serving_quantity,nutriments,allergens_tags,traces_tags,ingredients_text_de,ingredients_text';
+// Kennung der Datenbank → eigene Kennung (recipes.js); alles andere nur als Name
+const AL = { gluten: 'gluten', wheat: 'gluten', rye: 'gluten', barley: 'gluten', oats: 'gluten', spelt: 'gluten', hazelnuts: 'nuss', almonds: 'nuss', walnuts: 'nuss', cashews: 'nuss', milk: 'milch', eggs: 'ei', nuts: 'nuss', peanuts: 'erdnuss', soybeans: 'soja', fish: 'fisch', 'sesame-seeds': 'sesam' }, ALX = { celery: 'Sellerie', mustard: 'Senf', crustaceans: 'Krebstiere', molluscs: 'Weichtiere', lupin: 'Lupine', 'sulphur-dioxide-and-sulphites': 'Sulfite' };
+const tags = (l) => [...new Set((Array.isArray(l) ? l : []).map((t) => String(t).replace(/^\w\w:/, '')).map((t) => AL[t] || ALX[t] || (t === 'none' ? '' : t)).filter(Boolean))]; // Unbekanntes lieber so zeigen als verschweigen
 const MAP = { kcal: ['energy-kcal', 1], p: ['proteins', 1], c: ['carbohydrates', 1], f: ['fat', 1], fib: ['fiber', 1], sug: ['sugars', 1], sat: ['saturated-fat', 1], na: ['sodium', 1e3], ca: ['calcium', 1e3], fe: ['iron', 1e3], mg: ['magnesium', 1e3], zn: ['zinc', 1e3], k: ['potassium', 1e3],
   vd: ['vitamin-d', 1e6], b12: ['vitamin-b12', 1e6], fol: ['vitamin-b9', 1e6], vc: ['vitamin-c', 1e3], va: ['vitamin-a', 1e6], b1: ['vitamin-b1', 1e3], b2: ['vitamin-b2', 1e3], b6: ['vitamin-b6', 1e3], ve: ['vitamin-e', 1e3], iod: ['iodine', 1e6], se: ['selenium', 1e6] };
 export function offFood(pr) {
@@ -77,7 +80,9 @@ export function offFood(pr) {
   if (n.kcal == null && N['energy_100g'] != null) n.kcal = Math.round(N['energy_100g'] / 4.184);
   const name = (pr.product_name_de || pr.product_name || '').trim();
   if (!name || n.kcal == null) return null;
-  return { id: 'o:' + pr.code, name: pr.brands ? `${name} (${pr.brands.split(',')[0].trim()})` : name, n, portion: +pr.serving_quantity || 100, code: pr.code, src: 'Open Food Facts' };
+  // al = enthalten, tr = Spuren, alk = gibt es überhaupt Angaben?
+  const al = tags(pr.allergens_tags), tr = tags(pr.traces_tags).filter((x) => !al.includes(x)), ing = String(pr.ingredients_text_de || pr.ingredients_text || '').trim().slice(0, 2000);
+  return { al, tr, alk: !!(al.length || ing), ing, id: 'o:' + pr.code, name: pr.brands ? `${name} (${pr.brands.split(',')[0].trim()})` : name, n, portion: +pr.serving_quantity || 100, code: pr.code, src: 'Open Food Facts' };
 }
 async function get(url) {
   let r; try { r = await fetch(url); } catch { throw new Error('Open Food Facts ist nicht erreichbar – Internet prüfen'); }
