@@ -85,12 +85,13 @@ export function mealTarget(need, eaten, kind, doneKinds = []) {
   const f = SHARE[kind] / open; // nie sehr kleine Portionen vorschlagen, auch wenn schon viel gegessen wurde
   return { kcal: lim((need.kcal - eaten.kcal) * f, need.kcal), p: lim((need.p - eaten.p) * f, need.p), c: lim((need.c - eaten.c) * f, need.c) };
 }
+export const portion = (r, kcal) => Math.min(1.75, Math.max(0.75, Math.round(kcal / r.sum.kcal * 4) / 4)); // Portionsgröße in Viertelschritten
 // when: 'before' = Training in den nächsten Stunden (fettarm, wenig Ballaststoffe), 'after' = danach (Kohlenhydrate + Protein)
 export function suggest({ kind, target, when = null, maxMin = 0, have = '', prefs = {} }, list = RECIPES) {
   const h = words(have), out = [];
   for (const r of list) {
     if (!r.kinds.includes(kind) || (maxMin && r.min > maxMin) || !allowed(r, prefs)) continue;
-    const s = Math.min(1.75, Math.max(0.75, Math.round(target.kcal / r.sum.kcal * 4) / 4)), k = r.sum.kcal * s, p = r.sum.p * s, c = r.sum.c * s, fatE = r.sum.f * 9 / r.sum.kcal;
+    const s = portion(r, target.kcal), k = r.sum.kcal * s, p = r.sum.p * s, c = r.sum.c * s, fatE = r.sum.f * 9 / r.sum.kcal;
     let x = Math.abs(k - target.kcal) / target.kcal + 0.7 * Math.max(0, target.p - p) / target.p + 0.7 * Math.max(0, target.c - c) / target.c;
     if (when === 'before') x += Math.max(0, fatE - 0.2) * 3 + Math.max(0, r.sum.fib * s - 8) * 0.05;
     if (when === 'after') x += Math.max(0, 20 - p) * 0.04;

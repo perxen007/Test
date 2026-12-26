@@ -1,6 +1,6 @@
 // Küche: Essensplan für die Woche und Einkaufsliste. Ohne DOM – läuft auch in Node (Tests).
 import { addDays, daysBetween } from './calc.js';
-import { RECIPES, INGR, suggest, scaled, mealTarget, allowed } from './recipes.js';
+import { RECIPES, INGR, suggest, scaled, mealTarget, allowed, portion } from './recipes.js';
 
 export const GROUPS = ['Obst und Gemüse', 'Kühlregal', 'Brot', 'Vorrat', 'Sonstiges'];
 // Zutat → [Name im Laden, Faktor vom Rezept- zum Einkaufsgewicht, Abteilung, Gramm je Stück]
@@ -19,8 +19,8 @@ export const missingBuy = () => Object.keys(INGR).filter((k) => !BUY[k]);
 
 const byName = new Map(RECIPES.map((r) => [r.name, r]));
 export const isBuiltIn = (m) => !m.own && byName.has(m.name);
-// Passt das geplante Gericht noch zu Allergien und Vorlieben? Eigene Rezepte kann die App nicht prüfen.
-export const fits = (m, prefs) => !isBuiltIn(m) || allowed(byName.get(m.name), prefs);
+// Passt das geplante Gericht noch zu Allergien und Vorlieben? Bei eigenen Rezepten kennt die App nur mitgespeicherte Allergene.
+export const fits = (m, prefs) => (isBuiltIn(m) ? allowed(byName.get(m.name), prefs) : !(m.allergens || []).some((a) => prefs.allergy?.includes(a)));
 export const entry = (r, scale = 1) => ({ name: r.name, min: r.min, steps: r.steps, allergens: r.allergens, items: scaled(r, scale), ...(r.own ? { own: true } : {}) });
 
 // Freie Felder füllen. menu = { Tag: { Bereich: Gericht } }, needOf(Tag) → dayNeed, whenOf(Tag, Bereich) → 'before' | 'after' | null
@@ -37,6 +37,21 @@ export function fillMenu({ menu = {}, days, kinds, needOf, whenOf = () => null, 
   }
   return { menu: out, n };
 }
+// Zwei Felder tauschen (oder in ein freies verschieben). Feste Rezepte bekommen die Portion, die zum neuen Tag passt.
+const refit = (m, need, kind) => { if (!m || !isBuiltIn(m)) return m; const r = byName.get(m.name); return entry(r, portion(r, mealTarget(need, { kcal: 0, p: 0, c: 0, f: 0 }, kind).kcal)); };
+export function swap(menu, [d1, k1], [d2, k2], needOf) {
+  const out = structuredClone(menu), a = out[d1]?.[k1], b = out[d2]?.[k2]; if (!a || (d1 === d2 && k1 === k2)) return menu;
+  (out[d2] ??= {})[k2] = refit(a, needOf(d2), k2); if (b) out[d1][k1] = refit(b, needOf(d1), k1); else delete out[d1][k1];
+  if (!Object.keys(out[d1]).length) delete out[d1]; return out;
+}
+// Portionen an den heutigen Stand von Training und Wettkämpfen angleichen
+export function resize(menu, days, needOf) {
+  const out = structuredClone(menu); let n = 0;
+  for (const d of days) for (const [k, m] of Object.entries(out[d] || {})) { const x = refit(m, needOf(d), +k); if (JSON.stringify(x.items) !== JSON.stringify(m.items)) { out[d][k] = x; n++; } }
+  return { menu: out, n };
+}
+// Wohin gehört ein losgelassenes Gericht? Mittag- und Abendessen sind untereinander tauschbar, sonst bleibt es beim gleichen Bereich.
+export function dropAt([d, k], d2, k2 = k) { const main = (x) => x === 1 || x === 2, to = k2 === k || (main(k) && main(k2)) ? k2 : k; return d2 === d && to === k ? null : [d2, to]; }
 export const prune = (menu, today) => Object.fromEntries(Object.entries(menu).filter(([d]) => d >= addDays(today, -28)));
 
 const LIQ = /^(Milch|Kakaomilch|Sojadrink)/;
