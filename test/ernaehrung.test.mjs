@@ -217,3 +217,20 @@ test('Nährwerte: Anteile, Ziele, zu wenige Daten', () => {
   const n = { cRange: [200, 300], pRange: [80, 100], fRange: [60, 90], range: [2000, 2500] }, day = (g, x) => ({ n, e: C.total([{ g: 100, n: { kcal: 500, c: 50, p: 25, f: 20, ca: g } }, ...(x ? [{ g: 100, n: { kcal: 900, c: 0, p: 0, f: 100 } }] : [])]) }), r = C.nutrients([day(300), day(500)], { ca: 800 });
   assert.equal(r.e.c, 50); assert.ok(Math.abs(r.share.c + r.share.f + r.share.p - 1) < 1e-9 && Math.abs(r.share.c - 200 / 480) < 1e-9); assert.deepEqual([r.goal.c, r.one('ca').v, r.one('ca').q], [[200, 300], 400, 0.5]); assert.equal(r.one('fe').q, null); assert.equal(C.nutrients([day(300, true)], { ca: 800 }).one('ca').q, null); assert.equal(C.nutrients([], {}).share, null);
 });
+
+test('Küche: jede Zutat ist einkaufbar, Plan ohne Allergene und mit Abwechslung, Liste zählt zusammen', async () => {
+  const K = await import('../ernaehrung/js/kitchen.js'); assert.deepEqual(K.missingBuy(), []);
+  const days = Array.from({ length: 7 }, (_, i) => C.addDays('2026-12-28', i)), p = { sex: 'm', age: 16, weight: 62, pal: 1.5 }, needOf = () => C.dayNeed(p, []), prefs = { diet: 'veggie', allergy: ['nuss'] };
+  const own = { [days[2]]: { 2: { name: 'Omas Eintopf', own: true, items: [{ name: 'Bohnen', g: 200, n: {} }] } } }, r = K.fillMenu({ menu: own, days, kinds: [1, 2], needOf, prefs }), names = days.flatMap((d) => Object.values(r.menu[d]).map((x) => x.name));
+  assert.equal(r.n, 13); assert.equal(r.menu[days[2]][2].name, 'Omas Eintopf'); assert.deepEqual(own, { [days[2]]: own[days[2]] }); assert.equal(Object.keys(own[days[2]]).length, 1); assert.ok(new Set(names).size >= 6); for (let i = 2; i < names.length; i++) assert.ok(!names.slice(Math.max(0, i - 4), i).includes(names[i]));
+  assert.ok(days.every((d) => Object.values(r.menu[d]).every((x) => K.fits(x, prefs)))); assert.ok(!K.fits({ name: 'Chili mit Reis' }, prefs));
+  const m = { a: { 1: { items: [{ name: 'Banane', g: 120 }, { name: 'Kuhmilch 1,5 %', g: 250 }] } }, b: { 0: { items: [{ name: 'Banane', g: 120 }, { name: 'Olivenöl', g: 5 }] } } }, l = Object.fromEntries(K.shopping(m, ['a', 'b', 'c'], 2).map((x) => [x.name, x.how])); assert.deepEqual(l, { Bananen: '4 Stück', 'Milch 1,5 %': '0,5 l', Olivenöl: 'etwas' });
+});
+test('Wettkampf: Zeiten und Mengen, auch über Mitternacht', async () => {
+  const R = await import('../ernaehrung/js/race.js'), r = R.racePlan({ weight: 60, age: 16 }, { start: '11:00', hours: 5 }); assert.deepEqual([r.eve.c, r.morning.at, r.morning.c, r.snack.at, r.during.c, r.after.at], [[360, 480], '08:00', [60, 120], '10:00', [150, 300], '16:00']); assert.equal(R.racePlan({ weight: 60, age: 30 }, { start: '02:00', hours: 3 }).morning.at, '23:00');
+  assert.ok(R.packList('sail').includes('Schwimmweste') && !R.packList('run').includes('Schwimmweste'));
+});
+test('Erholung und Bestwerte', () => {
+  const d = (n, f) => Array.from({ length: n }, (_, i) => ({ date: C.addDays('2026-06-01', i), ...f(i) })), r = C.recovery(d(28, (i) => ({ b: { sleep: 8.5, tired: i > 20 ? 4 : 2 }, load: 300 })), 16); assert.deepEqual(r.notes.map((x) => x[0]), ['tired']); assert.match(r.notes[0][1], /obwohl/); assert.deepEqual(C.recovery(d(28, () => ({ b: null, load: 0 }))).notes, []); assert.equal(C.recovery(d(28, () => ({ b: { sleep: 7.5 }, load: 0 })), 25).notes.length, 0);
+  const b = C.bests([{ name: 'Rudern', unit: 't', value: 460, date: '2026-01-01' }, { name: 'rudern ', unit: 't', value: 440, date: '2026-02-01' }, { name: 'Rudern', unit: 't', value: 450, date: '2026-03-01' }]); assert.equal(b.length, 1); assert.deepEqual([b[0].best.value, b[0].first.value, b[0].last.value], [440, 460, 450]);
+});

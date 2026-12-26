@@ -250,3 +250,23 @@ export function nutrients(days, ref) {
   const R = (k) => [0, 1].map((i) => avg((x) => x.n[k][i])), share = kc ? [e.c * 4, e.f * 9, e.p * 4].map((x) => x / kc) : null;
   return { e, share: share && { c: share[0], f: share[1], p: share[2] }, goal: { c: R('cRange'), p: R('pRange'), f: R('fRange'), kcal: R('range') }, one };
 }
+
+// ---- Erholung ---- days: [{ date, b (Befinden), load }], ältester zuerst. Vergleicht die letzten 7 Tage mit den drei Wochen davor.
+export function recovery(days, age = 18) {
+  const mean = (l) => (l.length ? sum(l, (x) => x) / l.length : null), get = (l, k) => l.map((x) => x.b?.[k]).filter((x) => x != null && x !== '').map(Number), last = days.slice(-7), prev = days.slice(-28, -7), out = { notes: [] };
+  for (const k of ['sleep', 'tired', 'sore', 'hr', 'hrv']) { const a = get(last, k), b = get(prev, k); out[k] = { now: a.length >= 3 ? mean(a) : null, was: b.length >= 5 ? mean(b) : null, n: a.length }; }
+  const la = sum(last, (x) => x.load || 0) / 7, lb = sum(prev, (x) => x.load || 0) / Math.max(1, prev.length), up = lb > 0 && la > lb * 1.2, want = age < 18 ? [8, 10] : [7, 9], { sleep: s, tired: t, sore: o, hr } = out;
+  if (s.now != null && s.now < want[0]) out.notes.push(['sleep', `Du schläfst im Schnitt weniger als ${want[0]} Stunden. ${age < 18 ? 'Jugendliche' : 'Erwachsene'} brauchen meist ${want[0]} bis ${want[1]}, mit viel Training eher mehr.`]);
+  if (t.now != null && t.was != null && t.now >= t.was + 0.7) out.notes.push(['tired', up ? 'Du bist müder als sonst, und dein Training war zuletzt mehr. Plane einen lockeren oder freien Tag ein.' : 'Du bist müder als sonst, obwohl dein Training nicht mehr geworden ist. Schlaf, Essen, Schule oder ein Infekt können dahinterstecken.']);
+  if (o.now != null && o.was != null && o.now >= o.was + 0.7) out.notes.push(['sore', 'Du hast mehr Muskelkater als sonst.']);
+  if (hr.now != null && hr.was != null && hr.now >= hr.was + 5) out.notes.push(['hr', 'Dein Ruhepuls ist höher als sonst. Das kann von viel Training, wenig Schlaf oder einem Infekt kommen.']);
+  return out;
+}
+
+// ---- Ziele ----
+// Einheiten der Bestwerte; true = kleiner ist besser
+export const UNITS = { kg: ['kg', false], x: ['Wiederholungen', false], s: ['Sekunden halten', false], t: ['Sekunden, schneller ist besser', true], cm: ['cm', false] };
+export function bests(list) { // [{ name, value, unit, date }] → je Übung Bestwert, letzter Wert und Verlauf
+  const by = {}; for (const x of [...list].sort((a, b) => a.date.localeCompare(b.date))) (by[`${x.name.trim().toLowerCase()}|${x.unit}`] ??= []).push(x);
+  return Object.values(by).map((l) => { const low = UNITS[l[0].unit]?.[1], best = l.reduce((a, b) => (low ? b.value < a.value : b.value > a.value) ? b : a); return { name: l.at(-1).name, unit: l[0].unit, best, first: l[0], last: l.at(-1), list: l }; }).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+}

@@ -130,6 +130,11 @@ Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt
 - **Fitness und Form:** Kurve im Verlauf mit Bereichen und zwei Wochen Vorschau (`formCurve`, `ZONES` in `calc.js`, `formChart` in `charts.js`). Belastung von Intervals.icu, sonst aus Dauer und Anstrengung geschätzt.
 - **Wetter:** Vorhersage im Wochenplan mit Wind und Böen von Open-Meteo, Ort je Trainingslager und Wettkampf (`weather.js`).
 - **Nährwerte:** eigener Reiter mit Kreisdiagrammen für Energie, Makros, Vitamine und Mineralstoffe, je Tag oder als Schnitt (`nutrients` in `calc.js`).
+- **Aufteilung:** am Handy fünf Bereiche unten (Heute, Essen, Training, Wettkampf, Verlauf) mit Umschalter oben, „Mehr“ oben rechts; ab 900 px alles in der Leiste links (`VIEWS`, `SUBS` in `app.js`).
+- **Küche:** Essensplan je Woche aus den festen Rezepten passend zu Training, Allergien und Abwechslung, Einkaufsliste für mehrere Personen (`kitchen.js`; gespeichert in `kv` `menu`, `menuSet`, `shop`).
+- **Wettkampf:** Countdown, Wetter am Ort, Essen und Trinken nach Startzeit, Packliste je Wettkampf (`race.js`; `kv` `race`, `packList`).
+- **Erholung:** Schlaf, Müdigkeit, Muskelkater, Ruhepuls und Morgen-Check im Vergleich zu den drei Wochen davor (`recovery` in `calc.js`).
+- **Ziele:** eigene Ziele (keine Abnehmziele), Wassertage, Bestwerte, Wochenrückblick (`kv` `goals`, `best`).
 - **Plan senden:** geplante Einheiten der nächsten 14 Tage gehen auf Knopfdruck an den Kalender von Intervals.icu (von dort an Garmin); Gestrichenes wird dort gelöscht, nur Eigenes (`icuDiff` in `link.js`).
 - **Wassertage:** Tage mit erledigtem Segeln je Saison, dazu geplante. Kennzahlen aus der Vakaros Analyse stehen an der Einheit und im Verlauf; `../#s=<Kennung>` öffnet die Session.
 - **Jahresplan laden:** Excel-Kalender (.xlsx) mit Datumszeile je Monat, farbigen Balken und Farblegende; Vorschau vor dem Übernehmen, nur lokal.
@@ -140,7 +145,7 @@ Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt
 |---|---|
 | `js/calc.js` | Alle Rechnungen (ohne DOM, in Node testbar) |
 | `js/foods.js`, `js/barcode.js`, `js/ai.js` | Lebensmittel und Tabellen-Import, EAN-Leser und Open Food Facts, KI-Erkennung |
-| `js/recipes.js`, `js/plan.js`, `js/yearplan.js` | Rezeptsammlung mit Allergenen und Auswahl, Trainingsplan, Jahresplan aus Excel (alles ohne DOM) |
+| `js/recipes.js`, `js/kitchen.js`, `js/race.js`, `js/plan.js`, `js/yearplan.js` | Rezeptsammlung mit Allergenen und Auswahl, Essensplan und Einkauf, Wettkampftag, Trainingsplan, Jahresplan aus Excel (alles ohne DOM) |
 | `js/link.js` | Verknüpfung mit Vakaros, Garmin, Intervals.icu |
 | `js/store.js` | IndexedDB `ernaehrung-training`, Backup (ohne Schlüssel) |
 
