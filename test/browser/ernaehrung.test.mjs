@@ -391,3 +391,60 @@ test('Quellen: aus „Mehr“ erreichbar, Links, Link teilen', { skip, timeout: 
     await page.click('.src a[href="./"]'); await page.waitForSelector('.tape'); assert.deepEqual(errs, []); await ctx.close();
   }
 });
+
+// Nachgestelltes GitHub: Blobs, Bäume, Commits, Zweige. Zu Beginn leer wie ein frisch angelegter Speicher.
+function fakeHub() {
+  const H = { priv: true, empty: true, down: false, auth: true, blobs: new Map(), trees: new Map(), commits: new Map(), refs: new Map(), log: [], n: 0 }, id = () => (++H.n).toString(16).padStart(40, '0');
+  H.route = (ctx) => ctx.route('https://api.github.com/**', (r) => {
+    const q = r.request(), p = new URL(q.url()).pathname.replace('/repos/tester/kombuese-daten', ''), m = q.method(), b = q.postDataJSON?.() || {}, h = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' }, J = (json, status = 200) => r.fulfill({ status, headers: { ...h, 'content-type': 'application/json' }, body: JSON.stringify(json) });
+    if (m === 'OPTIONS') return r.fulfill({ status: 204, headers: h }); if (H.down) return r.abort(); H.log.push(`${m} ${p}`); if (!H.auth || q.headers().authorization !== 'Bearer github_pat_test') return J({ message: 'Bad credentials' }, 401);
+    if (p === '') return J({ private: H.priv, permissions: { push: true } }); if (p.startsWith('/contents/')) { H.empty = false; return J({}, 201); } if (H.empty && p.startsWith('/git/')) return J({ message: 'Git Repository is empty.' }, 409);
+    if (p.startsWith('/git/matching-refs/')) return J([...H.refs].map(([ref, sha]) => ({ ref, object: { sha } })));
+    if (p === '/git/blobs') { const i = id(); H.blobs.set(i, Buffer.from(b.content, 'base64')); return J({ sha: i }, 201); } if (p.startsWith('/git/blobs/')) return r.fulfill({ status: 200, headers: h, body: H.blobs.get(p.slice(11)) });
+    if (p === '/git/trees') { const i = id(); H.trees.set(i, b.tree); return J({ sha: i }, 201); } if (p.startsWith('/git/trees/')) return J({ tree: H.trees.get(H.commits.get(p.slice(11)).tree).map((x) => ({ ...x, size: H.blobs.get(x.sha).length })) });
+    if (p === '/git/commits') { const i = id(); H.commits.set(i, b); return J({ sha: i }, 201); } if (p === '/git/refs') { H.refs.set(b.ref, b.sha); return J({}, 201); } if (m === 'PATCH') { H.refs.set(p.replace('/git/', ''), b.sha); return J({}); } return J({}, 404);
+  });
+  return H;
+}
+const PASS = 'Wind Welle Pinne 7';
+async function link(page, pass = PASS) { await page.fill('[name=repo]', 'https://github.com/tester/kombuese-daten'); await page.fill('[name=token]', 'github_pat_test'); await page.fill('[name=pass]', pass); await page.click('[data-go]'); }
+const syncBtn = async (p) => { if (new URL(p.url()).hash !== '#mehr') await nav(p, 'mehr'); await p.click('[data-a=sync]'); await p.click('[data-now]'); await p.waitForFunction(() => { const b = document.querySelector('[data-now]'); return b && !b.disabled; }); await p.click('[data-x]'); await shut(p); };
+const db = (p, f, a) => p.evaluate(`(async () => { const s = await import('./js/store.js'); return (${f})(s, ${JSON.stringify(a ?? null)}); })()`);
+
+test('Abgleich: zwei Geräte, verschlüsselt, ändern, löschen, offline', { skip, timeout: 110000 }, async () => {
+  const H = fakeHub(), A = await open({ width: 1200 }), B = await open({ width: 375, height: 812, profile: false }); await H.route(A.ctx); await H.route(B.ctx); const a = A.page, b = B.page;
+  await db(a, `async (s) => { await s.setKv('secrets', { icu: 'geheim-icu' }); await s.put('meals', { id: 'm1', date: '2026-01-05', time: '08:00', kind: 0, items: [{ name: 'Geheimmüsli', g: 100, n: { kcal: 300 } }] }); await s.setKv('goals', [{ id: 'g1', text: 'Ziel eins', pct: 0 }]); }`);
+  await nav(a, 'mehr'); await a.click('[data-a=sync]'); await link(a, 'kurz'); await a.waitForFunction(() => /mindestens 12/.test(document.querySelector('#toast').textContent)); if (SHOTS) await a.screenshot({ path: `${SHOTS}/sy-desk.png` });
+  H.priv = false; await link(a); await a.waitForFunction(() => /öffentlich/.test(document.querySelector('#toast').textContent)); H.priv = true;
+  await link(a); await a.waitForSelector('[name=pass2]'); await a.fill('[name=pass2]', PASS); await a.click('[data-go]'); await shut(a); await a.waitForFunction(() => /zuletzt/.test(document.querySelector('[data-a=sync]').textContent)); assert.equal(H.refs.size, 1);
+  for (const x of H.blobs.values()) for (const w of ['Geheimm', 'geheim-icu', 'meals', '"recs"']) assert.ok(!x.includes(w), 'lesbarer Text im Speicher'); assert.ok([...H.commits.values()].every((c) => c.parents.length === 0 && c.author.email.endsWith('.invalid')));
+  // zweites Gerät: falsches Passwort, dann richtig
+  await b.click('[data-a=sync]'); if (SHOTS) await b.screenshot({ path: `${SHOTS}/sy-handy.png` }); await link(b, 'Falsches Passwort 1'); await b.waitForFunction(() => /Passwort passt nicht/.test(document.querySelector('#toast').textContent)); assert.equal(H.refs.size, 1, 'nichts hochgeladen');
+  await link(b); await b.waitForFunction(() => /Daten holen/.test(document.querySelector('dialog').textContent)); await b.click('[data-go]'); await shut(b); await b.waitForSelector('.tape'); assert.equal(await db(b, `(s) => s.S.meals.get('m1').items[0].name`), 'Geheimmüsli'); assert.equal(await db(b, `(s) => s.kv('secrets', null)`), null); assert.equal(H.refs.size, 2);
+  // gleichzeitig auf beiden ändern
+  await db(a, `async (s) => { await s.put('body', { id: '2026-01-06', date: '2026-01-06', sleep: 8 }); await s.setKv('goals', [...s.kv('goals'), { id: 'g2', text: 'Ziel zwei', pct: 0 }]); await s.del('meals', 'm1'); }`);
+  await db(b, `async (s) => { await s.put('body', { id: '2026-01-06', date: '2026-01-06', drink: 750 }); await s.setKv('goals', s.kv('goals').map((g) => ({ ...g, pct: 50 }))); await s.put('meals', { id: 'm2', date: '2026-01-06', time: '12:00', kind: 1, items: [] }); }`);
+  await syncBtn(a); await syncBtn(b); await syncBtn(a); const st = (p) => db(p, `(s) => ({ body: (({ sleep, drink }) => ({ sleep, drink }))(s.S.body.get('2026-01-06')), goals: s.kv('goals').map((g) => [g.id, g.pct]).sort(), meals: [...s.S.meals.keys()] })`), want = { body: { sleep: 8, drink: 750 }, goals: [['g1', 50], ['g2', 0]], meals: ['m2'] }; assert.deepEqual(await st(a), want); assert.deepEqual(await st(b), want);
+  // ohne Änderung wird nichts geschrieben
+  const n = H.log.filter((x) => !x.startsWith('GET')).length; await syncBtn(b); await syncBtn(a); await syncBtn(b); assert.equal(H.log.filter((x) => !x.startsWith('GET')).length, n);
+  // nur der betroffene Teil geht hoch
+  const k = H.log.filter((x) => x === 'POST /git/blobs').length; await db(b, `(s) => s.put('events', { id: 'e1', type: 'race', name: 'Testregatta', date: '2030-05-05', days: 1, prio: 'B' })`); await syncBtn(b); assert.equal(H.log.filter((x) => x === 'POST /git/blobs').length, k + 1);
+  // offline: bleibt lokal, danach nachgeholt; Neuladen holt von allein
+  H.down = true; await db(b, `(s) => s.put('meals', { id: 'm3', date: '2026-01-07', time: '12:00', kind: 1, items: [] })`); await b.click('[data-a=sync]'); await b.click('[data-now]'); await b.waitForFunction(() => /nicht erreichbar/.test(document.querySelector('dialog').textContent)); await b.click('[data-x]'); H.down = false; await syncBtn(b);
+  await a.reload(); await a.waitForFunction(async () => (await import('./js/store.js')).S.meals.has('m3')); await nav(a, 'wettkampf'); assert.match(await tx(a, 'main'), /Testregatta/);
+  // von allein nach einer Änderung
+  await a.evaluate(async () => { const y = await import('./js/sync.js'); y.TIMES.wait = 100; y.TIMES.gap = 0; }); const c = H.commits.size; await db(a, `(s) => s.put('meals', { id: 'm4', date: '2026-01-07', time: '13:00', kind: 1, items: [] })`); for (let i = 0; i < 50 && H.commits.size === c; i++) await a.waitForTimeout(100); assert.equal(H.commits.size, c + 1);
+  // Backup ohne Zugang, Schlüssel abgelaufen, trennen
+  const bak = await db(a, `(s) => s.backup()`); assert.ok(!bak.includes('github_pat') && !bak.includes('tomb')); H.auth = false; await nav(b, 'heute'); await nav(b, 'mehr'); await b.click('[data-a=sync]'); await b.click('[data-now]'); await b.waitForFunction(() => /abgelaufen/.test(document.querySelector('dialog').textContent)); assert.ok(await wide(b)); if (SHOTS) await b.screenshot({ path: `${SHOTS}/sy2-handy.png` });
+  await b.click('[data-off]'); await shut(b); assert.match(await tx(b, '[data-a=sync]'), /Noch nicht eingerichtet/); assert.equal(await db(b, `(s) => s.S.meals.size`), 2);
+  const bad = [...A.errs, ...B.errs].filter((x) => !/Failed to load resource/.test(x)); assert.deepEqual(bad, []); await A.ctx.close(); await B.ctx.close();
+});
+
+test('Abgleich: zweites Gerät mit eigenen Daten, übernehmen oder zusammenführen', { skip, timeout: 60000 }, async () => {
+  for (const mode of ['take', 'both']) {
+    const H = fakeHub(), A = await open(), B = await open({ dark: true }); await H.route(A.ctx); await H.route(B.ctx); const meal = (id) => `(s) => s.put('meals', { id: '${id}', date: '2026-01-05', time: '08:00', kind: 0, items: [] })`; await db(A.page, meal('a')); await db(B.page, meal('b')); await db(B.page, `(s) => s.setKv('settings', { theme: 'dark', hideKcal: true })`);
+    await nav(A.page, 'mehr'); await A.page.click('[data-a=sync]'); await link(A.page); await A.page.fill('[name=pass2]', PASS); await A.page.click('[data-go]'); await shut(A.page);
+    await nav(B.page, 'mehr'); await B.page.click('[data-a=sync]'); await link(B.page); await B.page.waitForSelector('[data-take]'); if (SHOTS) await B.page.screenshot({ path: `${SHOTS}/sy-wahl.png` }); await B.page.click(`[data-${mode}]`); await shut(B.page); assert.deepEqual(await db(B.page, `(s) => [...s.S.meals.keys()].sort()`), mode === 'take' ? ['a'] : ['a', 'b']); await B.page.waitForFunction(() => document.documentElement.dataset.theme !== 'light');
+    await syncBtn(A.page); assert.deepEqual(await db(A.page, `(s) => [...s.S.meals.keys()].sort()`), mode === 'take' ? ['a'] : ['a', 'b']); assert.equal(await db(A.page, `(s) => s.kv('settings', {}).theme ?? null`), null); assert.deepEqual([...A.errs, ...B.errs].filter((x) => !/Failed to load/.test(x)), []); await A.ctx.close(); await B.ctx.close();
+  }
+});

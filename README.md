@@ -139,6 +139,7 @@ Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt
 - **Ziele mit Fortschritt:** eigene Einschätzung, Regelmäßigkeit oder Bestwert (`goalState` in `calc.js`).
 - **Begrüßung:** Countdown zum nächsten Wettkampf und zum Hauptziel, einmal je Sitzung (`greet` in `app.js`).
 - **Anleitung:** `js/help.js`, bei neuen Funktionen mitpflegen.
+- **Abgleich:** Jedes Gerät schreibt nur seinen Zweig `geraet-…` im privaten Speicher des Nutzers (AES-GCM, PBKDF2) und liest die anderen. Je Datensatz gewinnt die neuere Änderung (`u`), bei Tageswerten und Einstellungen je Feld (`k`); Löschungen stehen in `kv` `tomb`. Nur auf dem Gerät: `NOSYNC` in `store.js`.
 - **Pulszonen:** Zeit in Zonen von Intervals.icu, zusammengefasst zu locker, mittel, hart (`hrSplit` in `calc.js`), an der Einheit und unter Erholung.
 - **Trinken:** eigene Schweißtests gehen vor, sonst die Schätzung der Uhr aus Garmin-Datei oder Vakaros Analyse (`sweatBasis`).
 - **Allergene:** Barcode-Produkte werden gegen Allergien und Vorlieben geprüft (`allergyCheck` in `recipes.js`); fehlende Angaben werden gemeldet, nie „frei von“ behauptet.
@@ -155,7 +156,8 @@ Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt
 | `js/foods.js`, `js/barcode.js`, `js/ai.js` | Lebensmittel und Tabellen-Import, EAN-Leser und Open Food Facts, KI-Erkennung |
 | `js/recipes.js`, `js/kitchen.js`, `js/race.js`, `js/plan.js`, `js/yearplan.js` | Rezeptsammlung mit Allergenen und Auswahl, Essensplan und Einkauf, Wettkampftag, Trainingsplan, Jahresplan aus Excel (alles ohne DOM) |
 | `js/link.js` | Verknüpfung mit Vakaros, Garmin, Intervals.icu |
-| `js/store.js` | IndexedDB `ernaehrung-training`, Backup (ohne Schlüssel) |
+| `js/store.js` | IndexedDB `ernaehrung-training`, Backup (ohne Schlüssel), Änderungszeiten |
+| `js/merge.js`, `js/sync.js` | Abgleich zwischen Geräten: Zusammenführen (ohne DOM) und verschlüsselter GitHub-Speicher |
 
 Grenzen: Die eingebauten Nährwerte sind gerundete Richtwerte; genauer wird es mit der BLS-Tabelle (ZIP von blsdb.de, Import unter „Mehr“).
 Die App ersetzt keine Beratung. Beide Service Worker löschen nur Caches mit eigenem Präfix (`va-`, `et-`).

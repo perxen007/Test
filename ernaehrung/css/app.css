@@ -232,3 +232,4 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .voy i, .boat, .boat span, .party p, #greet, .cd, .sea span { animation: none; } .party i { display: none; } .sea span { left: 45%; } .busy::before { animation-duration: 4s; } #toast { transition: none; } }
 #toast { position: fixed; z-index: 30; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 11px 18px; border-radius: 12px; opacity: 0; transition: opacity .2s; pointer-events: none; max-width: 90vw; }
 #toast.on { opacity: 1; }
+dialog .sb a:not(.btn, .wk) { color: var(--accent); }
