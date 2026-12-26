@@ -6,7 +6,7 @@ import { zip, yearXlsx } from './zip.mjs';
 import { BASE, search, matchAi, importTable, importXlsx } from '../ernaehrung/js/foods.js';
 import { checkEan, decodeImage, offFood } from '../ernaehrung/js/barcode.js';
 import { clean, costOf } from '../ernaehrung/js/ai.js';
-import { assign, icuEvent } from '../ernaehrung/js/link.js';
+import { assign, icuEvent, icuList } from '../ernaehrung/js/link.js';
 
 const teen = { sex: 'm', age: 16, weight: 60, pal: 1.5 };
 const near = (a, b, t) => assert.ok(Math.abs(a - b) <= t, `${a} statt ${b}`);
@@ -160,4 +160,8 @@ test('Plan: Schulferien ändern nichts, Reisetage frei, Stützpunkttraining fest
   const b = (ev) => P.build(PLAN, { events: ev }).workouts, a = b([]); assert.deepEqual(b([{ type: 'hol', date: '2027-01-20', days: 14 }]), a);
   assert.equal(b([{ type: 'travel', date: '2027-01-06' }]).filter((w) => w.date === '2027-01-06').length, 0); const s = b([{ type: 'base', date: '2027-01-04' }]).filter((w) => w.date === '2027-01-04'); assert.equal(s.length, 1); assert.equal(s[0].sport, 'sail');
   assert.ok(b([{ type: 'ath', date: '2027-01-04', days: 7 }]).filter((w) => w.date < '2027-01-11').every((w) => w.sport !== 'sail'));
+});
+test('Intervals.icu: Aktivität ohne Bewegungszeit zählt, Einträge ohne Daten werden gemeldet', () => {
+  const r = icuList([{ id: 1, start_date_local: '2026-12-20T10:00:00', type: 'Sail', moving_time: 0, elapsed_time: 7200 }, { id: 2, start_date_local: '2026-12-21T10:00:00', type: 'WeightTraining', moving_time: null, elapsed_time: 1800 }, { id: 3, source: 'STRAVA', start_date_local: '2026-12-22T10:00:00', _note: 'x' }]);
+  assert.equal(r.hidden, 1); assert.deepEqual(r.list.map((x) => x.done.min), [120, 30]);
 });
