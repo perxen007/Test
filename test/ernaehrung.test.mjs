@@ -6,6 +6,7 @@ import { zip, yearXlsx } from './zip.mjs';
 import { BASE, search, matchAi, importTable, importXlsx } from '../ernaehrung/js/foods.js';
 import { checkEan, decodeImage, offFood } from '../ernaehrung/js/barcode.js';
 import { clean, costOf } from '../ernaehrung/js/ai.js';
+import { compass, hints, parse as wxParse, sky, sum as wxSum } from '../ernaehrung/js/weather.js';
 import { assign, icuDiff, icuEvent, icuList, matchSail } from '../ernaehrung/js/link.js';
 
 const teen = { sex: 'm', age: 16, weight: 60, pal: 1.5 };
@@ -200,4 +201,15 @@ test('Belastung einstellen: leichter, schwerer mit Grenze, ab da alles, zurück,
   const mid = ws[4].mon, all = P.setEase(PLAN, mid, 80, true); assert.equal(m(B(all), ws[0].mon, ws[3].mon), m(base, ws[0].mon, ws[3].mon)); const q = m(B(all), mid, ws.at(-1).mon) / m(base, mid, ws.at(-1).mon); assert.ok(q > 0.7 && q < 0.92, q);
   const later = P.setEase(all, ws[8].mon, 100, true); assert.deepEqual([3, 4, 7, 8, 12].map((i) => P.easeOf(later, ws[i].mon)), [100, 80, 80, 100, 100]); assert.equal(P.easeOf(P.setEase(all, ws[6].mon, 100), ws[6].mon), 100); assert.deepEqual(B(P.setEase(all, mid, 100, true)), base);
   const ev = [...EV, { type: 'base', date: '2027-01-12', days: 1 }], g = (p) => P.build(p, { events: ev }).workouts.find((x) => x.date === '2027-01-12'); assert.deepEqual(g(P.setEase(PLAN, '2027-01-11', 60)), g(PLAN));
+});
+test('Fitness-Kurve: Werte von Intervals.icu, Schätzung geeicht, Vorschau, Bereiche', () => {
+  const T = '2026-06-30', w = (k, x) => ({ date: C.addDays(T, -k), sport: 'run', min: 60, rpe: 5, done: { min: 60, ...x } }), one = C.formCurve([w(0, { tl: 42 })], T, T, T)[0]; assert.ok(Math.abs(one.fit - 42 * (1 - Math.exp(-1 / 42))) < 1e-9 && Math.abs(one.form - (one.fit - one.fat)) < 1e-9);
+  assert.equal(C.loadFactor([w(1)]), 6); const l = [1, 2, 3, 4, 5].map((k) => w(k, { tl: 30 })); assert.equal(C.loadFactor(l), 10); assert.deepEqual(C.formCurve([...l, w(0)], T, T, T).map((p) => p.fit), C.formCurve([...l, w(0, { tl: 30 })], T, T, T).map((p) => p.fit));
+  const plan = { date: C.addDays(T, 3), sport: 'run', min: 60, rpe: 5 }, missed = { ...plan, date: C.addDays(T, -2) }, c = C.formCurve([w(9, { tl: 50 }), plan, missed], C.addDays(T, -5), C.addDays(T, 5), T), at = (k) => c.find((p) => p.date === C.addDays(T, k)); assert.ok(at(3).fat > at(2).fat && at(-2).fat < at(-3).fat);
+  assert.deepEqual([25, 20, 5, 0, -10, -11, -30, -31].map((f) => C.zoneOf(f)[1]), ['Übergang', 'Übergang', 'Frisch', 'Grauzone', 'Grauzone', 'Optimal', 'Optimal', 'Hohes Risiko']);
+});
+test('Wetter: Zusammenfassung, Windrichtung über Nord, Hinweise', () => {
+  const t = Array.from({ length: 24 }, (_, h) => `2026-12-27T${String(h).padStart(2, '0')}:00`), f = (g) => t.map((_, h) => g(h)), d = wxParse({ hourly: { time: t, temperature_2m: f((h) => h / 2), weather_code: f((h) => (h === 15 ? 95 : 3)), precipitation_probability: f(() => 40), wind_speed_10m: f((h) => (h < 12 ? 10 : 18.4)), wind_gusts_10m: f((h) => (h === 16 ? 31 : 20)), wind_direction_10m: f((h) => (h % 2 ? 350 : 10)) } })['2026-12-27'];
+  const s = wxSum(d); assert.deepEqual([s.tmin, s.tmax, s.code, s.wmin, s.wmax, s.gust, s.dir], [5, 9, 95, 10, 18, 31, 'N']); assert.deepEqual(hints(s, 'sail'), ['Gewitter möglich', 'starke Böen bis 31 kn', 'kalt, warm anziehen']); assert.deepEqual(hints(wxSum(d, 10, 11.5), 'run'), []); assert.equal(wxSum(d, 10, 11.5).wmax, 10);
+  assert.equal(wxSum(undefined), null); assert.deepEqual(hints(null, 'sail'), []); assert.deepEqual([0, 2, 3, 48, 63, 82, 99].map((c) => sky(c)[2]), ['klar', 'leicht bewölkt', 'bedeckt', 'Nebel', 'Regen', 'Regenschauer', 'Gewitter']); assert.deepEqual([0, 200, 340].map(compass), ['N', 'S', 'N']); assert.deepEqual(wxParse({}), {});
 });

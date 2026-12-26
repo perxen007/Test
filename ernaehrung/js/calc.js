@@ -128,18 +128,25 @@ export function eaStatus(days) {
 // ---- Trainingsbelastung (Session-RPE nach Foster: Minuten × Anstrengung 1–10) ----
 export const load = (w) => minutes(w) * rpeOf(w);
 export const plannedLoad = (w) => (w.min || 0) * (w.rpe ?? 5);
-// Form-Verlauf: Fitness = 42-Tage-, Ermüdung = 7-Tage-Mittel (exponentiell), Form = Differenz vom Vortag
-export function formCurve(workouts, from, to) {
-  const by = {}; for (const w of workouts) if (isDone(w) || w.date > iso(Date.now())) by[w.date] = (by[w.date] || 0) + load(w);
+// Belastungspunkte für die Fitness-Kurve: der Wert von Intervals.icu, sonst geschätzt aus Minuten × Anstrengung.
+// Der Umrechnungsfaktor kommt aus den eigenen Trainings, die beides haben (ab 5 Stück), sonst 6 (1 h mittel ≈ 50 Punkte).
+export function loadFactor(workouts) {
+  const l = workouts.filter((w) => w.done?.tl > 0 && load(w) > 0).map((w) => load(w) / w.done.tl).sort((a, b) => a - b); return l.length < 5 ? 6 : Math.max(3, Math.min(20, l[Math.floor(l.length / 2)]));
+}
+// Fitness = 42-Tage-, Ermüdung = 7-Tage-Mittel (exponentiell, wie bei Intervals.icu), Form = Fitness − Ermüdung. Nach heute zählt das Geplante.
+export function formCurve(workouts, from, to, today = iso(Date.now())) {
+  const k = loadFactor(workouts), by = {}, raw = {}; for (const w of workouts) if (isDone(w) || w.date > today) { by[w.date] = (by[w.date] || 0) + (w.done?.tl > 0 ? w.done.tl : load(w) / k); raw[w.date] = (raw[w.date] || 0) + load(w); }
   const first = Object.keys(by).sort()[0]; if (!first) return [];
-  let ctl = 0, atl = 0; const out = [];
+  const a = 1 - Math.exp(-1 / 42), b = 1 - Math.exp(-1 / 7); let fit = 0, fat = 0; const out = [];
   for (let d = first < from ? first : from; d <= to; d = addDays(d, 1)) {
-    const form = ctl - atl, l = by[d] || 0;
-    ctl += (l - ctl) / 42; atl += (l - atl) / 7;
-    if (d >= from) out.push({ date: d, load: l, fit: ctl, fat: atl, form });
+    fit += ((by[d] || 0) - fit) * a; fat += ((by[d] || 0) - fat) * b;
+    if (d >= from) out.push({ date: d, load: raw[d] || 0, fit, fat, form: fit - fat });
   }
   return out;
 }
+// Bereiche der Form: [ab, Name, Farbe, Erklärung], von oben nach unten
+export const ZONES = [[20, 'Übergang', '--z1', 'Du hast länger wenig trainiert, die Fitness sinkt.'], [5, 'Frisch', '--z2', 'Du bist ausgeruht. Gut für Wettkämpfe.'], [-10, 'Grauzone', '--z3', 'Weder besonders frisch noch besonders belastet.'], [-30, 'Optimal', '--z4', 'Belastung, die dich besser macht, wenn du dich auch erholst.'], [-Infinity, 'Hohes Risiko', '--z5', 'Sehr viel Belastung in kurzer Zeit. Plane jetzt Erholung ein.']];
+export const zoneOf = (form) => ZONES.find(([v]) => form >= v);
 export function weekStats(workouts, mon) {
   const end = addDays(mon, 6), l = workouts.filter((w) => w.date >= mon && w.date <= end), done = l.filter(isDone);
   return { n: l.length, nDone: done.length, planMin: sum(l, (w) => w.min || 0), doneMin: sum(done, minutes), planLoad: sum(l, plannedLoad), doneLoad: sum(done, load) };

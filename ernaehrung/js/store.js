@@ -1,7 +1,7 @@
 // Lokale Datenbank (IndexedDB). Alles wird beim Start in den Speicher geladen (kleine Datenmengen) und bei Änderungen geschrieben.
 const NAME = 'ernaehrung-training', VERSION = 1;
 export const STORES = ['kv', 'meals', 'foods', 'recipes', 'workouts', 'events', 'phases', 'body', 'sweat', 'labs'];
-const LOCAL_ONLY = ['secrets', 'bls']; // nicht ins Backup: Schlüssel und große Tabellen
+const LOCAL_ONLY = ['secrets', 'bls', 'wx']; // nicht ins Backup: Schlüssel und große Tabellen
 let db;
 export const S = Object.fromEntries(STORES.map((s) => [s, new Map()])); // Store → Map(id → Datensatz)
 export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
