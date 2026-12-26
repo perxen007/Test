@@ -357,11 +357,15 @@ const plan = () => kv('plan'), planAge = () => person(today()).age;
 const evs = () => all('events').sort((a, b) => a.date.localeCompare(b.date)), evOn = (d) => evs().filter((e) => P.covers(e, d));
 const evIcon = (e) => P.EVENTS[P.typeOf(e)][1], evName = (e) => e.name || P.EVENTS[P.typeOf(e)][0];
 const planWeeks = () => (plan() ? P.weeksOf(plan(), evs(), planAge()) : []);
-const weekKind = (w) => (w.camp ? 'Trainingslager' : w.light ? 'leichte Woche' : w.phase === 'peak' ? 'kürzer und schnell' : w.phase === 'taper' ? 'ausruhen und schärfen' : 'Belastungswoche');
+const weekKind = (w) => (w.ease !== 100 ? `${w.ease < 100 ? 'leichter' : 'schwerer'} gestellt (${w.ease} %) · ` : '') + (w.camp ? 'Trainingslager' : w.light ? 'leichte Woche' : w.phase === 'peak' ? 'kürzer und schnell' : w.phase === 'taper' ? 'ausruhen und schärfen' : 'Belastungswoche');
 // Plan neu rechnen: ersetzt nur künftige, unveränderte Plan-Einheiten. Erledigtes und von Hand Geändertes bleibt.
-async function replan(p = plan()) {
-  if (!p) return null; const t = today(), from = p.start > t ? p.start : t, ws = all('workouts'); p = { ...p, adjust: P.adherence(p, ws, t) ?? (p.adjust && ws.some((w) => w.done && w.date >= C.addDays(t, -14)) ? null : p.adjust) };
+function planned(p) { // nur rechnen, nichts speichern
+  const t = today(), from = p.start > t ? p.start : t, ws = all('workouts'); p = { ...p, adjust: P.adherence(p, ws, t) ?? (p.adjust && ws.some((w) => w.done && w.date >= C.addDays(t, -14)) ? null : p.adjust) };
   const keep = ws.filter((w) => !(w.auto && !w.done && w.date >= from)), r = P.build(p, { events: evs(), workouts: keep, age: planAge(), sport: p.sport, from });
+  return { r, p, keep, ws, from, workouts: r.workouts };
+}
+async function replan(p0 = plan()) {
+  if (!p0) return null; const { r, p, keep, ws, from } = planned(p0);
   need1(r.weeks.length, 'Der Hauptwettkampf muss 4 bis 60 Wochen nach dem Start liegen');
   for (const w of ws) if (w.auto && !w.done && w.date >= from) await del('workouts', w.id);
   for (const x of all('phases')) if (x.plan || (x.from <= p.target && x.to >= p.start)) await del('phases', x.id);
@@ -372,7 +376,7 @@ function vPlan() {
   const p = plan(), t = today();
   if (!p) return `<section class="card"><h2>Dein Trainingsplan</h2><p>Die App plant rückwärts vom Hauptwettkampf: Blöcke von 3 bis 4 Wochen, jede Woche mit konkreten Einheiten. Trainingslager, Trainingswettkämpfe und Ferien werden eingebaut.</p><button class="btn pri" data-a="planedit" style="margin-top:12px">Plan erstellen</button> <button class="btn" data-a="year" style="margin-top:12px">Jahresplan aus Excel laden</button></section>`;
   const ws = planWeeks(), mesos = P.mesosOf(ws), all_ = all('workouts'), stat = ws.map((w) => C.weekStats(all_, w.mon)), cur = ws.find((w) => w.mon === C.monday(t)), main = S.events.get(p.eventId);
-  return `<section class="card"><div class="row"><h2 class="grow">${main ? `Bis ${esc(main.name)}, ${dShort(p.target)}` : `Plan bis ${dShort(p.target)}`}</h2><button class="btn sm" data-a="planedit">Plan ändern</button></div>
+  return `<section class="card"><div class="row"><h2 class="grow" style="min-width:220px">${main ? `Bis ${esc(main.name)}, ${dShort(p.target)}` : `Plan bis ${dShort(p.target)}`}</h2>${p.target >= t ? '<button class="btn sm" data-a="ease">Leichter / schwerer</button>' : ''}<button class="btn sm" data-a="planedit">Plan ändern</button></div>
     <p class="muted">${cur ? `Woche ${cur.no} von ${cur.of} · Block ${cur.meso}: ${C.PHASES[cur.phase][0]} · ${weekKind(cur)}` : p.start > t ? `Beginnt am ${dShort(p.start)}` : 'Der Plan ist abgelaufen.'}</p>
     <div class="season">${mesos.map((m) => `<button data-a="pick" data-d="${m.from > t ? m.from : m.to < t ? m.from : t}" class="${m.from <= t && m.to >= t ? 'cur' : ''}" style="flex:${C.daysBetween(m.from, m.to) + 1};--c:var(${C.PHASES[m.phase][1]})" title="${C.PHASES[m.phase][0]} ${dShort(m.from)}–${dShort(m.to)}">${C.PHASES[m.phase][0]}</button>`).join('')}</div>
     ${p.adjust ? '<p class="note">Zuletzt war weniger Training möglich als geplant. Der Plan startet deshalb etwas niedriger.</p>' : ''}
@@ -400,13 +404,30 @@ function vTraining() {
   ${!isPlan && ramp ? `<div class="note bad"><b>Großer Sprung:</b> Diese Woche ist ${Math.round((ramp.ratio - 1) * 100)} % belastender als der Schnitt der letzten Wochen. Langsamer steigern senkt das Risiko für Überlastung.</div>` : ''}
   ${!isPlan && vakMissing.length ? `<div class="note"><b>In der Vakaros Analyse</b> ${vakMissing.length === 1 ? 'gibt es eine Session' : `gibt es Sessions von ${vakMissing.length} Tagen`}, die hier noch fehlen. <button class="link" data-a="import">Übernehmen</button></div>` : ''}
   ${secrets().icu && icuPlan().changed ? '<div class="note"><b>Dein Plan hat sich geändert,</b> bei Intervals.icu steht noch der alte Stand. <button class="link" data-a="icusend">Neu senden</button></div>' : ''}
-  ${st.cal === 'week' && pw ? `<div class="note"><b>Woche ${pw.no} von ${pw.of} · ${C.PHASES[pw.phase][0]} · ${weekKind(pw)}</b><br>${P.FOCUS[pw.phase]}</div>` : ''}
+  ${st.cal === 'week' && pw ? `<div class="note"><b>Woche ${pw.no} von ${pw.of} · ${C.PHASES[pw.phase][0]} · ${weekKind(pw)}</b><br>${P.FOCUS[pw.phase]}${week[6] >= t && plan().target >= t ? `<br><button class="link" data-a="ease" data-d="${mon}">Leichter oder schwerer machen</button>` : ''}</div>` : ''}
   ${cal}
   ${isPlan ? '' : `<div class="row" style="margin:12px 0"><button class="btn pri" data-a="newwk" data-d="${week.includes(t) ? t : mon}">＋ Einheit</button><button class="btn" data-a="copyweek">Woche in die nächste kopieren</button><button class="btn" data-a="import">Training holen</button></div>`}
   ${secrets().icu && all_.some((x) => !x.done && x.date >= t) ? '<div class="row" style="margin:12px 0"><button class="btn" data-a="icusend">Geplantes an Intervals.icu senden</button></div>' : ''}
   ${sails ? waterCard() : ''}
   <section class="card" style="margin-top:12px"><div class="row"><h2 class="grow" style="min-width:90px">Termine</h2><button class="btn sm" data-a="ev">＋ Termin</button><button class="btn sm" data-a="year">Jahresplan laden</button>${isPlan ? '' : `<button class="btn sm" data-a="${plan() ? 'toplan' : 'planedit'}">${plan() ? 'Zum Plan' : 'Plan erstellen'}</button>`}</div>
     ${ev.length ? `<div class="list">${ev.slice(0, 8).map(evRow).join('')}</div>${ev.length > 8 ? `<details><summary>Alle ${ev.length} Termine</summary><div class="list">${ev.slice(8).map(evRow).join('')}</div></details>` : ''}` : '<p class="muted">Trag deinen Hauptwettkampf mit Priorität A ein oder lade euren Jahresplan. Dann kann die App einen Plan bis dahin erstellen.</p>'}</section>`;
+}
+// Belastung des Plans leichter oder schwerer stellen: eine Woche oder alles ab dieser Woche, mit Vorschau. Lässt sich jederzeit zurückstellen.
+function easeSheet(b) {
+  const p = plan(), now = C.monday(today()), ws = planWeeks(), mon = b.dataset.d && b.dataset.d > now ? b.dataset.d : now, w = ws.find((x) => x.mon === mon) || ws.find((x) => x.mon > now); need1(p && w && p.target >= today(), 'Der Plan ist abgelaufen');
+  const all_ = all('workouts').filter((x) => x.date >= today() && !x.done), sum = (l, ms) => l.filter((x) => ms.has(C.monday(x.date))).reduce((s, x) => s + (x.min || 0), 0), own = all_.filter((x) => !x.auto), later = ws.filter((x) => x.mon >= w.mon);
+  const pct = () => +val('epct'), whole = () => val('escope') === 'all', next = () => P.setEase(p, w.mon, pct(), whole());
+  sheet('Leichter oder schwerer', `${field('Was willst du ändern?', sel('escope', 'week', [['week', `Nur ${w.mon === now ? 'diese Woche' : `die Woche ab ${dShort(w.mon)}`}`], ['all', w.mon === now ? 'Der ganze Plan ab dieser Woche' : `Der ganze Plan ab ${dShort(w.mon)}`]]))}
+    ${field('Belastung', `<input type="range" name="epct" min="${P.EASE.min}" max="${P.EASE.max}" step="${P.EASE.step}" value="${w.ease}">`)}<div class="row small muted"><span class="grow">leichter</span><button class="link" data-zero>Wie berechnet</button><span class="grow right">schwerer</span></div><div class="note" id="eprev" aria-live="polite"></div>
+    <p class="muted small">Was du selbst eingetragen, geändert oder erledigt hast, bleibt. Auch Wettkämpfe und Stützpunkttraining ändern sich nicht. Bei Schmerzen, Krankheit oder starker Müdigkeit bitte nicht schwerer stellen, sondern mit deinem Trainer oder deinen Eltern reden.</p>`, '<button class="btn pri" data-save>Übernehmen</button>', () => {
+    const el = dlg.querySelector('[name=epct]'), prev = () => {
+      const weeks = whole() ? later : [w], k = weeks.length, ms = new Set(weeks.map((x) => x.mon)), a = sum(all_, ms), r = sum(planned(next()).workouts, ms) + sum(own, ms), n = pct(), was = weeks.every((x) => x.ease === n);
+      const how = n === 100 ? 'Wie die App es berechnet hat.' : n > 100 ? (r <= a && !was ? (k === 1 && (w.light || ['peak', 'taper'].includes(w.phase)) ? 'Diese Woche ist zum Erholen da und bleibt deshalb leicht.' : 'Mehr geht hier gerade nicht: Deine eingetragene Zeit ist voll, oder die Belastung würde zu schnell steigen. Mehr Zeit gibst du unter „Plan ändern“ an.') : 'Längere Einheiten, aber nicht härter. Leichte Wochen und die Zeit vor dem Wettkampf bleiben zum Erholen.') : n <= 70 ? 'Viel kürzer, weniger Trainingstage, nichts Hartes.' : 'Kürzer und etwas lockerer.';
+      el.setAttribute('aria-valuetext', `${n} Prozent`); $('#eprev').innerHTML = `<b>${n} %: ${k > 1 ? `im Schnitt ${dur(Math.round(r / k))} pro Woche` : `noch ${dur(r)} geplant`}</b>${r === a ? '' : `, jetzt ${dur(Math.round(a / k))}`}<br>${how}`; };
+    el.oninput = prev; dlg.querySelector('[name=escope]').onchange = prev; prev();
+    on('[data-zero]', () => { el.value = 100; prev(); });
+    on('[data-save]', async () => { const n = pct(); await replan(next()); close(); render(); toast(n === 100 ? 'Der Plan ist wieder wie berechnet' : `Belastung auf ${n} % gestellt`); });
+  });
 }
 function planSheet() {
   const races = evs().filter((e) => P.typeOf(e) === 'race' && e.prio === 'A' && C.daysBetween(C.monday(today()), C.monday(e.date)) >= 21), p = plan();
@@ -423,7 +444,7 @@ function planSheet() {
       const e = S.events.get(val('pev')), days = Array.from({ length: 7 }, (_, i) => ({ min: nval(`pd${i}`) || 0, time: val(`pt${i}`), water: dlg.querySelector(`[name=pw${i}]`).checked })), hours = nval('phours');
       need1(days.every((d) => d.min >= 0 && d.min <= 300), 'Höchstens 300 Minuten pro Tag'); need1(days.filter((d) => d.min >= 20).length >= 2, 'Bitte mindestens zwei Tage mit Zeit angeben'); need1(days.some((d) => !d.min), 'Bitte mindestens einen Tag pro Woche frei lassen'); need1(hours > 0 && hours <= 30, 'Bitte die Stunden pro Woche angeben');
       const same = p && p.eventId === e.id && p.target >= today(), other = all('phases').some((x) => !x.plan && x.from <= e.date && x.to >= week0); if (other && !confirm('Deine eigenen Phasen in diesem Zeitraum werden durch den Plan ersetzt. Weiter?')) return;
-      const r = await replan({ start: same ? p.start : week0, target: e.date, eventId: e.id, sport: val('psport'), open: dlg.querySelector('[name=popen]').checked, hours, days, skip: same ? p.skip || {} : {} }); close(); st.cal = 'plan'; render(); toast(`${r.workouts.length} Einheiten geplant`);
+      const r = await replan({ start: same ? p.start : week0, target: e.date, eventId: e.id, sport: val('psport'), open: dlg.querySelector('[name=popen]').checked, hours, days, skip: same ? p.skip || {} : {}, ...(same && p.ease ? { ease: p.ease } : {}) }); close(); st.cal = 'plan'; render(); toast(`${r.workouts.length} Einheiten geplant`);
     });
     on('[data-del]', async () => { if (!confirm('Plan und alle künftigen, noch unveränderten Plan-Einheiten löschen?')) return; for (const w of all('workouts')) if (w.auto && !w.done && w.date >= today()) await del('workouts', w.id); for (const x of all('phases')) if (x.plan) await del('phases', x.id); await del('kv', 'plan'); close(); render(); });
   });
@@ -720,7 +741,7 @@ const ACT = {
   icusend: icuSend, first: () => profileSheet(true), profile: () => profileSheet(false), ai: aiSheet, icu: icuSheet, sweat: sweatSheet, recipes: () => listSheet('recipes'), foods: () => listSheet('foods'), bls: blsSheet, body: openBody, import: openImport, csv,
   go: (b) => { location.hash = b.dataset.v; }, day: (b) => { const n = +b.dataset.n; st.date = n ? C.addDays(st.date, n) : today(); render(); },
   add: (b) => openMeal(null, b.dataset.slot == null ? undefined : +b.dataset.slot), meal: (b) => openMeal(S.meals.get(b.dataset.id)), move: (b) => { if (Date.now() - dragged > 400) moveSheet(b.dataset.id); },
-  wk: (b) => openWk(S.workouts.get(b.dataset.id)), newwk: (b) => openWk(null, b.dataset.d), ev: (b) => openEv(S.events.get(b.dataset.id), b.dataset.t), planedit: planSheet, year: () => yearSheet(), toplan: () => { st.cal = 'plan'; render(); scrollTo(0, 0); }, ideas: () => ideaSheet(), lab: (b) => openLab(S.labs.get(b.dataset.id)),
+  wk: (b) => openWk(S.workouts.get(b.dataset.id)), newwk: (b) => openWk(null, b.dataset.d), ev: (b) => openEv(S.events.get(b.dataset.id), b.dataset.t), planedit: planSheet, ease: easeSheet, year: () => yearSheet(), toplan: () => { st.cal = 'plan'; render(); scrollTo(0, 0); }, ideas: () => ideaSheet(), lab: (b) => openLab(S.labs.get(b.dataset.id)),
   chk: async (b) => { await put('body', { ...body(today()), [b.dataset.k]: +b.dataset.n }); render(); }, chkopen: () => { st.check = !st.check; render(); },
   soften: async (b) => { await putMany('workouts', onDay('workouts', today()).filter((w) => !w.done && !w.was && w.min > 0).map((w) => C.soften(w, b.dataset.l))); render(); toast(b.dataset.l === 'rest' ? 'Training gestrichen. Gute Erholung!' : 'Training gekürzt und lockerer'); },
   unsoften: async () => { await putMany('workouts', onDay('workouts', today()).filter((w) => w.was).map(C.unsoften)); render(); }, water: waterSheet,

@@ -190,3 +190,14 @@ test('Plan senden: nur Geplantes, Gelöschtes weg, Erledigtes und Fremdes bleibt
   assert.equal(icuDiff([w('a', T), w('b', '2027-01-09')], a.now, T).changed, 0); assert.equal(icuDiff([w('a', T, { min: 50 }), w('b', '2027-01-09')], a.now, T).changed, 1);
   const g = icuDiff([w('a', T, { done: { min: 60 } })], { ...a.now, 'et-alt': { d: '2026-12-01', s: '' } }, T); assert.deepEqual([g.events.length, g.gone], [0, ['et-b']]);
 });
+test('Belastung einstellen: leichter, schwerer mit Grenze, ab da alles, zurück, Festes bleibt', () => {
+  const B = (p) => P.build(p, { events: EV }).workouts, ws = P.weeksOf(PLAN, EV), base = B(PLAN), m = (l, a, b = a) => l.filter((x) => C.monday(x.date) >= a && C.monday(x.date) <= b).reduce((s, x) => s + x.min, 0), rest = (l, a) => l.filter((x) => C.monday(x.date) !== a);
+  for (const w of ws.filter((x) => m(base, x.mon) > 200)) { const a = B(P.setEase(PLAN, w.mon, 80)), b = B(P.setEase(PLAN, w.mon, 60)), h = P.setEase(PLAN, w.mon, 120), c = B(h), o = m(base, w.mon);
+    assert.ok(m(a, w.mon) < o && m(b, w.mon) < m(a, w.mon) && m(c, w.mon) >= o, `${w.mon} ${o} ${m(a, w.mon)} ${m(b, w.mon)} ${m(c, w.mon)}`); for (const l of [a, b, c]) assert.deepEqual(rest(l, w.mon), rest(base, w.mon)); assert.ok(b.filter((x) => C.monday(x.date) === w.mon && !/^Wettkampf/.test(x.title)).every((x) => x.rpe <= 5));
+    const rpe = (l) => l.map((x) => [x.id, x.rpe]); assert.deepEqual(rpe(c), rpe(base)); if (w.light || ['peak', 'taper'].includes(w.phase)) assert.deepEqual(c, base); }
+  const up = P.setEase(PLAN, ws[0].mon, 120, true), v = P.weeksOf(up, EV), cap = 525; assert.ok(v[0].vol > ws[0].vol && v.every((x, i) => x.vol >= ws[i].vol && x.vol <= cap && (x.vol === ws[i].vol || x.vol <= 1.15 * Math.max(360, ...v.slice(Math.max(0, i - 3), i).map((y) => y.vol)) + 1)));
+  assert.equal(P.weeksOf(P.setEase(P.setEase(PLAN, ws[0].mon, 50, true), ws[4].mon, 120), EV)[4].vol, ws[4].vol); // nach leichten Wochen kein Sprung nach oben
+  const mid = ws[4].mon, all = P.setEase(PLAN, mid, 80, true); assert.equal(m(B(all), ws[0].mon, ws[3].mon), m(base, ws[0].mon, ws[3].mon)); const q = m(B(all), mid, ws.at(-1).mon) / m(base, mid, ws.at(-1).mon); assert.ok(q > 0.7 && q < 0.92, q);
+  const later = P.setEase(all, ws[8].mon, 100, true); assert.deepEqual([3, 4, 7, 8, 12].map((i) => P.easeOf(later, ws[i].mon)), [100, 80, 80, 100, 100]); assert.equal(P.easeOf(P.setEase(all, ws[6].mon, 100), ws[6].mon), 100); assert.deepEqual(B(P.setEase(all, mid, 100, true)), base);
+  const ev = [...EV, { type: 'base', date: '2027-01-12', days: 1 }], g = (p) => P.build(p, { events: ev }).workouts.find((x) => x.date === '2027-01-12'); assert.deepEqual(g(P.setEase(PLAN, '2027-01-11', 60)), g(PLAN));
+});
