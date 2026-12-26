@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { generate, file } from '../gen-data.mjs';
 import { playwright, server } from './helpers.mjs';
+import { yearXlsx } from '../zip.mjs';
+import { iso } from '../../ernaehrung/js/calc.js';
 
 const pw = await playwright(), skip = pw ? false : 'Playwright fehlt', SHOTS = process.env.SHOTS;
 let browser, srv, base;
@@ -115,6 +117,19 @@ test('Trainingsplan: erstellen, Lager und Krankheit passen ihn an, Eigenes bleib
   await page.click('[data-v=week]'); assert.match(await tx(page, 'main'), /Woche [12] von 1[67] · Grundlage/);
   await page.click('[data-v=plan]'); await page.click('[data-a=planedit]'); await page.click('[data-del]'); await page.waitForFunction(() => /Plan erstellen/.test(document.querySelector('main').textContent)); l = await W(); assert.deepEqual(l.map((w) => w.title), ['Mein Training']);
   assert.deepEqual(errs, []); await ctx.close();
+});
+
+test('Jahresplan laden: Auswahl, Hauptwettkampf, Plan daraus, neue Version ersetzt die alte', { skip, timeout: 90000 }, async () => {
+  const { page, errs, calls, ctx } = await open(), day = (n) => { const d = new Date(); d.setHours(12); d.setDate(d.getDate() + n); return iso(d); }, m0 = day(0).slice(0, 7), E = () => page.evaluate(async () => (await import('./js/store.js')).all('events')), W = () => page.evaluate(async () => (await import('./js/store.js')).all('workouts'));
+  const load = async (bars) => { await page.setInputFiles('[data-year]', { name: 'plan.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(yearXlsx(m0, 8, bars)) }); }, gone = () => page.waitForFunction(() => !document.querySelector('dialog').open);
+  const A = [[day(20), 5, 1, 1, 'Lager <b>Süd</b>'.replace(/</g, '&lt;')], [day(40), 4, 1, 1, 'Lager nur BB'], [day(60), 2, 1, 2, 'Pokal'], [day(120), 5, 1, 2, 'EM See TBC'], [day(30), 8, 0, 3], [day(19), 1, 1, 5]];
+  await nav(page, 'training'); await page.click('[data-a=year]'); await page.setInputFiles('[data-year]', { name: 'x.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('kaputt, aber lang genug für den Test') }); await page.waitForSelector('dialog .note.bad');
+  await load(A); await page.waitForSelector('[name=ygrp]'); assert.match(await tx(page, 'dialog'), /Lager <b>Süd<\/b>.*noch unsicher/); await page.click('[data-save]'); await page.waitForFunction(() => /Gruppe wählen/.test(document.querySelector('#toast').textContent)); await page.selectOption('[name=ygrp]', 'AA');
+  assert.equal(await page.locator('[data-y]:checked').count(), 3); assert.match(await page.locator('[name=ymain] option:checked').textContent(), /EM See/); await page.click('[data-save]'); await gone(); let e = await E(); assert.equal(e.length, 5); assert.deepEqual(e.filter((x) => x.prio === 'A').map((x) => x.name), ['EM See TBC']);
+  await page.click('[data-a=planedit]'); await page.click('[data-save]'); await page.waitForSelector('.season'); assert.equal((await W()).filter((w) => w.date === day(19)).length, 0); assert.equal((await W()).filter((w) => w.date === day(20)).length, 2);
+  await page.click(`[data-a=ev][data-id="jp:race:${day(60)}"]`); await page.fill('[name=name]', 'Mein Pokal'); await page.click('[data-save]'); await gone();
+  await page.click('[data-a=year]'); await load([[day(27), 5, 1, 1, 'Lager neu'], [day(60), 2, 1, 2, 'Pokal'], [day(127), 5, 1, 2, 'EM See']]); await page.waitForSelector('[data-y]'); assert.match(await tx(page, 'dialog'), /schon eingetragen/); await page.click('[data-save]'); await gone(); assert.match(await tx(page, '#toast'), /übernommen · Plan angepasst/);
+  e = await E(); assert.deepEqual(e.map((x) => x.name).sort(), ['EM See', 'Lager neu', 'Mein Pokal']); assert.equal((await W()).filter((w) => w.date === day(127)).length, 1); assert.equal(calls.length, 0, 'Datei bleibt auf dem Gerät'); assert.deepEqual(errs, []); await ctx.close();
 });
 
 test('Barcode: Produkt wird gefunden und gemerkt, unbekanntes lässt sich anlegen', { skip, timeout: 60000 }, async () => {

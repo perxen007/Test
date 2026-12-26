@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as C from '../ernaehrung/js/calc.js';
+import { zip, yearXlsx } from './zip.mjs';
 import { BASE, search, matchAi, importTable, importXlsx } from '../ernaehrung/js/foods.js';
 import { checkEan, decodeImage, offFood } from '../ernaehrung/js/barcode.js';
 import { clean, costOf } from '../ernaehrung/js/ai.js';
@@ -90,17 +91,6 @@ test('Training zuordnen: offener Plan wird erledigt, Doppelte erkannt', () => {
   assert.equal(icuEvent({ id: 'a', date: '2026-01-02', time: '15:00', sport: 'sail', min: 90 }).moving_time, 5400);
 });
 
-// Kleines ZIP ohne Kompression bzw. mit deflate bauen, darin eine Excel-Datei wie beim BLS
-import { deflateRawSync } from 'node:zlib';
-function zip(files) {
-  const a = [], c = []; let o = 0;
-  for (const [name, data, comp] of files) {
-    const n = Buffer.from(name), raw = Buffer.from(data), d = comp ? deflateRawSync(raw) : raw, h = Buffer.alloc(30), k = Buffer.alloc(46);
-    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(n.length, 26); k.writeUInt32LE(0x02014b50, 0); k.writeUInt16LE(comp ? 8 : 0, 10); k.writeUInt32LE(d.length, 20); k.writeUInt32LE(raw.length, 24); k.writeUInt16LE(n.length, 28); k.writeUInt32LE(o, 42);
-    a.push(h, n, d); c.push(k, n); o += 30 + n.length + d.length;
-  }
-  const e = Buffer.alloc(22), cd = Buffer.concat(c); e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(files.length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(o, 16); return Buffer.concat([...a, cd, e]);
-}
 test('BLS-Import direkt aus ZIP mit Excel-Datei: leere Zellen, Umlaute, zwei Tabellen', async () => {
   const S = ['BLS Code', 'Lebensmittelbezeichnung', 'ENERCC Energie (Kilokalorien) [kcal/100g]', 'PROT625 Protein [g/100g]', 'CA Calcium [mg/100g]', 'X1', 'Käse &amp; Brot'], s = (r, i) => `<c r="${r}" t="s"><v>${i}</v></c>`;
   const x = zip([['xl/sharedStrings.xml', `<sst>${S.map((t) => `<si><t>${t}</t></si>`).join('')}</sst>`, true], ['xl/worksheets/sheet1.xml', `<sheetData><row r="1">${S.slice(0, 5).map((_, i) => s('ABCDE'[i] + 1, i)).join('')}</row><row r="2">${s('A2', 5)}${s('B2', 6)}<c r="C2"><v>250.5</v></c><c r="D2" s="1"/><c r="E2"><v>1.2E2</v></c></row></sheetData>`, true]]);
@@ -154,4 +144,20 @@ test('Rezepte im Internet: Suchwort nach dem, was fehlt', () => {
   const need = { p: 100, c: 400 }, q = (o) => webQuery({ need, eaten: { p: 40, c: 300 }, kind: 2, ...o });
   assert.deepEqual(q({}), { less: 'p', q: 'proteinreich' }); assert.equal(q({ have: 'Reis, Eier', diet: 'veggie' }).q, 'vegetarisch proteinreich Reis'); assert.equal(q({ eaten: { p: 90, c: 100 } }).q, 'Nudeln'); assert.equal(q({ when: 'before', kind: 3 }).q, 'Banane'); assert.equal(q({ eaten: { p: 120, c: 420 } }).q, 'Abendessen');
   assert.equal(WEB.chefkoch[1]('Süß/ & sauer'), 'https://www.chefkoch.de/rs/s0/S%C3%BC%C3%9F%20%20%26%20sauer/Rezepte.html'); assert.match(WEB.google[1]('Reis'), /q=Reis%20Rezept$/);
+});
+
+import { readYearPlan, parse, guessMain } from '../ernaehrung/js/yearplan.js';
+test('Jahresplan aus Excel: Legende, Monatswechsel, Gruppen, Laydays, fremde Farben', async () => {
+  const x = yearXlsx('2027-01', 4, [['2027-01-28', 7, 0, 3], ['2027-01-29', 5, 1, 1, 'Lager Süd'], ['2027-02-03', 1, 1, 5], ['2027-02-10', 4, 1, 1, 'Nur für uns nur BB'], ['2027-02-10', 4, 2, 1, 'Trainer unklar'], ['2027-02-14', 1, 1, 6, 'Layday'], ['2027-02-15', 3, 1, 1, 'Lager 2'], ['2027-02-18', 3, 1, 1, 'Lager 3'], ['2027-02-21', 1, 1, 6, 'Feiertag'], ['2027-03-05', 2, 1, 2, 'Pokal'], ['2027-04-20', 5, 1, 2, 'EM See'], ['2027-03-01', 14, 0, 4]]), r = await readYearPlan(x.buffer.slice(x.byteOffset, x.byteOffset + x.length)), f = (k) => r.events.filter((e) => e.kind === k).map((e) => [e.date, e.days, e.name]);
+  assert.deepEqual(r.groups.map((g) => g.code), ['AA', 'BB']); assert.deepEqual(f('camp'), [['2027-01-29', 5, 'Lager Süd'], ['2027-02-10', 4, 'Nur für uns nur BB'], ['2027-02-15', 3, 'Lager 2'], ['2027-02-18', 3, 'Lager 3']]); assert.deepEqual(f('hol'), [['2027-01-28', 7, 'Ferien AA'], ['2027-03-01', 14, 'Ferien BB']]);
+  assert.deepEqual(f('race'), [['2027-03-05', 2, 'Pokal'], ['2027-04-20', 5, 'EM See']]); assert.deepEqual(f('off'), [['2027-02-14', 1, 'Layday']]); assert.equal(f('travel').length, 1);
+  const n = r.events.find((e) => e.date === '2027-02-10'); assert.deepEqual([n.only, n.unsure, n.note], [['BB'], true, 'Trainer unklar']); assert.equal(guessMain(r.events.filter((e) => e.kind === 'race')).name, 'EM See'); assert.equal(parse(new Map()), null); await assert.rejects(readYearPlan(new ArrayBuffer(40)));
+});
+test('Plan: Lager direkt vor dem Hauptwettkampf bleibt leicht', () => {
+  const l = P.build(PLAN, { events: [EV[0], { type: 'camp', date: '2027-04-19', days: 5 }] }).workouts.filter((w) => w.date >= '2027-04-19' && w.date < '2027-04-24'); assert.equal(l.length, 5); assert.ok(l.every((w) => w.min <= 90)); assert.match(l.at(-1).title, /Vorbereitung/);
+});
+test('Plan: Schulferien ändern nichts, Reisetage frei, Stützpunkttraining fest', () => {
+  const b = (ev) => P.build(PLAN, { events: ev }).workouts, a = b([]); assert.deepEqual(b([{ type: 'hol', date: '2027-01-20', days: 14 }]), a);
+  assert.equal(b([{ type: 'travel', date: '2027-01-06' }]).filter((w) => w.date === '2027-01-06').length, 0); const s = b([{ type: 'base', date: '2027-01-04' }]).filter((w) => w.date === '2027-01-04'); assert.equal(s.length, 1); assert.equal(s[0].sport, 'sail');
+  assert.ok(b([{ type: 'ath', date: '2027-01-04', days: 7 }]).filter((w) => w.date < '2027-01-11').every((w) => w.sport !== 'sail'));
 });

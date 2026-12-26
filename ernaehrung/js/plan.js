@@ -2,7 +2,7 @@
 // Ohne DOM – läuft auch in Node (Tests). Ein Vorschlag nach üblicher Periodisierung (Belastungswochen, dann eine leichte Woche), kein Ersatz für Trainer.
 import { addDays, monday, daysBetween, fromIso, weekStats } from './calc.js';
 
-export const EVENTS = { race: ['Wettkampf', '🏁'], camp: ['Trainingslager', '⛺'], off: ['Frei / Ferien', '🌴'], sick: ['Krank', '🤒'] };
+export const EVENTS = { race: ['Wettkampf', '🏁'], camp: ['Trainingslager', '⛺'], off: ['Frei / Ferien', '🌴'], sick: ['Krank', '🤒'], base: ['Stützpunkttraining', '⚓'], ath: ['Athletik', '🏋️'], travel: ['Reisetag', '🚐'], hol: ['Schulferien', '🎒'] }; // Schulferien sind nur Info, dann ist oft Training
 export const typeOf = (e) => (EVENTS[e.type] ? e.type : 'race');
 export const endOf = (e) => addDays(e.date, Math.max(1, e.days || 1) - 1);
 export const covers = (e, d) => e.date <= d && endOf(e) >= d;
@@ -79,28 +79,32 @@ export function build(plan, { events = [], workouts = [], age = 18, sport = 'sai
   for (const w of weeks) {
     const ctx = { sport, wk: w.no }, normal = [], end = addDays(w.mon, 6);
     // Eigene und erledigte Einheiten zählen zum Wochenumfang
-    const own = workouts.filter((x) => taken.has(x.date) && (!x.auto || x.done) && x.date >= w.mon && x.date <= end), ownMin = own.reduce((s, x) => s + (x.done?.min ?? x.min ?? 0), 0), vol = Math.max(0, w.vol - ownMin);
+    const own = workouts.filter((x) => taken.has(x.date) && (!x.auto || x.done) && x.date >= w.mon && x.date <= end), ownMin = own.reduce((s, x) => s + (x.done?.min ?? x.min ?? 0), 0), fixed = [0, 1, 2, 3, 4, 5, 6].filter((i) => on('base', addDays(w.mon, i))).length; let extra = 0;
     for (let i = 0; i < 7; i++) {
       const d = addDays(w.mon, i), slot = plan.days[i], race = on('race', d), time = slot?.time || (i > 4 ? '10:00' : '16:30');
       if (on('off', d) || on('sick', d)) continue;
       if (race) { put(d, { sport, title: `Wettkampf: ${race.name}`, min: 180, rpe: race.prio === 'C' ? 6 : 7, time: '11:00', note: `Ziel: ${race.prio === 'A' ? 'Hauptwettkampf. Alles wie geübt, nichts Neues ausprobieren.' : 'Trainingswettkampf. Eine Sache aus dem Training bewusst üben.'}\nWarm werden, Essen und Trinken einpacken, danach kurz auswerten.` }); continue; }
-      if (d > plan.target) continue;
+      if (d > plan.target || on('travel', d)) continue;
       const camp = on('camp', d);
       if (camp) {
         const n = daysBetween(camp.date, d), half = n % 4 === 3, k = ['tech', 'man', 'speed', 'half', 'start', 'race', 'man'][n % 7];
-        if (half) put(d, { ...unit('easy', 90, ctx), time: '10:00' });
+        if (on('race', addDays(d, 1))) put(d, { ...unit('mob', 30, { ...ctx, title: 'Vorbereitung auf morgen' }), time: '10:00' });
+        else if (w.phase === 'taper') put(d, { ...unit(['easy', 'start', 'speed'][n % 3], half ? 60 : 90, ctx), time: '10:00' }); // kurz vor dem Hauptwettkampf: nur einmal am Tag
+        else if (half) put(d, { ...unit('easy', 90, ctx), time: '10:00' });
         else put(d, { ...unit(k === 'half' ? 'tech' : k, age < 15 ? 120 : 150, ctx), time: '10:00' }, { ...unit(n % 2 ? 'gym' : 'mob', n % 2 ? 45 : 30, ctx), time: '17:00' });
         continue;
       }
       const sick = events.filter((e) => typeOf(e) === 'sick' && endOf(e) < d).sort((a, b) => endOf(b).localeCompare(endOf(a)))[0], back = sick && daysBetween(endOf(sick), d) <= Math.min(7, Math.max(2, sick.days || 1));
       if (after('race', d, 1) || after('camp', d, 2)) continue; // Erholung
       if (events.some((e) => typeOf(e) === 'race' && e.date === addDays(d, 1))) { put(d, { ...unit('mob', 30, { ...ctx, title: 'Vorbereitung auf morgen' }), time }); continue; }
+      if (on('base', d)) { put(d, { ...unit(['man', 'start', 'race', 'speed'][(w.no + i) % 4], slot?.min >= 90 ? slot.min : 120, ctx), time }); extra += slot?.min >= 90 ? slot.min : 120; continue; } // Stützpunkt: Termin steht fest
       if (!slot?.min || taken.has(d)) continue;
       if (back) { put(d, { ...unit('end', Math.min(30, slot.min / 2), { ...ctx, title: 'Wieder einsteigen: locker' }), rpe: 3, time }); continue; }
-      normal.push({ d, i, min: slot.min, water: sport !== 'sail' || !!slot.water, time });
+      normal.push({ d, i, min: slot.min, water: !on('ath', d) && (sport !== 'sail' || !!slot.water), time });
     }
+    const vol = Math.max(0, w.vol - ownMin - extra);
     // Höchstens sechs Trainingstage, in leichten Wochen weniger
-    const quiet = w.light || w.phase === 'taper'; let days = normal; const n = ownMin && vol < 30 ? 0 : Math.min(Math.max(0, 6 - new Set(own.map((x) => x.date)).size), quiet ? Math.max(2, Math.round(normal.length * 0.7)) : normal.length);
+    const quiet = w.light || w.phase === 'taper'; let days = normal; const n = (ownMin || extra) && vol < 30 ? 0 : Math.min(Math.max(0, 6 - fixed - new Set(own.map((x) => x.date)).size), quiet ? Math.max(2, Math.round(normal.length * 0.7)) : normal.length);
     while (days.length > n) { // kürzesten Tag streichen, zuerst solche direkt neben einem anderen
       const near = (x) => days.some((y) => Math.abs(y.i - x.i) === 1); const drop = [...days].sort((a, b) => a.min - b.min || near(b) - near(a) || a.i - b.i)[0]; days = days.filter((x) => x !== drop);
     }

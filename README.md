@@ -125,6 +125,7 @@ Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt
 - **Training:** Woche/Monat, geplant und erledigt, Belastung, Termine. Übernahme aus Garmin-Dateien, Vakaros-Sessions
   (nur im selben Browser) und Intervals.icu.
 - **Trainingsplan:** rückwärts vom Hauptwettkampf in Blöcken mit leichten Wochen, mit Trainingslager, Trainingswettkampf, Ferien und Krankheit.
+- **Jahresplan laden:** Excel-Kalender (.xlsx) mit Datumszeile je Monat, farbigen Balken und Farblegende; Vorschau vor dem Übernehmen, nur lokal.
   Neu berechnet werden nur künftige, unveränderte Plan-Einheiten (`auto`); Eigenes, Geändertes und Erledigtes bleibt.
 - **Verlauf:** Energie, Belastung, Form, Schlaf, Nährstoffe, Blutwerte, CSV-Export.
 
@@ -132,7 +133,7 @@ Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt
 |---|---|
 | `js/calc.js` | Alle Rechnungen (ohne DOM, in Node testbar) |
 | `js/foods.js`, `js/barcode.js`, `js/ai.js` | Lebensmittel und Tabellen-Import, EAN-Leser und Open Food Facts, KI-Erkennung |
-| `js/recipes.js`, `js/plan.js` | Rezeptsammlung mit Allergenen und Auswahl, Trainingsplan (beides ohne DOM) |
+| `js/recipes.js`, `js/plan.js`, `js/yearplan.js` | Rezeptsammlung mit Allergenen und Auswahl, Trainingsplan, Jahresplan aus Excel (alles ohne DOM) |
 | `js/link.js` | Verknüpfung mit Vakaros, Garmin, Intervals.icu |
 | `js/store.js` | IndexedDB `ernaehrung-training`, Backup (ohne Schlüssel) |
 
