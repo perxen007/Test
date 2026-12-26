@@ -61,6 +61,9 @@ export function assign(w, list) {
   return { rec: plan ? { ...plan, ext: w.ext, time: w.time, done: { ...w.done, rpe: plan.rpe } } : { ...w, planned: false } };
 }
 
+// Gelöschtes Training nicht von selbst wieder holen. Aus Dateien oder der Analyse gibt es keine Kennung von Intervals.icu, dort zählen Tag und Uhrzeit.
+export const skipKey = (w) => (!w.ext ? null : w.ext.startsWith('i:') ? w.ext : `t:${w.date}|${w.time || ''}`);
+export const skipped = (w, skip) => skip.some((s) => { if (s === w.ext) return true; const m = s.match(/^t:(\d{4}-\d\d-\d\d)\|(\d+):(\d+)$/), [h, x] = (w.time || '99:0').split(':'); return !!m && m[1] === w.date && Math.abs(m[2] * 60 + +m[3] - h * 60 - x) < 10; });
 // Dasselbe Krafttraining zweimal: in der App abgehakt und getrennt davon von der Uhr geholt (anderes Gerät oder andere Reihenfolge) → [{ rec, gone }]
 export function gymPairs(list) {
   const m = (t) => { const [h, x] = (t || '0:0').split(':'); return h * 60 + +x; }, out = [], used = new Set();

@@ -24,13 +24,21 @@ export function stamp(store, rec, old, was, now) {
   return { ...out, k };
 }
 const newer = (a, b) => ((a.u || 0) !== (b.u || 0) ? (a.u || 0) > (b.u || 0) : canon(a) >= canon(b));
+// Packliste eines Termins (kv „race“): Haken, eigene Einträge und Zeiten einzeln zusammenführen. win = der insgesamt neuere Stand, at = { 'ok|Sache': Zeit }
+function mergeRace(win, other) {
+  if (!plainObj(win) || !plainObj(other) || win.pack || other.pack) return win;
+  const a = win.at || {}, b = other.at || {}, out = { ...win }, at = { ...a }; for (const [k, t] of Object.entries(b)) if (!(at[k] >= t)) at[k] = t;
+  for (const f of ['ok', 'own', 'off']) { const l = win[f] || [], m = other[f] || [], take = (y) => ((b[`${f}|${y}`] || 0) > (a[`${f}|${y}`] || 0) ? m : l).includes(y), r = [...l.filter(take), ...m.filter((y) => !l.includes(y) && take(y)).sort()]; if (win[f] || r.length) out[f] = r; }
+  for (const f of ['start', 'hours']) if (other[f] != null && (win[f] == null || (b[f] || 0) > (a[f] || 0))) out[f] = other[f];
+  return { ...out, ...(Object.keys(at).length ? { at } : {}) };
+}
 export function mergeRec(store, a, b) {
   const pa = parts(store, a), pb = parts(store, b), top = newer(a, b) ? a : b; if (!pa || !pb || pa.t !== pb.t) return top;
   const first = top === a ? pa : pb, second = top === a ? pb : pa, val = new Map(), k = {};
   for (const f of new Set([...first.m.keys(), ...second.m.keys(), ...Object.keys(a.k || {}), ...Object.keys(b.k || {})])) {
     const ta = a.k?.[f] || 0, tb = b.k?.[f] || 0, ha = pa.m.has(f), hb = pb.m.has(f), x = pa.m.get(f), y = pb.m.get(f);
     const useA = ta !== tb ? ta > tb : ha !== hb ? ha : canon(x) >= canon(y); if (Math.max(ta, tb)) k[f] = Math.max(ta, tb);
-    if (useA ? ha : hb) val.set(f, useA ? x : y);
+    if (useA ? ha : hb) val.set(f, store === 'kv' && a.id === 'race' && ha && hb ? mergeRace(useA ? x : y, useA ? y : x) : useA ? x : y);
   }
   const u = Math.max(a.u || 0, b.u || 0), meta = { ...(u ? { u } : {}), ...(Object.keys(k).length ? { k } : {}) };
   return store === 'body' ? { id: a.id, ...Object.fromEntries(val), ...meta } : { id: a.id, v: first.t === 'l' ? [...val.values()] : Object.fromEntries(val), ...meta };

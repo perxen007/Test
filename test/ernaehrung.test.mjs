@@ -373,3 +373,26 @@ test('Zuordnung: zweimal am Tag nach Uhrzeit, Krafttraining von App und Uhr zäh
   const g = { id: 'g', date: d, time: '17:00', sport: 'gym', gym: { ex: [] }, done: { min: 50, rpe: 7, note: 'gut' } }, u = { id: 'u', ext: 'i:2', date: d, time: '17:05', sport: 'gym', done: { min: 55, hr: 120 } }, [p, ...more] = gymPairs([g, u, { ...u, id: 'z', ext: 'i:3', date: '2026-01-03' }]);
   assert.equal(more.length, 0); assert.equal(p.gone, 'u'); assert.equal(p.rec.id, 'g'); assert.equal(p.rec.ext, 'i:2'); assert.ok(p.rec.gym); assert.deepEqual(p.rec.done, { min: 55, hr: 120, rpe: 7, note: 'gut' }); assert.deepEqual(gymPairs([p.rec]), []); assert.deepEqual(gymPairs([{ ...g, done: undefined }, u]), []);
 });
+
+test('Nährwerte: Quellen absteigend, Vorschläge passen zu Allergien, weniger statt weglassen', async () => {
+  const N = await import('../ernaehrung/js/nutri.js'), R = await import('../ernaehrung/js/recipes.js'), i = (name, g, n) => ({ name, g, n });
+  for (const [k, n, f] of N.goodNames()) assert.ok(f?.n[k] > 0, `${k}: ${n}`);
+  const s = N.sources([[i('Milch', 200, { ca: 120 }), i('Brot', 100, { ca: 20 }), i('Riegel', 50, {})], [i('Milch', 300, { ca: 120 }), i('Wasser', 500, { ca: 0 })]], 'ca');
+  assert.deepEqual(s.list.map((x) => [x.name, x.g, x.v, x.days]), [['Milch', 250, 300, 2], ['Brot', 50, 10, 1]]); assert.ok(Math.abs(s.list[0].q - 300 / 310) < 1e-9); assert.deepEqual(s.none, ['Riegel']); assert.deepEqual(N.sources([], 'ca').list, []);
+  for (const [k, gap] of [['ca', 500], ['c', 120], ['p', 30], ['fe', 6], ['kcal', 600]]) { const f = N.fill(k, gap), v = f.take.reduce((a, x) => a + x.v, 0); assert.ok(f.take.length >= 1 && f.take.length <= 3, k); assert.ok(v >= gap * 0.9 && v < gap * 1.2, `${k} ${v}`); assert.ok(Math.abs(Math.max(0, gap - v) - f.left) < 1e-6); }
+  const big = N.fill('ca', 5000); assert.equal(big.take.length, 3); assert.ok(big.left > 0); assert.equal(N.fill('vd', 15).take.length, 0);
+  const all = (k, prefs) => { const f = N.fill(k, 1e6, { prefs }); return [...f.take.map((x) => x.name), ...f.more].join(' '); };
+  assert.ok(!/Kuhmilch|Skyr|Joghurt|Emmentaler/.test(all('ca', { allergy: ['milch'] }))); assert.ok(!/Rind|Hähn|Lachs|Ei|Skyr/.test(all('p', { diet: 'vegan' }))); assert.ok(!/Eier|Fisch|Fleisch/.test(all('se', { diet: 'vegan' }))); assert.ok(!/Lachs|Hering/.test(all('vd', { dislike: 'Fisch' }))); assert.equal(all('b12', { diet: 'vegan', allergy: Object.keys(R.ALLERGENS) }), '');
+  const l = N.sources([[i('Käse', 100, { f: 30 }), i('Nüsse', 50, { f: 50 }), i('Brot', 100, { f: 1 })]], 'f').list, w = N.less(l, 20); assert.equal(w[0].name, 'Käse'); assert.ok(w.every((x, j) => x.g <= l[j].g / 2 + 5)); assert.deepEqual(N.less(l, 0), []);
+});
+
+test('Packliste auf zwei Geräten gleichzeitig, Regatta verschoben, gelöschtes Training bleibt weg', async () => {
+  const R = await import('../ernaehrung/js/race.js'), M = await import('../ernaehrung/js/merge.js'), Y = await import('../ernaehrung/js/yearplan.js'), L = await import('../ernaehrung/js/link.js'), list = ['A', 'B', 'C'];
+  const save = (old, v, t) => M.stamp('kv', { id: 'race', v }, old, old && M.shot('kv', old), t), go = (rec, op, x, t, here) => save(rec, R.packChange(list, rec.v, 'e', op, x, here, t).race, t), names = (r) => R.packItems(list, r.v.e).filter((x) => x.ok).map((x) => x.t);
+  const base = go(save(null, { e: { start: '9:00' } }, 1), 'tick', 'C', 10); let a = go(base, 'tick', 'A', 20), b = go(base, 'tick', 'B', 21); b = go(b, 'tick', 'C', 22); b = go(b, 'add', 'Kamera', 23, true); a = go(a, 'del', 'B', 24, true);
+  const x = M.mergeRec('kv', a, b), y = M.mergeRec('kv', b, a); assert.equal(M.canon(x), M.canon(y)); assert.equal(M.canon(M.mergeRec('kv', x, b)), M.canon(x)); assert.deepEqual(names(x), ['A']); assert.deepEqual(R.packItems(list, x.v.e).map((i) => i.t), ['A', 'C', 'Kamera']); assert.equal(x.v.e.start, '9:00');
+  const c = go(x, 'tick', 'A', 30); assert.deepEqual(names(M.mergeRec('kv', c, b)), [], 'abgewählt bleibt abgewählt');
+  const e = (id, date, name, type = 'race') => ({ id, date, name, type }); assert.deepEqual(Y.moved([e('1', '2027-05-01', 'EM See TBC'), e('2', '2027-06-01', 'Pokal'), e('3', '2027-03-01', 'Süd', 'camp')], [e('4', '2027-05-08', 'EM See'), e('5', '2027-06-08', 'Pokal', 'camp'), e('6', '2027-12-01', 'Süd', 'camp')]), [['1', '4']]);
+  assert.deepEqual(Y.moved([e('1', '2027-05-01', 'Cup'), e('2', '2027-06-01', 'Cup')], [e('3', '2027-06-03', 'Cup'), e('4', '2027-05-03', 'Cup')]).sort(), [['1', '4'], ['2', '3']]);
+  const w = { ext: 'f:abc', date: '2026-01-02', time: '16:00' }, k = L.skipKey(w), i = (time, date = w.date) => ({ ext: 'i:9', date, time }); assert.ok(L.skipped(i('16:03'), [k])); assert.ok(!L.skipped(i('18:00'), [k])); assert.ok(!L.skipped(i('16:00', '2026-01-03'), [k])); assert.ok(L.skipped(i('08:00'), ['i:9'])); assert.equal(L.skipKey({}), null);
+});
