@@ -24,9 +24,13 @@ main { max-width: 1180px; margin: 0 auto; padding: max(18px, env(safe-area-inset
 .nav .brand { display: none; }
 .nav svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .nav a[aria-current] { color: var(--accent); font-weight: 650; }
+.nav small { display: none; } .gear { display: grid; place-items: center; width: 44px; height: 44px; flex: none; color: var(--muted); } .gear svg { width: 25px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.subnav { display: flex; align-items: center; gap: 8px; margin: -4px 0 12px; } .subnav .seg { flex: 1; } .seg a { flex: 1; min-height: 40px; display: grid; place-items: center; border-radius: 9px; color: inherit; text-decoration: none; padding: 4px 14px; } .seg a[aria-current] { background: var(--card); font-weight: 650; }
+@media (max-width: 899.98px) { .nav .dt, .nav .sub { display: none; } .nav a.in { color: var(--accent); font-weight: 650; } .head > :first-child { min-width: 150px; } }
 @media (min-width: 900px) {
+  .nav .ph, .gear, .subnav { display: none; } .nav { overflow-y: auto; } .nav small { display: block; color: var(--muted); font-size: .78rem; margin: 9px 12px 0; }
   .nav { inset: 0 auto 0 0; width: 190px; flex-direction: column; border: 0; border-right: 1px solid var(--line); padding: max(20px, env(safe-area-inset-top)) 12px 20px; gap: 4px; }
-  .nav a { flex: none; flex-direction: row; gap: 12px; padding: 11px 12px; font-size: 1rem; border-radius: 10px; }
+  .nav a { flex: none; flex-direction: row; gap: 12px; padding: 9px 12px; font-size: 1rem; border-radius: 10px; }
   .nav a[aria-current] { background: var(--soft); }
   .nav .brand { display: flex; color: var(--fg); font-weight: 700; margin-bottom: 14px; }
   .nav .brand img { border-radius: 7px; }
@@ -124,6 +128,12 @@ summary { cursor: pointer; padding: 9px 0; min-height: 40px; font-weight: 550; }
 .ri circle, .pie circle { fill: none; } .ri text { font-size: 20px; font-weight: 650; fill: var(--fg); } .pie { width: 170px; flex: none; } .pie .kc { font-size: 14px; font-weight: 700; fill: var(--fg); } .pie .sm { font-size: 8px; fill: var(--muted); }
 .en { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: center; margin-top: 8px; } .lg p { margin: 7px 0; } .lg i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 7px; }
 @media (max-width: 420px) { .pie { width: 130px; } .nav a { font-size: .7rem; } }
+
+/* Küche, Wettkampf, Erholung */
+.mday { padding: 10px 0; } .mday.today { box-shadow: inset 4px 0 0 var(--signal); padding-left: 12px; } .mday .wk { padding: 5px 0; } .chk > span { overflow-wrap: anywhere; min-width: 0; }
+.rf { gap: 12px 14px; grid-template-columns: minmax(84px, 118px) minmax(0, 1fr); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 12px; } .mid { font-size: 1.35rem; }
+.amp { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px 2px; text-align: center; } .amp i { font-style: normal; color: var(--muted); } .amp small { display: block; color: var(--muted); font-size: .72rem; }
 
 /* Wetter */
 .wx { display: block; width: 100%; min-height: 36px; padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; font-size: .88rem; text-align: left; cursor: pointer; }
