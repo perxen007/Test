@@ -199,3 +199,39 @@ export function recipeFood(r) {
 
 export const csvCell = (x) => { let s = x == null ? '' : typeof x === 'number' ? String(+x.toFixed(2)).replace('.', ',') : String(x); if (typeof x === 'string' && /^[=+\-@\t]/.test(s)) s = "'" + s; return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 export const toCsv = (rows) => '\ufeff' + rows.map((r) => r.map(csvCell).join(';')).join('\r\n');
+
+// ---- Morgen-Check ----
+// b: sleepQ 0 schlecht/1 mittel/2 gut, sleep h, tired und sore 1–5, pain 0–2, sick, hr, hrv; hist: frühere Tage (für den eigenen Normalwert)
+const med = (l) => { const s = [...l].sort((a, b) => a - b); return s.length < 5 ? null : s[Math.floor(s.length / 2)]; };
+const sleepOf = (b) => b.sleepQ ?? (b.sleep ? (b.sleep < 6.5 ? 0 : b.sleep < 8 ? 1 : 2) : null);
+export const checkDone = (b) => sleepOf(b) != null && !!b.tired && !!b.sore && b.pain != null && b.sick != null;
+export function readiness(b, hist = []) {
+  const why = [], q = sleepOf(b); let s = 0; const add = (n, t) => { if (n) { s += n; why.push(t); } };
+  if (q != null) add(2 - q, q ? 'mittlerer Schlaf' : 'schlechter Schlaf');
+  if (b.tired) add(b.tired >= 4 ? 2 : b.tired === 3 ? 1 : 0, b.tired >= 4 ? 'sehr müde' : 'etwas müde');
+  if (b.sore) add(b.sore >= 4 ? 2 : b.sore === 3 ? 1 : 0, b.sore >= 4 ? 'starker Muskelkater' : 'etwas Muskelkater');
+  const hr = med(hist.map((x) => x.hr).filter(Boolean)), hrv = med(hist.map((x) => x.hrv).filter(Boolean));
+  if (hr && b.hr) add(b.hr >= hr + 7 ? 1 : 0, `Ruhepuls höher als sonst (${b.hr} statt ${hr})`);
+  if (hrv && b.hrv) add(b.hrv <= hrv * 0.8 ? 1 : 0, 'HRV niedriger als sonst');
+  if (b.sick) return { level: 'rest', cause: 'sick', why: ['krank'] };
+  if (b.pain === 2) return { level: 'rest', cause: 'pain', why: ['starke Schmerzen'] };
+  return { level: s >= 4 || (b.pain === 1 && s >= 2) ? 'easy' : s >= 2 || b.pain === 1 ? 'watch' : 'ok', cause: b.pain === 1 ? 'pain' : null, why: b.pain === 1 ? ['leichte Schmerzen', ...why] : why };
+}
+// Einheit für heute kürzen und lockerer machen (easy) oder streichen (rest); „was“ merkt sich das Original
+export function soften(w, level) {
+  const { auto, was, ...r } = w, o = was || { min: w.min, rpe: w.rpe, title: w.title, auto };
+  return { ...r, was: o, ...(level === 'rest' ? { min: 0, rpe: 1, title: `Pause (war: ${o.title})` } : { min: Math.max(20, Math.round((o.min || 0) * 0.6 / 5) * 5), rpe: Math.min(4, o.rpe || 4), title: o.title }) };
+}
+export function unsoften(w) { const { was, ...r } = w; if (!was) return w; const o = { ...r, min: was.min, rpe: was.rpe, title: was.title }; if (was.auto) o.auto = true; return o; }
+
+// ---- Wassertage ---- (ein Tag zählt einmal, egal wie viele Einheiten)
+export function waterSeason(today, start = '08-01') { const y = +today.slice(0, 4), a = `${y}-${start}`, from = a <= today ? a : `${y - 1}-${start}`; return { from, to: addDays(`${+from.slice(0, 4) + 1}-${start}`, -1) }; }
+export function waterDays(workouts, events, { from, to }, today) {
+  const done = new Set(workouts.filter((w) => w.sport === 'sail' && isDone(w) && w.date >= from && w.date <= to && w.date <= today).map((w) => w.date)), plan = new Set(), free = new Set();
+  const each = (e, f) => { for (let k = 0; k < Math.max(1, e.days || 1); k++) { const d = addDays(e.date, k); if (d >= today && d >= from && d <= to) f(d); } };
+  for (const w of workouts) if (w.sport === 'sail' && !isDone(w) && w.min > 0 && w.date >= today && w.date <= to) plan.add(w.date);
+  for (const e of events) { if (['camp', 'race', 'base', undefined].includes(e.type)) each(e, (d) => plan.add(d)); if (['off', 'sick', 'travel'].includes(e.type)) each(e, (d) => free.add(d)); }
+  for (const d of [...free, ...done]) plan.delete(d);
+  const months = {}; for (const d of done) months[d.slice(0, 7)] = (months[d.slice(0, 7)] || 0) + 1;
+  return { done: done.size, plan: plan.size, months };
+}
