@@ -5,6 +5,7 @@
 //      Fett 30–35 % der Energie, 30–60 g Kohlenhydrate/h ab 60 min Belastung.
 //  [S] Schofield 1985 (Grundumsatz nach Gewicht, Alter, Geschlecht).
 //  [B] Burke et al. 2011 (Kohlenhydrate in g/kg nach Trainingsumfang).
+//      Neuere Übersichten für Jugendliche (Everett 2025, Nutrients 17:2792) nennen beim Protein 1,2–2 g/kg und dieselben Schwellen für die Energieverfügbarkeit.
 //  [R] IOC-Konsens REDs 2023 (Energieverfügbarkeit; Schwellen 30/45 stammen von Erwachsenen und sind nur Anhaltspunkte).
 
 export const DAY = 86400000;
@@ -198,17 +199,18 @@ export const MACROS = ['kcal', 'p', 'c', 'f'];
 export const MICROS = ['ca', 'fe', 'vd', 'mg', 'zn', 'k', 'b12', 'fol', 'vc', 'va', 'b1', 'b2', 'b6', 've', 'iod', 'se'];
 export const KEY_MICROS = ['ca', 'fe', 'vd', 'mg'];
 // Tagesreferenz je Alter: [ab 7, ab 11, ab 15, ab 18]; m/w getrennt, wo nötig. EFSA-Referenzwerte (Summary Report 2017, Tab. 2, 5, 7, 9, 11),
-// Kalzium (13–18 J. 1200 mg), Vitamin D und Eisen für Erwachsene nach DGE. Gilt für die Allgemeinbevölkerung, nicht als Zielwert für Supplemente.
+// Kalzium (13–18 J. 1200 mg) und Vitamin D nach DGE, Eisen (Stand 2023) und Jod (Stand 2025) in microRef ganz nach DGE. Gilt für die Allgemeinbevölkerung, nicht als Zielwert für Supplemente.
 const REF = {
-  fib: [16, 19, 21, 25], ca: [800, 1150, 1200, 1000], fe: { m: [11, 11, 11, 11], w: [11, 13, 13, 16] }, vd: [20, 20, 20, 20], mg: { m: [230, 300, 300, 350], w: [230, 250, 250, 300] },
+  fib: [16, 19, 21, 25], ca: [800, 1150, 1200, 1000], vd: [20, 20, 20, 20], mg: { m: [230, 300, 300, 350], w: [230, 250, 250, 300] },
   zn: { m: [7.4, 10.7, 14.2, 11.7], w: [7.4, 10.7, 11.9, 9.3] }, k: [1800, 2700, 3500, 3500], b12: [2.5, 3.5, 4, 4], fol: [200, 270, 330, 330], vc: { m: [45, 70, 100, 110], w: [45, 70, 90, 95] },
-  va: { m: [400, 600, 750, 750], w: [400, 600, 650, 650] }, b2: [1, 1.4, 1.6, 1.6], b6: { m: [1, 1.4, 1.7, 1.7], w: [1, 1.4, 1.6, 1.6] }, ve: { m: [9, 13, 13, 13], w: [9, 11, 11, 11] }, iod: [90, 120, 130, 150], se: [35, 55, 70, 70],
+  va: { m: [400, 600, 750, 750], w: [400, 600, 650, 650] }, b2: [1, 1.4, 1.6, 1.6], b6: { m: [1, 1.4, 1.7, 1.7], w: [1, 1.4, 1.6, 1.6] }, ve: { m: [9, 13, 13, 13], w: [9, 11, 11, 11] }, se: [35, 55, 70, 70],
 };
 export function microRef(p, kcal = 2500) {
   const i = p.age < 11 ? 0 : p.age < 15 ? 1 : p.age < 18 ? 2 : 3, out = {};
   for (const [k, v] of Object.entries(REF)) out[k] = Array.isArray(v) ? v[i] : p.sex === 'm' || p.sex === 'w' ? v[p.sex][i] : Math.max(v.m[i], v.w[i]);
-  if (p.age === 10) { out.mg = p.sex === 'w' ? 250 : 300; out.ve = p.sex === 'w' ? 11 : 13; } // andere Altersgrenzen bei Magnesium, Vitamin E und Eisen
-  if (p.age === 11) out.fe = 11;
+  out.fe = p.age < 10 ? 10 : p.age < 13 ? 14 : p.sex === 'm' ? 11 : 16; // 16 mg gelten mit Periode, ohne 11 mg
+  out.iod = p.age < 13 ? 120 : 150;
+  if (p.age === 10) { out.mg = p.sex === 'w' ? 250 : 300; out.ve = p.sex === 'w' ? 11 : 13; } // andere Altersgrenzen bei Magnesium und Vitamin E
   if (p.age >= 13 && p.age < 19) out.ca = 1200;
   out.b1 = 0.1 * kcal * 0.004184; // 0,1 mg je MJ
   return out;

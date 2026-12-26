@@ -100,7 +100,7 @@ test('BLS-Import direkt aus ZIP mit Excel-Datei: leere Zellen, Umlaute, zwei Tab
   assert.deepEqual(r.foods, [{ id: 'b:X1', name: 'Käse & Brot', n: { kcal: 250.5, ca: 120 }, src: 'Import' }]); await assert.rejects(importXlsx(new ArrayBuffer(50)));
 });
 test('Richtwerte: Stichproben aus den EFSA-Tabellen', () => {
-  const r = (sex, age) => C.microRef({ sex, age }); assert.equal(r('m', 16).zn, 14.2); assert.equal(r('w', 16).fe, 13); assert.equal(r('w', 11).fe, 11); assert.equal(r('m', 10).mg, 300); assert.equal(r('w', 9).mg, 230); assert.equal(r('w', 30).fe, 16);
+  const r = (sex, age) => C.microRef({ sex, age }); assert.equal(r('m', 16).zn, 14.2); assert.deepEqual([['m', 9], ['w', 10], ['m', 12], ['m', 13], ['w', 13], ['w', 16], ['m', 16], [undefined, 16]].map((x) => r(...x).fe), [10, 14, 14, 11, 16, 16, 11, 16]); assert.deepEqual([9, 12, 13, 16, 30].map((a) => r('w', a).iod), [120, 120, 150, 150, 150]); assert.equal(r('m', 10).mg, 300); assert.equal(r('w', 9).mg, 230); assert.equal(r('w', 30).fe, 16);
 });
 
 import * as P from '../ernaehrung/js/plan.js';
