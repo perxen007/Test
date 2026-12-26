@@ -9,7 +9,7 @@ import * as X from './weather.js';
 import * as L from './link.js';
 import * as P from './plan.js';
 import * as K from './kitchen.js';
-import { racePlan, packList, FOODS, RACE, racePhase, raceWhen } from './race.js';
+import { racePlan, packList, packItems, packOff, packChange, packDays, FOODS, RACE, racePhase, raceWhen } from './race.js';
 import { readYearPlan, guessMain } from './yearplan.js';
 import { ALLERGENS, DIETS, mealTarget, suggest, scaled, webQuery, WEB, allergyCheck } from './recipes.js';
 import { HELP } from './help.js';
@@ -476,13 +476,14 @@ function vTraining() {
   const all_ = all('workouts'), mon = st.week, w = C.weekStats(all_, mon), ramp = C.rampWarning(all_, mon), t = today(), week = Array.from({ length: 7 }, (_, i) => C.addDays(mon, i));
   const pw = planWeeks().find((x) => x.mon === mon), ph = all('phases').find((p) => p.from <= week[6] && p.to >= mon), ev = evs().filter((e) => P.endOf(e) >= t);
   const evBtn = (e) => `<button class="wk" data-a="ev" data-id="${esc(e.id)}"><b>${evIcon(e)} ${esc(evName(e))}</b></button>`;
+  const packs = packDays(evs()), packOn = (d) => packs.filter((x) => x.date === d), packBtn = ({ e }) => `<button class="wk" data-a="pack" data-id="${esc(e.id)}"><b>🧳 Packen: ${esc(evName(e))}</b><br><span class="muted small">${packN(e)}</span></button>`;
   const evRow = (e) => { const n = C.daysBetween(t, e.date); return `<button class="wk" data-a="ev" data-id="${esc(e.id)}"><b>${evIcon(e)} ${esc(evName(e))}</b> <span class="muted">${dShort(e.date)}${e.days > 1 ? `, ${e.days} Tage` : ''}${P.typeOf(e) === 'race' ? ` · Priorität ${e.prio}` : ''} · ${n > 0 ? `in ${n} ${n === 1 ? 'Tag' : 'Tagen'}` : 'läuft'}</span></button>`; };
   let cal;
   if (st.cal === 'plan') cal = vPlan();
-  else if (st.cal === 'week') cal = `<div class="week">${week.map((d) => `<section class="day${d === t ? ' today' : ''}"><div><b>${dShort(d)}</b><button class="btn sq" data-a="newwk" data-d="${d}" aria-label="Einheit am ${dShort(d)} hinzufügen">＋</button></div>${wxDay(d)}${evOn(d).map(evBtn).join('')}<div class="list">${onDay('workouts', d).map((x) => `<button class="wk" data-a="wk" data-id="${esc(x.id)}"><b>${C.SPORTS[x.sport][1]} ${esc(x.title)}</b><br><span class="muted small">${x.time ? x.time + ' · ' : ''}${wkMeta(x)}</span>${wxHint(x)}</button>`).join('')}</div></section>`).join('')}</div>`;
+  else if (st.cal === 'week') cal = `<div class="week">${week.map((d) => `<section class="day${d === t ? ' today' : ''}"><div><b>${dShort(d)}</b><button class="btn sq" data-a="newwk" data-d="${d}" aria-label="Einheit am ${dShort(d)} hinzufügen">＋</button></div>${wxDay(d)}${evOn(d).map(evBtn).join('')}${packOn(d).map(packBtn).join('')}<div class="list">${onDay('workouts', d).map((x) => `<button class="wk" data-a="wk" data-id="${esc(x.id)}"><b>${C.SPORTS[x.sport][1]} ${esc(x.title)}</b><br><span class="muted small">${x.time ? x.time + ' · ' : ''}${wkMeta(x)}</span>${wxHint(x)}</button>`).join('')}</div></section>`).join('')}</div>`;
   else {
     const m0 = C.addDays(mon, 3).slice(0, 7), start = C.monday(m0 + '-01'), days = Array.from({ length: 42 }, (_, i) => C.addDays(start, i)).filter((d, i) => i < 35 || C.addDays(start, 35).slice(0, 7) === m0);
-    cal = `<div class="month">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((x) => `<span class="muted small">${x}</span>`).join('')}${days.map((d) => { const l = onDay('workouts', d); return `<button data-a="pick" data-d="${d}" class="${d.slice(0, 7) === m0 ? '' : 'off'}${d === t ? ' today' : ''}" aria-label="${dLong(d)}, ${l.length} Einheiten"><b>${+d.slice(8)}</b><span>${evOn(d).map(evIcon).join('')}${l.map((x) => C.SPORTS[x.sport][1]).join('')}</span>${l.length ? `<span class="muted">${dur(l.reduce((s, x) => s + C.minutes(x), 0))}</span>` : ''}</button>`; }).join('')}</div>`;
+    cal = `<div class="month">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((x) => `<span class="muted small">${x}</span>`).join('')}${days.map((d) => { const l = onDay('workouts', d); return `<button data-a="pick" data-d="${d}" class="${d.slice(0, 7) === m0 ? '' : 'off'}${d === t ? ' today' : ''}" aria-label="${dLong(d)}, ${l.length} Einheiten${packOn(d).length ? ', Packliste' : ''}"><b>${+d.slice(8)}</b><span>${evOn(d).map(evIcon).join('')}${packOn(d).length ? '🧳' : ''}${l.map((x) => C.SPORTS[x.sport][1]).join('')}</span>${l.length ? `<span class="muted">${dur(l.reduce((s, x) => s + C.minutes(x), 0))}</span>` : ''}</button>`; }).join('')}</div>`;
   }
   const isPlan = st.cal === 'plan', title = isPlan ? 'Trainingsplan' : st.cal === 'week' ? `${dShort(mon)} – ${dShort(week[6])}` : C.fromIso(C.addDays(mon, 3)).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
   return `<div class="head"><div><h1>${title}</h1>${isPlan ? '' : `<p class="muted">${ph && !pw ? `Phase: ${C.PHASES[ph.phase][0]} · ` : ''}${dur(w.doneMin)} von ${dur(w.planMin)} trainiert · Belastung ${de(w.doneLoad)}${w.planLoad ? ` von ${de(w.planLoad)} geplant` : ''}</p>`}</div>
@@ -821,17 +822,40 @@ async function shopShare() { // nur, was noch fehlt
 // ================= Wettkampf =================
 const races = () => evs().filter((e) => P.typeOf(e) === 'race' && P.endOf(e) >= today()), curRace = () => races().find((e) => e.id === st.race) || races()[0];
 const raceSet = (e) => ({ ...RACE, ...kv('race', {})[e.id] }), saveRace = (e, x) => setKv('race', { ...kv('race', {}), [e.id]: { ...kv('race', {})[e.id], ...x } });
-// Neue Wettkämpfe beginnen mit der zuletzt bearbeiteten Liste, ohne Haken
-const packOf = (e) => raceSet(e).pack || (kv('packList') || packList(prof().sport || 'sail')).map((t) => ({ t })), packN = (l) => `${l.filter((x) => x.ok).length} von ${l.length} eingepackt`;
-async function savePack(e, l) { await saveRace(e, { pack: l }); await setKv('packList', l.map((x) => x.t)); }
-async function packAdd() { const t = $('#packin').value.trim(); if (!t) return; const e = curRace(); await savePack(e, [...packOf(e), { t }]); render(); $('#packin').focus(); }
+// Packliste: eine gemeinsame für alle Termine, dazu je Termin Haken und Abweichungen. Steht im Reiter Wettkampf und im Kalender am Packtag.
+const packAll = () => kv('packList') || packList(prof().sport || 'sail'), packOf = (e) => packItems(packAll(), kv('race', {})[e.id]), packN = (e) => { const l = packOf(e); return `${l.filter((x) => x.ok).length} von ${l.length} eingepackt`; };
+let packQ = Promise.resolve();
+const packDo = (id, op, t, here) => { const p = packQ.then(async () => { const was = packAll(), r = packChange(was, kv('race', {}), id, op, t, here); if (r.list === was) return setKv('race', r.race); await setKv('packList', r.list); await setKv('race', r.race); }); packQ = p.catch(() => {}); return p; };
+function packHtml(e) {
+  const off = packOff(packAll(), kv('race', {})[e.id]);
+  return `<div class="row"><p class="muted small grow" id="packn" aria-live="polite">${packN(e)}</p><button class="btn sm" data-p="edit">${st.pack ? 'Fertig' : 'Bearbeiten'}</button></div>
+    ${packOf(e).map((x) => `<div class="row nowrap"><label class="chk grow"><input type="checkbox" data-p="tick" data-t="${esc(x.t)}"${x.ok ? ' checked' : ''}><span>${esc(x.t)}${x.own ? ' <span class="muted small">· nur hier</span>' : ''}</span></label>${st.pack ? `<button class="btn sq" data-p="del" data-t="${esc(x.t)}" aria-label="${esc(x.t)} löschen">✕</button>` : ''}</div>`).join('')}
+    ${st.pack && off.length ? `<p class="muted small" style="margin-top:8px">Hier weggelassen:</p>${off.map((t) => `<div class="row nowrap"><span class="grow muted">${esc(t)}</span><button class="btn sq" data-p="back" data-t="${esc(t)}" aria-label="${esc(t)} wieder dazunehmen">＋</button></div>`).join('')}` : ''}
+    <div class="row" style="margin-top:12px"><span class="small">Hinzufügen und Löschen gilt</span><div class="seg" role="group" aria-label="Wo gilt die Änderung?"><button data-p="all" aria-pressed="${!st.here}">für alle Listen</button><button data-p="here" aria-pressed="${!!st.here}">nur hier</button></div></div>
+    <div class="row nowrap" style="margin-top:10px"><input id="packin" class="grow" maxlength="80" aria-label="Etwas dazuschreiben" placeholder="Etwas dazuschreiben"><button class="btn" data-p="add" aria-label="Hinzufügen">＋</button></div><p class="muted small" style="margin-top:8px">Haken gelten immer nur für diesen Termin.</p>`;
+}
+const packBox = (e) => `<div id="pack" data-pk="${esc(e.id)}">${packHtml(e)}</div>`;
+async function packAct(b, op) {
+  const box = b.closest('[data-pk]'), e = S.events.get(box.dataset.pk), t = b.dataset.t, draw = () => { const v = $('#packin', box).value; box.innerHTML = packHtml(e); $('#packin', box).value = v; }; if (!e) return;
+  if (op === 'tick') { await packDo(e.id, op, t); $('#packn', box).textContent = packN(e); return; }
+  if (op === 'edit') st.pack = !st.pack; else if (op === 'all' || op === 'here') st.here = op === 'here';
+  else if (op === 'add') {
+    const inp = $('#packin', box), x = inp.value.trim().replace(/\s+/g, ' '), low = (y) => y.toLowerCase(); if (!x) return inp.focus();
+    const old = packOf(e).find((y) => low(y.t) === low(x)), off = packOff(packAll(), kv('race', {})[e.id]).find((y) => low(y) === low(x)); need1(!old || (old.own && !st.here), 'Das steht schon auf der Liste');
+    await packDo(e.id, off ? 'back' : 'add', off || old?.t || x, st.here); inp.value = ''; draw(); return $('#packin', box).focus();
+  } else await packDo(e.id, op, t, st.here);
+  draw(); const f = op === 'del' || op === 'back' ? 'edit' : op; $(`[data-p=${f}]`, box)?.focus({ preventScroll: true });
+}
+const packHear = (el) => { el.addEventListener('click', async (ev) => { const b = ev.target.closest('button[data-p]'); if (b) try { await packAct(b, b.dataset.p); } catch (x) { fail(x); } }); el.addEventListener('change', async (ev) => { if (ev.target.dataset?.p === 'tick') try { await packAct(ev.target, 'tick'); } catch (x) { fail(x); } }); el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.id === 'packin') { ev.preventDefault(); $('[data-p=add]', ev.target.closest('[data-pk]')).click(); } }); };
+packHear(main); packHear(dlg);
+function packSheet(b) { const e = S.events.get(b.dataset.id); if (!e) return; st.pack = st.here = false; sheet('Packliste', `<p><b>${evIcon(e)} ${esc(evName(e))}</b> <span class="muted">ab ${dLong(e.date)}</span></p>${packBox(e)}`, '', null, () => render()); }
 function raceTimes() {
   const e = curRace(), s = raceSet(e);
   sheet('Zeiten am Wettkampftag', `<div class="g2">${field('Erster Start', inp('rstart', s.start, 'type="time"'))}${field('Stunden vom ersten Start bis zurück', numI('rhours', s.hours))}</div><p class="muted small">Die Zeiten stehen meist in der Ausschreibung oder am Schwarzen Brett. Danach richten sich Frühstück und Verpflegung.</p>`, '<button class="btn pri" data-save>Speichern</button>', () => on('[data-save]', async () => { const start = val('rstart'), hours = nval('rhours'); need1(start, 'Bitte die Startzeit eingeben'); need1(hours > 0 && hours <= 14, 'Bitte 1 bis 14 Stunden angeben'); await saveRace(e, { start, hours }); close(); render(); }));
 }
 function vRace() {
   const l = races(), e = curRace(), t = today(); if (!e) return `<div class="head"><div><h1>Wettkampf</h1></div></div><section class="card"><p>Trag deinen nächsten Wettkampf ein. Dann siehst du hier Countdown, Wetter, einen Plan für Essen und Trinken und deine Packliste.</p><button class="btn pri" data-a="ev" data-t="race" style="margin-top:12px">＋ Wettkampf</button></section>`;
-  const n = C.daysBetween(t, e.date), s = raceSet(e), sw = sweatNow(prof().sport), r = racePlan(person(e.date), { start: s.start, hours: s.hours, sweat: sw?.rate, prio: e.prio || 'C' }), pack = packOf(e), g = (x) => `${x.join('–')} g`, days = Array.from({ length: Math.max(1, e.days || 1) }, (_, i) => C.addDays(e.date, i)), wx = days.map((d) => [d, wxDay(d)]).filter(([, x]) => x), eve = C.addDays(e.date, -1);
+  const n = C.daysBetween(t, e.date), s = raceSet(e), sw = sweatNow(prof().sport), r = racePlan(person(e.date), { start: s.start, hours: s.hours, sweat: sw?.rate, prio: e.prio || 'C' }), g = (x) => `${x.join('–')} g`, days = Array.from({ length: Math.max(1, e.days || 1) }, (_, i) => C.addDays(e.date, i)), wx = days.map((d) => [d, wxDay(d)]).filter(([, x]) => x), eve = C.addDays(e.date, -1);
   const lit = (x) => x.map((v) => de(v / 1000, 1)).join('–') + ' l';
   return `<div class="head"><div><h1>Wettkampf</h1></div><div class="row">${l.length > 1 ? `<select data-c="race" aria-label="Wettkampf wählen" style="width:auto;max-width:260px">${l.slice(0, 20).map((x) => `<option value="${esc(x.id)}"${x === e ? ' selected' : ''}>${esc(evName(x))}, ${dShort(x.date)}</option>`).join('')}</select>` : ''}<button class="btn" data-a="ev" data-t="race">＋ Wettkampf</button></div></div>
   <div class="cols"><div>
@@ -845,8 +869,7 @@ function vRace() {
         <dt>Danach<br><span class="muted small">gegen ${r.after.at}</span></dt><dd>In der ersten Stunde ${g(r.after.c)} Kohlenhydrate und ${r.after.p} g Protein, später normal warm essen.${days.length > 1 ? ' Das ist wichtig, weil es am nächsten Tag weitergeht.' : ''}</dd></dl>
       <p class="muted small">Startwerte zum Ausprobieren im Training. Iss nur, was du kennst und verträgst.</p></section>
   </div><div>
-    <section class="card" id="pack"><div class="row"><h2 class="grow">Packliste</h2><button class="btn sm" data-a="packedit">${st.pack ? 'Fertig' : 'Bearbeiten'}</button></div><p class="muted small" id="packn" aria-live="polite">${packN(pack)}</p>${pack.map((x, i) => `<div class="row nowrap"><label class="chk grow"><input type="checkbox" data-c="pack" data-i="${i}"${x.ok ? ' checked' : ''}><span>${esc(x.t)}</span></label>${st.pack ? `<button class="btn sq" data-a="packdel" data-i="${i}" aria-label="${esc(x.t)} löschen">✕</button>` : ''}</div>`).join('')}
-      <div class="row nowrap" style="margin-top:10px"><input id="packin" class="grow" maxlength="80" aria-label="Etwas dazuschreiben" placeholder="Etwas dazuschreiben"><button class="btn" data-a="packadd">＋</button></div><p class="muted small" style="margin-top:8px">Deine Änderungen gelten auch für den nächsten Wettkampf, dort ohne Haken.</p></section>
+    <section class="card"><h2>Packliste</h2><p class="small">🧳 Im Kalender am ${dShort(packDays(evs()).find((x) => x.e.id === e.id).date)}</p>${packBox(e)}</section>
   </div></div>`;
 }
 
@@ -1089,7 +1112,7 @@ const ACT = {
   copyweek: async () => { const l = all('workouts').filter((w) => w.date >= st.week && w.date <= C.addDays(st.week, 6) && (w.min || 0) > 0); need1(l.length, 'In dieser Woche ist nichts geplant'); const nx = C.addDays(st.week, 7); if (all('workouts').some((w) => w.date >= nx && w.date <= C.addDays(nx, 6)) && !confirm('In der nächsten Woche steht schon Training. Trotzdem dazu kopieren?')) return; await putMany('workouts', l.map(({ done, ext, auto, ...w }) => ({ ...w, id: uid(), date: C.addDays(w.date, 7) }))); st.week = nx; render(); toast(`${l.length} Einheiten kopiert`); },
   kview: (b) => { if (b.dataset.n === st.kv) return; st.kv = b.dataset.n; if (st.kv === 'day') st.kd = today() >= st.kw && today() <= C.addDays(st.kw, 6) ? today() : st.kw; else st.kw = C.monday(st.kd); render(); }, kday: (b) => { st.kv = 'day'; st.kd = b.dataset.d; render(); scrollTo(0, 0); }, dishmove: dishMove,
   kw: (b) => { const n = +b.dataset.n; if (st.kv === 'day') st.kd = n ? C.addDays(st.kd, n) : today(); else st.kw = n ? C.addDays(st.kw, 7 * n) : C.monday(today()); render(); }, menufill: () => (kv('food') && kv('menuSet') ? menuFill() : menuSetup(true)), menufit: menuFit, menuset: () => menuSetup(), dish: dishSheet, shopadd: shopAdd, shopshare: shopShare, shopdel: async (b) => { await setKv('shop', { ...shop(), own: shop().own.filter((x) => x.id !== b.dataset.id) }); render(); }, ideasnow: () => { st.date = today(); ideaSheet(); },
-  racetime: raceTimes, packadd: packAdd, packdel: async (b) => { const r = curRace(), l = packOf(r).filter((_, i) => i !== +b.dataset.i); await savePack(r, l); render(); }, packedit: () => { st.pack = !st.pack; render(); },
+  racetime: raceTimes, pack: packSheet,
   bodynow: () => { st.date = today(); openBody(); }, gpct: (b) => setGoal(b.dataset.id, +b.dataset.n === 100 ? { pct: 100, done: today() } : { pct: +b.dataset.n }), jump: (b) => $('#' + b.dataset.id).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }), goal: (b) => goalSheet((kv('goals', [])).find((x) => x.id === b.dataset.id)), best: (b) => bestSheet((kv('best', [])).find((x) => x.id === b.dataset.id), b.dataset.name, b.dataset.unit), bestlist: bestList,
   backup: () => save(`kombuese-backup-${today()}.json`, backup(), 'application/json'),
 };
@@ -1101,8 +1124,7 @@ main.addEventListener('change', async (e) => {
     if (c === 'hideKcal') { await setKv('settings', { ...sets(), hideKcal: e.target.checked }); render(); }
     if (c === 'shop') { const s = shop(), k = e.target.dataset.k; await setKv('shop', { ...s, ok: e.target.checked ? [...s.ok, k].slice(-400) : s.ok.filter((x) => x !== k) }); }
     if (c === 'shopown') { const s = shop(); await setKv('shop', { ...s, own: s.own.map((x) => (x.id === e.target.dataset.id ? { ...x, ok: e.target.checked } : x)) }); }
-    if (c === 'pack') { const r = curRace(), l = packOf(r).map((x, i) => (i === +e.target.dataset.i ? { ...x, ok: e.target.checked } : x)); await savePack(r, l); $('#packn').textContent = packN(l); }
-    if (c === 'race') { st.race = e.target.value; render(); }
+    if (c === 'race') { st.race = e.target.value; st.pack = st.here = false; render(); }
     if (c === 'goal') await setGoal(e.target.dataset.id, e.target.checked ? { done: today() } : { done: null, pct: 75 });
     if (c === 'greet') await setKv('settings', { ...sets(), noGreet: !e.target.checked });
     if (c === 'theme') { await setKv('settings', { ...sets(), theme: e.target.value }); render(); }
@@ -1117,7 +1139,7 @@ function greet() {
   el.innerHTML = `<h1>${h < 11 ? 'Guten Morgen' : h < 18 ? 'Moin' : 'Guten Abend'}! 👋</h1><div class="cds">${goal && goal !== next ? box(next, '🏁 Nächster Wettkampf', 'a') + box(goal, '🏆 Dein Hauptziel', 'b') : box(next, goal === next ? '🏆 Dein Hauptziel' : '🏁 Nächster Wettkampf', goal === next ? 'b' : 'a')}</div><button class="btn">Los geht’s</button><div class="sea" aria-hidden="true"><span>⛵</span></div>`;
   el.onclick = () => el.close(); el.onclose = () => el.remove(); document.body.append(el); el.showModal();
 }
-function route() { const v = location.hash.slice(1); st.view = VIEWS[v] ? v : 'heute'; if (dlg.open) close(); render(); scrollTo(0, 0); }
+function route() { const v = location.hash.slice(1); st.view = VIEWS[v] ? v : 'heute'; st.pack = st.here = false; if (dlg.open) close(); render(); scrollTo(0, 0); }
 addEventListener('hashchange', route);
 let lastDay = today(); document.addEventListener('visibilitychange', () => { if (!document.hidden) { icuAuto(); vakAuto(); wxAuto(); } if (!document.hidden && today() !== lastDay) { if (st.date === lastDay) st.date = today(); lastDay = today(); if (!dlg.open) { render(); if (!$('#greet')) greet(); } } });
 wireCharts(main, $('#tip'), (p) => { $('#fitr').innerHTML = fitRead(p); });

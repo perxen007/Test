@@ -319,3 +319,13 @@ test('Abgleich: zufällige Änderungen, alle Geräte enden gleich', async () => 
     assert.equal(flat(D[0]), flat(D[1])); assert.equal(flat(D[1]), flat(D[2])); const ex = [...D[0].workouts.values()].map((x) => x.ext); assert.equal(new Set(ex).size, ex.length);
   }
 });
+
+test('Packliste: für alle, nur hier, alter Stand, Packtag', async () => {
+  const R = await import('../ernaehrung/js/race.js'), ts = (l, r) => R.packItems(l, r).map((x) => x.t); let s = { list: ['A', 'B'], race: { old: { start: '9:00', pack: [{ t: 'A', ok: true }, { t: 'X' }] } } }; const go = (...a) => { s = R.packChange(s.list, s.race, ...a); };
+  go('e', 'add', 'C'); assert.deepEqual(ts(s.list, s.race.old), ['A', 'B', 'C', 'X']); assert.equal(s.race.old.start, '9:00'); assert.ok(R.packItems(s.list, s.race.old)[0].ok); assert.ok(!s.race.old.pack);
+  go('e', 'del', 'A', true); assert.deepEqual(ts(s.list, s.race.e), ['B', 'C']); assert.deepEqual(R.packOff(s.list, s.race.e), ['A']); assert.ok(ts(s.list, s.race.neu).includes('A'));
+  go('e', 'add', 'D', true); assert.ok(!s.list.includes('D')); go('e', 'tick', 'D'); go('e', 'add', 'D'); assert.deepEqual(R.packItems(s.list, s.race.e).filter((x) => x.t === 'D'), [{ t: 'D', own: false, ok: true }]); assert.ok(ts(s.list, s.race.old).includes('D'));
+  go('old', 'del', 'D'); assert.ok(!ts(s.list, s.race.e).includes('D')); go('old', 'add', 'D'); assert.equal(R.packItems(s.list, s.race.e).find((x) => x.t === 'D').ok, false); go('old', 'del', 'X'); assert.ok(!ts(s.list, s.race.old).includes('X'));
+  const E = (id, type, date, days = 1) => ({ id, type, date, days }), d = (...e) => R.packDays(e).map((x) => [x.e.id, x.date]);
+  assert.deepEqual(d(E('t', 'travel', '2026-05-07'), E('r', 'race', '2026-05-08', 2), E('z', 'travel', '2026-05-10')), [['r', '2026-05-06']]); assert.deepEqual(d(E('r', 'camp', '2026-05-01')), [['r', '2026-04-30']]); assert.deepEqual(d(E('t', 'travel', '2026-05-07')), [['t', '2026-05-06']]); assert.deepEqual(d(E('r', 'race', '2026-05-20'), E('t', 'travel', '2026-05-07')).sort(), [['r', '2026-05-19'], ['t', '2026-05-06']]);
+});

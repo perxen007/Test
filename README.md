@@ -132,7 +132,7 @@ Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt
 - **Nährwerte:** eigener Reiter mit Kreisdiagrammen für Energie, Makros, Vitamine und Mineralstoffe, je Tag oder als Schnitt (`nutrients` in `calc.js`).
 - **Aufteilung:** am Handy fünf Bereiche unten (Heute, Essen, Training, Wettkampf, Verlauf) mit Umschalter oben, „Mehr“ oben rechts; ab 900 px alles in der Leiste links (`VIEWS`, `SUBS` in `app.js`).
 - **Küche:** Essensplan je Woche aus den festen Rezepten passend zu Training, Allergien und Abwechslung, Einkaufsliste für mehrere Personen (`kitchen.js`; gespeichert in `kv` `menu`, `menuSet`, `shop`).
-- **Wettkampf:** Countdown, Wetter am Ort, Essen und Trinken nach Startzeit, Packliste je Wettkampf (`race.js`; `kv` `race`, `packList`).
+- **Wettkampf:** Countdown, Wetter am Ort, Essen und Trinken nach Startzeit, eine gemeinsame Packliste (`packList`) mit Haken und Abweichungen je Termin (`race`), im Kalender am Tag vor dem Reisetag (`race.js`).
 - **Erholung:** Schlaf, Müdigkeit, Muskelkater, Ruhepuls und Morgen-Check im Vergleich zu den drei Wochen davor (`recovery` in `calc.js`).
 - **Essensplan:** Tages- und Wochenansicht, Gerichte tauschen per Ziehen (`swap`/`dropAt` in `kitchen.js`), Gericht als eigenes Rezept speichern.
 - **Wettkampf-Essen:** `racePhase` (`race.js`) erkennt Vortag, Wettkampftag und Tag danach, `dayNeed` hebt die Kohlenhydrate nach Priorität an (`RACE_C`).
