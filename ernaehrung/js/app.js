@@ -12,7 +12,7 @@ import * as K from './kitchen.js';
 import { racePlan, packList, packItems, packOff, packChange, packDays, FOODS, RACE, racePhase, raceWhen } from './race.js';
 import * as G from './gym.js';
 import { readYearPlan, guessMain } from './yearplan.js';
-import { ALLERGENS, DIETS, mealTarget, suggest, scaled, webQuery, WEB, allergyCheck, isGo } from './recipes.js';
+import { ALLERGENS, DIETS, mealTarget, suggest, scaled, webQuery, WEB, allergyCheck, allergensOf, isGo } from './recipes.js';
 import { HELP } from './help.js';
 import { chart, resetCharts, wireCharts, formChart } from './charts.js';
 
@@ -228,7 +228,7 @@ function mealSheet() {
 async function saveDraft() {
   need1(draft.items.length, 'Noch kein Lebensmittel eingetragen'); need1(draft.items.every((i) => i.g > 0), 'Bei einem Lebensmittel fehlt die Menge');
   const { q, recipe, ...m } = draft; m.title = val('title');
-  if (recipe) { need1(m.title, 'Bitte einen Namen eingeben'); m.name = m.title; delete m.title; m.portions = Math.max(1, nval('portions') || 1); m.cooked = nval('cooked') || null; m.steps = val('steps').split('\n').map((x) => x.trim()).filter(Boolean); await put('recipes', m); }
+  if (recipe) { need1(m.title, 'Bitte einen Namen eingeben'); m.name = m.title; delete m.title; m.portions = Math.max(1, nval('portions') || 1); m.cooked = nval('cooked') || null; m.steps = val('steps').split('\n').map((x) => x.trim()).filter(Boolean); m.allergens = allergensOf(m.items); await put('recipes', m); }
   else { need1(val('date') && val('time'), 'Bitte Tag und Uhrzeit angeben'); m.date = val('date'); m.time = val('time'); m.kind = +val('kind'); await put('meals', m); st.date = m.date; }
   useCache = null; close(); render(); toast('Gespeichert');
 }
@@ -377,7 +377,7 @@ function ideaDetail(r) {
     <h3 style="margin:14px 0 4px">So geht’s</h3><ol>${r.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol><p class="muted small">${al.length ? `Enthält: ${al.map((a) => ALLERGENS[a]).join(', ')}. ` : ''}Bei Allergien immer die Packungen prüfen. Mengen kannst du nach dem Eintragen ändern.</p>`,
   '<button class="btn pri" data-eat>Eintragen</button><button class="btn" data-keep>Rezept speichern</button><button class="btn" data-back>Zurück</button>', () => {
     on('[data-eat]', () => { draft = { date: st.date, time: defTime(kind), kind, title: r.name, items: structuredClone(r.items), q: '' }; mealSheet(); });
-    on('[data-keep]', async (_, b) => { b.disabled = true; await put('recipes', { name: r.name, portions: 1, cooked: null, items: r.items, steps: r.steps, min: r.min, allergens: r.allergens }); toast('Unter „Küche“ → „Meine Rezepte“ gespeichert'); });
+    on('[data-keep]', async (_, b) => { b.disabled = true; await put('recipes', { name: r.name, portions: 1, cooked: null, items: r.items, steps: r.steps, min: r.min, allergens: allergensOf(r.items) }); toast('Unter „Küche“ → „Meine Rezepte“ gespeichert'); });
     on('[data-back]', () => ideaSheet(kind));
   });
 }
@@ -460,7 +460,7 @@ async function wxAuto() { // Vorhersage auffrischen, wenn sie älter als drei St
   try {
     const days = Array.from({ length: 16 }, (_, i) => C.addDays(today(), i)), ps = new Map([home, ...days.map(placeOn)].filter(Boolean).map((p) => [X.keyOf(p), p]));
     for (const [k, p] of ps) { if (old[k]) out[k] = old[k]; if (!old[k] || Date.now() - old[k].at > 3 * 36e5) try { out[k] = await X.forecast(p); neu = true; } catch (e) { console.warn(e); } }
-    if (neu) { await setKv('wx', out); if (!dlg.open && ['training', 'wettkampf'].includes(st.view)) render(); }
+    if (neu) { await setKv('wx', out); if (['training', 'wettkampf'].includes(st.view)) syncShow(); }
   } finally { wxBusy = false; }
 }
 // Ort suchen und antippen; get() liefert den gewählten Ort
@@ -523,7 +523,7 @@ function easeSheet(b) {
   });
 }
 function planSheet() {
-  const races = evs().filter((e) => P.typeOf(e) === 'race' && e.prio === 'A' && C.daysBetween(C.monday(today()), C.monday(e.date)) >= 21), p = plan();
+  const p = plan(), races = evs().filter((e) => P.typeOf(e) === 'race' && ((e.id === p?.eventId && p.target >= today()) || (e.prio === 'A' && C.daysBetween(C.monday(today()), C.monday(e.date)) >= 21))); // der laufende Plan bleibt auch kurz vor dem Ziel änderbar
   if (!races.length) { toast('Zuerst den Hauptwettkampf eintragen, mindestens 4 Wochen entfernt'); return openEv(null, 'race'); }
   const week0 = C.monday(today()), hist = [1, 2, 3, 4].map((k) => C.weekStats(all('workouts'), C.addDays(week0, -7 * k)).doneMin).filter(Boolean), sport = p?.sport || prof().sport || 'sail';
   const n = { hours: hist.length ? Math.round(hist.reduce((s, x) => s + x, 0) / hist.length / 30) / 2 : 5, days: [{ min: 0 }, { min: 60 }, { min: 120, water: true }, { min: 45 }, { min: 0 }, { min: 150, water: true }, { min: 120, water: true }], ...p };
@@ -539,7 +539,7 @@ function planSheet() {
       const same = p && p.eventId === e.id && p.target >= today(), other = all('phases').some((x) => !x.plan && x.from <= e.date && x.to >= week0); if (other && !confirm('Deine eigenen Phasen in diesem Zeitraum werden durch den Plan ersetzt. Weiter?')) return;
       const r = await replan({ start: same ? p.start : week0, target: e.date, eventId: e.id, sport: val('psport'), open: dlg.querySelector('[name=popen]').checked, hours, days, skip: same ? p.skip || {} : {}, ...(same && p.ease ? { ease: p.ease } : {}) }); close(); st.cal = 'plan'; render(); toast(`${r.workouts.length} Einheiten geplant`);
     });
-    on('[data-del]', async () => { if (!confirm('Plan und alle künftigen, noch unveränderten Plan-Einheiten löschen?')) return; for (const w of all('workouts')) if (w.auto && !w.done && w.date >= today()) await del('workouts', w.id); for (const x of all('phases')) if (x.plan) await del('phases', x.id); await del('kv', 'plan'); close(); render(); });
+    on('[data-del]', async () => { if (!confirm('Plan und alle künftigen, noch unveränderten Plan-Einheiten löschen?')) return; for (const w of all('workouts')) if (w.auto && !w.done && w.date >= today()) await del('workouts', w.id); for (const x of all('phases')) if (x.plan) await del('phases', x.id); await setKv('plan', null); close(); render(); });
   });
 }
 // ---- Jahresplan aus Excel ----
@@ -634,7 +634,7 @@ function gymRun(p, w) {
 }
 function gymEnd(g, id, save) {
   const b = S.workouts.get(id), m = Math.round((Date.now() - (g.at || 0)) / 60000);
-  sheet('Training beenden', `<p><b>${G.doneSets(g)} von ${G.allSets(g)} Sätzen geschafft</b></p><div class="g2">${field('Dauer (min)', numI('gmin', m >= 10 && m <= 180 ? m : b?.min || 60))}${field('Wie anstrengend war es?', sel('grpe', b?.rpe || 6, [[2, '2 – leicht'], [3, '3 – locker'], [4, '4 – etwas anstrengend'], [5, '5 – mittel'], [6, '6 – anstrengend'], [7, '7 – hart'], [8, '8 – sehr hart'], [9, '9 – extrem'], [10, '10 – maximal']]))}</div><p class="muted small">Hast du auch mit der Uhr aufgezeichnet, übernimmt die App später Dauer und Puls von dort.</p>`, '<button class="btn pri" data-save>Speichern</button>', () => on('[data-save]', async () => { const min = nval('gmin'); need1(min > 0 && min <= 600, 'Bitte die Dauer in Minuten eingeben'); await save({ done: { min, rpe: +val('grpe'), kcal: null, note: '' } }); close(); render(); toast('Stark, Training gespeichert 💪'); }), () => render());
+  sheet('Training beenden', `<p><b>${G.doneSets(g)} von ${G.allSets(g)} Sätzen geschafft</b></p><div class="g2">${field('Dauer (min)', numI('gmin', b?.done?.min || (m >= 10 && m <= 180 ? m : b?.min || 60)))}${field('Wie anstrengend war es?', sel('grpe', b?.rpe || 6, [[2, '2 – leicht'], [3, '3 – locker'], [4, '4 – etwas anstrengend'], [5, '5 – mittel'], [6, '6 – anstrengend'], [7, '7 – hart'], [8, '8 – sehr hart'], [9, '9 – extrem'], [10, '10 – maximal']]))}</div><p class="muted small">Hast du auch mit der Uhr aufgezeichnet, übernimmt die App später Dauer und Puls von dort.</p>`, '<button class="btn pri" data-save>Speichern</button>', () => on('[data-save]', async () => { const min = nval('gmin'); need1(min > 0 && min <= 600, 'Bitte die Dauer in Minuten eingeben'); await save({ done: { kcal: null, note: '', ...S.workouts.get(id)?.done, min, rpe: +val('grpe') } }); await joinGym(); close(); render(); toast('Stark, Training gespeichert 💪'); }), () => render());
 }
 function openWk(w, d) {
   const n = w || { date: d || st.date, sport: prof().sport || 'sail', min: 90, rpe: 5, time: '16:00', title: '' }, dn = n.done;
@@ -678,10 +678,11 @@ function openEv(e, type = 'race') {
     on('[data-del]', async () => { if (!confirm('Termin löschen?')) return; await del('events', n.id); let m = ''; try { m = await replanNote(); } catch { /* Plan bleibt */ } close(); render(); toast('Gelöscht' + m); });
   });
 }
+async function joinGym() { for (const { rec, gone } of L.gymPairs(all('workouts'))) { await put('workouts', rec); await del('workouts', gone); } }
 async function takeIn(list, since = '') { // Trainings übernehmen; ältere als „since“ ergänzen nur schon vorhandene
   let added = 0, dup = 0;
   for (const w of list) { const r = L.assign(w, all('workouts')); if (r.dup) { dup++; const d = r.dup.done, neu = d && { ...d, ...(w.done.tl ? { tl: w.done.tl } : {}), ...(w.done.hrz ? { hrz: w.done.hrz, hrb: w.done.hrb } : {}), ...Object.fromEntries(['sweatMl', 'hrMax', 'hr'].filter((k) => d[k] == null && w.done[k] != null).map((k) => [k, w.done[k]])) }; if (d && JSON.stringify(neu) !== JSON.stringify(d)) await put('workouts', { ...r.dup, done: neu }); continue; } if (w.date < since) continue; await put('workouts', r.rec); added++; }
-  return `${added} übernommen${dup ? `, ${dup} schon vorhanden` : ''}`;
+  await joinGym(); return `${added} übernommen${dup ? `, ${dup} schon vorhanden` : ''}`;
 }
 // ---- Intervals.icu: holen (auf Knopfdruck beliebig weit zurück, sonst still beim Öffnen) ----
 const icuRange = () => sel('icudays', 365, [[28, 'Letzte 4 Wochen'], [90, 'Letzte 3 Monate'], [365, 'Letztes Jahr'], [1095, 'Letzte 3 Jahre']]);
@@ -716,14 +717,14 @@ async function icuSend(b) {
 }
 async function icuAuto() { // höchstens einmal pro Stunde, Fehler stören nicht
   if (!secrets().icu || icuBusy || !navigator.onLine || Date.now() - kv('icuLast', 0) < 36e5) return; icuBusy = true;
-  try { const r = await icuSync(14, true); if (!dlg.open) render(); if (r.added) toast(`${r.added} neue ${r.added === 1 ? 'Aktivität' : 'Aktivitäten'} von Intervals.icu`); } catch (e) { console.warn(e); } finally { icuBusy = false; }
+  try { const r = await icuSync(14, true); syncShow(); if (r.added) toast(`${r.added} neue ${r.added === 1 ? 'Aktivität' : 'Aktivitäten'} von Intervals.icu`); } catch (e) { console.warn(e); } finally { icuBusy = false; }
 }
 // ---- Vakaros Analyse: Kennzahlen zu Segel-Einheiten dazuholen (still, höchstens stündlich) ----
 const kn = (v) => `${de(v, 1)} kn`;
 let vakMissing = [], vakAt = 0;
 async function vakAuto(force) {
   if (!prof() || (!force && Date.now() - vakAt < 36e5)) return; vakAt = Date.now();
-  try { const l = await L.vakarosSessions(120); if (!l?.length) return; const m = L.matchSail(all('workouts').filter((w) => w.date >= C.addDays(today(), -121)), l, kv('myBoats', [])); if (m.changed.length) await putMany('workouts', m.changed); vakMissing = m.missing.filter((d) => d >= C.addDays(today(), -14)); if ((m.changed.length || vakMissing.length) && !dlg.open) render(); } catch (e) { console.warn(e); }
+  try { const l = await L.vakarosSessions(120); if (!l?.length) return; const m = L.matchSail(all('workouts').filter((w) => w.date >= C.addDays(today(), -121)), l, kv('myBoats', [])); if (m.changed.length) await putMany('workouts', m.changed); vakMissing = m.missing.filter((d) => d >= C.addDays(today(), -14)); if (m.changed.length || vakMissing.length) syncShow(); } catch (e) { console.warn(e); }
 }
 const sailRows = (s) => [['Strecke', s.distance && `${de(s.distance / 1852, 1)} sm`], ['Höchstes Tempo', s.maxSpeed && kn(s.maxSpeed)], ['Wenden / Halsen', s.nTacks != null && `${s.nTacks} / ${s.nGybes ?? 0}`], ['Verlust je Wende', s.tackLoss != null && `${de(s.tackLoss, 1)} m`], ['Höhe machen (VMG)', s.vmgUp && kn(Math.abs(s.vmgUp))], ['Vor dem Wind (VMG)', s.vmgDown && kn(Math.abs(s.vmgDown))], ['Wind gemessen', s.wind && s.tws && kn(s.tws)]].filter(([, v]) => v);
 const sailBox = (s) => `<div class="note"><b>Aus der Vakaros Analyse</b><table><tbody>${sailRows(s).map(([k, v]) => `<tr><td>${k}</td><td class="right">${v}</td></tr>`).join('')}</tbody></table>${s.issues ? '<p class="small">Die Analyse meldet Hinweise zur Datenqualität. Schau dort nach.</p>' : ''}<a class="btn sm" style="margin-top:8px" href="../#s=${encodeURIComponent(s.id)}">In der Analyse öffnen</a></div>`;
@@ -815,7 +816,7 @@ const menu = () => kv('menu', {}), menuSet = () => ({ kinds: [2], persons: 1, ..
 const MT = ['07:30', '12:30', '19:00', '16:00'], ORDER = [0, 1, 3, 2]; // Reihenfolge am Tag
 const kwDays = () => (st.kv === 'day' ? [st.kd] : Array.from({ length: 7 }, (_, i) => C.addDays(st.kw, i)));
 function vKitchen() {
-  const t = today(), s = menuSet(), m = menu(), days = kwDays(), open = days.filter((d) => d >= t), show = days.filter((d) => d >= t || m[d]), one = st.kv === 'day', kinds = ORDER.filter((k) => s.kinds.includes(k)), f = prefs(), list = K.shopping(m, open, s.persons), sh = shop(), fitN = K.resize(m, open, need).n;
+  const t = today(), s = menuSet(), m = menu(), days = kwDays(), open = days.filter((d) => d >= t), show = days.filter((d) => d >= t || m[d]), one = st.kv === 'day', kinds = ORDER.filter((k) => s.kinds.includes(k)), f = prefs(), list = K.shopping(m, open, s.persons), sh = shop(), spans = shopSpans(), fitN = K.resize(m, open, need).n;
   const free = open.some((d) => kinds.some((k) => !m[d]?.[k])), row = (d, k) => { const x = m[d]?.[k], mv = x && d >= t; return `<div class="drag slot"${d >= t ? ` data-cell="${d}|${k}"` : ''}>${mv ? `<button class="grip" data-a="dishmove" data-from="${d}|${k}" aria-label="${esc(x.name)} tauschen">${DOTS}</button>` : '<span class="gap"></span>'}<button class="wk" data-a="dish" data-d="${d}" data-k="${k}"><span class="muted small">${KINDS[k]}</span><br>${x ? `<b>${esc(x.name)}</b> <span class="muted small">${x.min ? `${x.min} min` : ''}</span>${K.fits(x, f) ? '' : '<br><span class="small">⚠️ passt nicht zu deinen Allergien oder Vorlieben</span>'}` : `<span class="muted">Gericht wählen</span>`}</button></div>`; };
   const items = K.GROUPS.map((g, i) => [g, list.filter((x) => x.group === i)]).filter(([, l]) => l.length);
   return `<div class="head"><div><h1>Küche</h1><p class="muted">${one ? dLong(st.kd) : `Essensplan ${dShort(days[0])} – ${dShort(days[6])}`}</p></div><div class="row"><div class="seg">${[['day', 'Tag'], ['week', 'Woche']].map(([k, n]) => `<button data-a="kview" data-n="${k}" aria-pressed="${st.kv === k}">${n}</button>`).join('')}</div><span class="row nowrap"><button class="btn sq" data-a="kw" data-n="-1" aria-label="${one ? 'Tag' : 'Woche'} zurück">‹</button><button class="btn" data-a="kw" data-n="0">${one ? 'Heute' : 'Diese Woche'}</button><button class="btn sq" data-a="kw" data-n="1" aria-label="${one ? 'Tag' : 'Woche'} vor">›</button></span></div></div>
@@ -826,7 +827,7 @@ function vKitchen() {
       ${show.length ? '' : `<p class="muted">${one ? 'An diesem Tag' : 'In dieser Woche'} war nichts geplant.</p>`}<div class="list">${show.map((d) => `<div class="mday${d === t ? ' today' : ''}"${d >= t ? ` data-day="${d}"` : ''}>${one ? `<p class="muted small">${need(d).corridor.label}</p>` : `<button class="dayb" data-a="kday" data-d="${d}" aria-label="${dLong(d)} planen"><b>${dShort(d)}</b> <span class="muted small">${need(d).corridor.label}</span><span aria-hidden="true">›</span></button>`}${d >= t ? rtip(d) : ''}${[...new Set([...(one ? ORDER : kinds), ...ORDER.filter((k) => m[d]?.[k])])].filter((k) => d >= t || m[d][k]).sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).map((k) => row(d, k)).join('')}</div>`).join('')}</div></section>
   </div><div>
     <section class="card" id="shop"><div class="row"><h2 class="grow">Einkaufsliste</h2>${list.length || sh.own.length ? '<button class="btn sm" data-a="shopshare">Teilen</button>' : ''}</div>
-      ${list.length ? `<p class="muted small">Aus dem Essensplan${one ? ` für ${st.kd === t ? 'heute' : dShort(st.kd)}` : open.length < 7 ? ' ab heute' : ''}, für ${s.persons} ${s.persons === 1 ? 'Person' : 'Personen'}. Schau zuerst, was du noch da hast.</p>${items.map(([g, l]) => `<h3 style="margin-top:12px">${g}</h3>${l.map((x) => `<label class="chk"><input type="checkbox" data-c="shop" data-k="${esc(x.key)}"${sh.ok.includes(x.key) ? ' checked' : ''}><span class="grow">${esc(x.name)}</span><span class="muted">${x.how}</span></label>`).join('')}`).join('')}` : `<p class="muted">${open.length ? 'Füllt sich, sobald Gerichte im Plan stehen.' : one ? 'Dieser Tag ist vorbei.' : 'Diese Woche ist vorbei.'}</p>`}
+      ${list.length ? `<p class="muted small">Aus dem Essensplan${one ? ` für ${st.kd === t ? 'heute' : dShort(st.kd)}` : open.length < 7 ? ' ab heute' : ''}, für ${s.persons} ${s.persons === 1 ? 'Person' : 'Personen'}. Schau zuerst, was du noch da hast.</p>${items.map(([g, l]) => `<h3 style="margin-top:12px">${g}</h3>${l.map((x) => `<label class="chk"><input type="checkbox" data-c="shop" data-k="${esc(x.key)}"${K.bought(sh.ok, spans, x) ? ' checked' : ''}><span class="grow">${esc(x.name)}</span><span class="muted">${x.how}</span></label>`).join('')}`).join('')}` : `<p class="muted">${open.length ? 'Füllt sich, sobald Gerichte im Plan stehen.' : one ? 'Dieser Tag ist vorbei.' : 'Diese Woche ist vorbei.'}</p>`}
       ${sh.own.length ? `<h3 style="margin-top:12px">Selbst dazugeschrieben</h3>${sh.own.map((x) => `<div class="row nowrap"><label class="chk grow"><input type="checkbox" data-c="shopown" data-id="${esc(x.id)}"${x.ok ? ' checked' : ''}><span>${esc(x.t)}</span></label><button class="btn sq" data-a="shopdel" data-id="${esc(x.id)}" aria-label="${esc(x.t)} löschen">✕</button></div>`).join('')}` : ''}
       <div class="row nowrap" style="margin-top:10px"><input id="shopin" class="grow" maxlength="80" aria-label="Etwas dazuschreiben" placeholder="Etwas dazuschreiben"><button class="btn" data-a="shopadd">＋</button></div></section>
     <section class="card"><h2>Rezepte</h2><div class="list"><button class="wk" data-a="ideasnow"><b>Was kann ich jetzt essen?</b><br><span class="muted small">Ideen passend zu heute</span></button><button class="wk" data-a="recipes"><b>Meine Rezepte</b><br><span class="muted small">${S.recipes.size} gespeichert</span></button></div></section>
@@ -875,8 +876,9 @@ function dishPick(d, k) {
   });
 }
 async function shopAdd() { const t = $('#shopin').value.trim(); if (!t) return; const s = shop(); await setKv('shop', { ...s, own: [...s.own, { id: uid(), t }].slice(-100) }); render(); $('#shopin').focus(); }
+const shopSpans = () => (st.kv === 'day' ? [`t${st.kd}`, `w${C.monday(st.kd)}`] : [`w${st.kw}`]), shopList = () => K.shopping(menu(), kwDays().filter((d) => d >= today()), menuSet().persons); // Haken aus der Wochenansicht gelten auch am Tag
 async function shopShare() { // nur, was noch fehlt
-  const s = shop(), l = [...K.shopping(menu(), kwDays().filter((d) => d >= today()), menuSet().persons).filter((x) => !s.ok.includes(x.key)).map((x) => `- ${x.name}: ${x.how}`), ...s.own.filter((x) => !x.ok).map((x) => `- ${x.t}`)]; need1(l.length, 'Alles ist schon abgehakt');
+  const s = shop(), l = [...shopList().filter((x) => !K.bought(s.ok, shopSpans(), x)).map((x) => `- ${x.name}: ${x.how}`), ...s.own.filter((x) => !x.ok).map((x) => `- ${x.t}`)]; need1(l.length, 'Alles ist schon abgehakt');
   const text = `Einkaufsliste\n${l.join('\n')}`; if (navigator.share) { try { await navigator.share({ text }); } catch (e) { if (e.name !== 'AbortError') throw e; } return; } await navigator.clipboard.writeText(text); toast('Einkaufsliste kopiert');
 }
 
@@ -1170,7 +1172,7 @@ const ACT = {
   drink: async (b) => { const x = body(st.date); await put('body', { ...x, drink: Math.max(0, (x.drink || 0) + +b.dataset.n) }); render(); },
   cal: (b) => { st.cal = b.dataset.v; render(); }, nut: (b) => { st.nut = +b.dataset.n; render(); }, fitrng: (b) => { st.fit = +b.dataset.n; render(); }, rng: (b) => { st.range = +b.dataset.n; render(); }, pick: (b) => { st.week = C.monday(b.dataset.d); st.cal = 'week'; render(); scrollTo(0, 0); },
   wknav: (b) => { const n = +b.dataset.n; if (!n) st.week = C.monday(today()); else if (st.cal === 'week') st.week = C.addDays(st.week, 7 * n); else { const m = C.fromIso(C.addDays(st.week, 3)); st.week = C.monday(C.iso(new Date(m.getFullYear(), m.getMonth() + n, 4, 12))); } render(); },
-  copyweek: async () => { const l = all('workouts').filter((w) => w.date >= st.week && w.date <= C.addDays(st.week, 6) && (w.min || 0) > 0); need1(l.length, 'In dieser Woche ist nichts geplant'); const nx = C.addDays(st.week, 7); if (all('workouts').some((w) => w.date >= nx && w.date <= C.addDays(nx, 6)) && !confirm('In der nächsten Woche steht schon Training. Trotzdem dazu kopieren?')) return; await putMany('workouts', l.map(({ done, ext, auto, gym, ...w }) => ({ ...w, id: uid(), date: C.addDays(w.date, 7) }))); st.week = nx; render(); toast(`${l.length} Einheiten kopiert`); },
+  copyweek: async () => { const l = all('workouts').map(C.unsoften).filter((w) => w.date >= st.week && w.date <= C.addDays(st.week, 6) && (w.min || 0) > 0); need1(l.length, 'In dieser Woche ist nichts geplant'); const nx = C.addDays(st.week, 7); if (all('workouts').some((w) => w.date >= nx && w.date <= C.addDays(nx, 6)) && !confirm('In der nächsten Woche steht schon Training. Trotzdem dazu kopieren?')) return; await putMany('workouts', l.map(({ done, ext, auto, gym, ...w }) => ({ ...w, id: uid(), date: C.addDays(w.date, 7) }))); st.week = nx; render(); toast(`${l.length} Einheiten kopiert`); },
   kview: (b) => { if (b.dataset.n === st.kv) return; st.kv = b.dataset.n; if (st.kv === 'day') st.kd = today() >= st.kw && today() <= C.addDays(st.kw, 6) ? today() : st.kw; else st.kw = C.monday(st.kd); render(); }, kday: (b) => { st.kv = 'day'; st.kd = b.dataset.d; render(); scrollTo(0, 0); }, dishmove: dishMove,
   kw: (b) => { const n = +b.dataset.n; if (st.kv === 'day') st.kd = n ? C.addDays(st.kd, n) : today(); else st.kw = n ? C.addDays(st.kw, 7 * n) : C.monday(today()); render(); }, menufill: () => (kv('food') && kv('menuSet') ? menuFill() : menuSetup(true)), menufit: menuFit, menuset: () => menuSetup(), dish: dishSheet, shopadd: shopAdd, shopshare: shopShare, shopdel: async (b) => { await setKv('shop', { ...shop(), own: shop().own.filter((x) => x.id !== b.dataset.id) }); render(); }, ideasnow: () => { st.date = today(); ideaSheet(); },
   racetime: raceTimes, pack: packSheet, prognew: () => progEdit(), prog: (b) => { const p = progs().find((x) => x.id === b.dataset.id); if (p) progView(p); },
@@ -1183,7 +1185,7 @@ main.addEventListener('change', async (e) => {
   try {
     if (c === 'complete') { await put('body', { ...body(st.date), complete: e.target.checked }); render(); }
     if (c === 'hideKcal') { await setKv('settings', { ...sets(), hideKcal: e.target.checked }); render(); }
-    if (c === 'shop') { const s = shop(), k = e.target.dataset.k; await setKv('shop', { ...s, ok: e.target.checked ? [...s.ok, k].slice(-400) : s.ok.filter((x) => x !== k) }); }
+    if (c === 'shop') { const s = shop(), x = shopList().find((y) => y.key === e.target.dataset.k); if (x) await setKv('shop', { ...s, ok: K.buy(s.ok, shopSpans(), x, e.target.checked) }); }
     if (c === 'shopown') { const s = shop(); await setKv('shop', { ...s, own: s.own.map((x) => (x.id === e.target.dataset.id ? { ...x, ok: e.target.checked } : x)) }); }
     if (c === 'race') { st.race = e.target.value; st.pack = st.here = false; render(); }
     if (c === 'goal') await setGoal(e.target.dataset.id, e.target.checked ? { done: today() } : { done: null, pct: 75 });
@@ -1202,8 +1204,8 @@ function greet() {
 }
 function route() { const v = location.hash.slice(1); st.view = VIEWS[v] ? v : 'heute'; st.pack = st.here = false; if (dlg.open) close(); render(); scrollTo(0, 0); }
 addEventListener('hashchange', route);
-let lastDay = today(); document.addEventListener('visibilitychange', () => { if (!document.hidden) { icuAuto(); vakAuto(); wxAuto(); } if (!document.hidden && today() !== lastDay) { if (st.date === lastDay) st.date = today(); lastDay = today(); if (!dlg.open) { render(); if (!$('#greet')) greet(); } } });
+let lastDay = today(); document.addEventListener('visibilitychange', () => { if (!document.hidden) { icuAuto(); vakAuto(); wxAuto(); } if (!document.hidden && today() !== lastDay) { if (st.date === lastDay) st.date = today(); lastDay = today(); syncShow(); if (!dlg.open && !$('#greet')) greet(); } });
 wireCharts(main, $('#tip'), (p) => { $('#fitr').innerHTML = fitRead(p); });
-onOtherTab(async () => { await loadAll().catch(() => {}); useCache = null; if (!dlg.open) render(); });
-try { await loadAll(); route(); greet(); icuAuto(); wxAuto(); setTimeout(vakAuto, 800); Y.startSync({ data: syncShow, state: () => { if (st.view === 'mehr' && prof()) syncShow(); } }); } catch (e) { console.error(e); main.innerHTML = '<div class="note bad"><b>Die Daten lassen sich nicht öffnen.</b> Im privaten Modus des Browsers kann die App nichts speichern. Sonst die App schließen und neu öffnen.</div>'; }
+onOtherTab(async () => { await loadAll().catch(() => {}); syncShow(); });
+try { await loadAll(); route(); greet(); icuAuto(); wxAuto(); setTimeout(vakAuto, 800); Y.startSync({ data: async () => { await joinGym().catch(console.warn); syncShow(); }, state: () => { if (st.view === 'mehr' && prof()) syncShow(); } }); } catch (e) { console.error(e); main.innerHTML = '<div class="note bad"><b>Die Daten lassen sich nicht öffnen.</b> Im privaten Modus des Browsers kann die App nichts speichern. Sonst die App schließen und neu öffnen.</div>'; }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch((e) => console.warn(e));

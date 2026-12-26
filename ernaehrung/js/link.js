@@ -56,8 +56,19 @@ export function assign(w, list) {
   // Kraftprogramm schon in der App abgehakt: Dauer und Puls der Uhr dazunehmen, nicht als zweites Training zählen
   const gym = w.sport === 'gym' && list.find((x) => x.gym && x.done && !x.ext && x.date === w.date);
   if (gym) return { rec: { ...gym, ext: w.ext, time: w.time, done: { ...w.done, rpe: gym.done.rpe, note: gym.done.note } } };
-  const plan = list.find((x) => !x.done && x.date === w.date && x.sport === w.sport);
+  // Zwei gleiche Einheiten am Tag (Trainingslager): die zeitlich nächste, nicht die zuerst gespeicherte
+  const far = (x) => (x.time ? Math.abs(m(x.time) - m(w.time)) : 720), plan = list.filter((x) => !x.done && x.date === w.date && x.sport === w.sport).sort((a, b) => far(a) - far(b))[0];
   return { rec: plan ? { ...plan, ext: w.ext, time: w.time, done: { ...w.done, rpe: plan.rpe } } : { ...w, planned: false } };
+}
+
+// Dasselbe Krafttraining zweimal: in der App abgehakt und getrennt davon von der Uhr geholt (anderes Gerät oder andere Reihenfolge) → [{ rec, gone }]
+export function gymPairs(list) {
+  const m = (t) => { const [h, x] = (t || '0:0').split(':'); return h * 60 + +x; }, out = [], used = new Set();
+  for (const g of list) if (g.gym && g.done && !g.ext) {
+    const w = list.filter((x) => x.sport === 'gym' && x.done && x.ext && !x.gym && x.date === g.date && !used.has(x.id)).sort((a, b) => Math.abs(m(a.time) - m(g.time)) - Math.abs(m(b.time) - m(g.time)) || (a.id < b.id ? -1 : 1))[0]; if (!w) continue;
+    used.add(w.id); out.push({ rec: { ...g, ext: w.ext, time: w.time || g.time, done: { ...w.done, rpe: g.done.rpe, note: g.done.note } }, gone: w.id });
+  }
+  return out;
 }
 
 // ---- Intervals.icu ----

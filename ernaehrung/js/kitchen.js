@@ -1,6 +1,6 @@
 // Küche: Essensplan für die Woche und Einkaufsliste. Ohne DOM – läuft auch in Node (Tests).
 import { addDays, daysBetween } from './calc.js';
-import { RECIPES, INGR, suggest, scaled, mealTarget, allowed, portion } from './recipes.js';
+import { RECIPES, INGR, suggest, scaled, mealTarget, allowed, portion, allergensOf, disliked } from './recipes.js';
 
 export const GROUPS = ['Obst und Gemüse', 'Kühlregal', 'Brot', 'Vorrat', 'Sonstiges'];
 // Zutat → [Name im Laden, Faktor vom Rezept- zum Einkaufsgewicht, Abteilung, Gramm je Stück]
@@ -19,8 +19,8 @@ export const missingBuy = () => Object.keys(INGR).filter((k) => !BUY[k]);
 
 const byName = new Map(RECIPES.map((r) => [r.name, r]));
 export const isBuiltIn = (m) => !m.own && byName.has(m.name);
-// Passt das geplante Gericht noch zu Allergien und Vorlieben? Bei eigenen Rezepten kennt die App nur mitgespeicherte Allergene.
-export const fits = (m, prefs) => (isBuiltIn(m) ? allowed(byName.get(m.name), prefs) : !(m.allergens || []).some((a) => prefs.allergy?.includes(a)));
+// Passt das geplante Gericht noch zu Allergien und Vorlieben? Bei eigenen Rezepten zählen die Zutaten und mitgespeicherte Allergene.
+export const fits = (m, prefs) => (isBuiltIn(m) ? allowed(byName.get(m.name), prefs) : ![...(m.allergens || []), ...allergensOf(m.items || [])].some((a) => prefs.allergy?.includes(a)) && !disliked({ items: m.items || [] }, prefs.dislike));
 export const entry = (r, scale = 1) => ({ name: r.name, min: r.min, steps: r.steps, allergens: r.allergens, items: scaled(r, scale), ...(r.own ? { own: true } : {}) });
 
 // Freie Felder füllen. menu = { Tag: { Bereich: Gericht } }, needOf(Tag) → dayNeed, whenOf(Tag, Bereich) → 'before' | 'after' | null
@@ -62,5 +62,8 @@ export function shopping(menu, days, persons = 1) {
   for (const d of days) for (const m of Object.values(menu[d] || {})) for (const i of m.items) {
     const b = BUY[i.name], name = b ? b[0] || i.name : i.name, x = sum.get(name) || { name, g: 0, group: b ? b[2] : 4, piece: b?.[3] }; x.g += i.g * (b ? b[1] : 1) * persons; sum.set(name, x);
   }
-  return [...sum.values()].sort((a, b) => a.group - b.group || a.name.localeCompare(b.name, 'de')).map((x) => { const how = /öl$/i.test(x.name) && x.g < 100 ? 'etwas' : amount(x.g, x.piece, LIQ.test(x.name)); return { ...x, how, key: `${x.name}|${how}` }; });
+  return [...sum.values()].sort((a, b) => a.group - b.group || a.name.localeCompare(b.name, 'de')).map((x) => { const how = /öl$/i.test(x.name) && x.g < 100 ? 'etwas' : amount(x.g, x.piece, LIQ.test(x.name)); return { ...x, how, key: x.name.replace(/\|/g, '/') }; });
 }
+// Haken der Einkaufsliste: „Zeitraum|Zutat|Gramm“. Er gilt nur in seinem Zeitraum (Woche oder Tag) und nur, solange nicht mehr gebraucht wird als gekauft.
+export const bought = (ok, spans, x) => ok.some((s) => { const p = s.split('|'); return p.length === 3 && spans.includes(p[0]) && p[1] === x.key && +p[2] >= Math.round(x.g); });
+export const buy = (ok, spans, x, on) => { const l = ok.filter((s) => { const p = s.split('|'); return !(p.length === 3 && spans.includes(p[0]) && p[1] === x.key); }); return on ? [...l, `${spans[0]}|${x.key}|${Math.round(x.g)}`].slice(-400) : l; };

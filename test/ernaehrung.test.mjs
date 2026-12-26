@@ -348,3 +348,28 @@ test('Reisetag: Gerichte zum Mitnehmen, Allergien gehen vor', async () => {
   const l = R.suggest({ kind: 1, target: { kcal: 900, p: 30, c: 120 }, go: true }), i = l.findIndex((x) => !x.r.go); assert.ok(i > 3 && l.slice(i).every((x) => !x.r.go)); assert.deepEqual(K.missingBuy(), []);
   const none = K.fillMenu({ days: [days[1]], kinds: [1], needOf: () => need, goOf, prefs: { dislike: 'Wraps, Couscous, Brot, Nudeln, Reis' } }).menu; assert.ok(!R.isGo(none[days[1]][1].name), 'sonst ein anderes Gericht statt keins');
 });
+
+test('Freitext-Allergien: Nüsse, Eier, Milch, Fisch und Fleisch werden ganz verstanden', async () => {
+  const R = await import('../ernaehrung/js/recipes.js'), free = (dislike) => R.RECIPES.filter((r) => R.allowed(r, { dislike }));
+  for (const [t, k] of [['Eier', 'ei'], ['Ei', 'ei'], ['Nüsse', 'nuss'], ['Nuss', 'nuss'], ['Fisch', 'fisch'], ['kein Fisch', 'fisch'], ['Pilze, Milch', 'milch'], ['Laktose', 'milch'], ['Gluten', 'gluten'], ['Soja', 'soja']]) { const l = free(t); assert.ok(l.length > 5, t); assert.ok(l.every((r) => !r.allergens.includes(k)), t); }
+  assert.ok(free('Fleisch').every((r) => !/[fs]/.test(r.kinds_))); assert.ok(free('Käse').every((r) => !r.items.some((i) => /Gouda|Feta|Mozzarella|Parmesan|käse/.test(i.name)))); assert.ok(free('Ei').some((r) => r.items.some((i) => i.name === 'Reis, roh')), '„Ei“ sperrt keinen Reis');
+  const hit = (dislike, ing) => R.allergyCheck({ al: [], alk: true, name: 'Riegel', ing }, { dislike }); assert.deepEqual(hit('Eier', 'Mehl, Vollei').hit, ['Eier']); assert.deepEqual(hit('Kokosnuss', 'Zucker, Kokosnuss').hit, ['Kokosnuss']); assert.deepEqual(hit('Ei', 'Reis, Salz').hit, []); assert.deepEqual(hit('Nüsse', 'Zucker. Kann Spuren von Haselnuss enthalten').trace, ['Nüsse']);
+});
+
+test('Eigene Rezepte: Allergene kommen aus den Zutaten', async () => {
+  const K = await import('../ernaehrung/js/kitchen.js'), R = await import('../ernaehrung/js/recipes.js'), own = (...n) => ({ own: true, name: 'x', items: n.map((name) => ({ name, g: 50 })) });
+  assert.ok(!K.fits(own('Walnüsse'), { allergy: ['nuss'] })); assert.ok(!K.fits(own('Nudeln, gekocht'), { allergy: ['gluten'] })); assert.ok(!K.fits(own('Hühnerei'), { allergy: [], dislike: 'Eier' })); assert.ok(K.fits(own('Reis, roh', 'Banane'), { allergy: Object.keys(R.ALLERGENS), dislike: 'Eier' }));
+  assert.deepEqual(R.allergensOf([{ name: 'Glutenfreie Nudeln' }, { name: 'Reisnudeln' }]), []); assert.deepEqual(R.allergensOf([{ name: 'Riegel', al: ['nuss', 'Senf'] }, { name: 'Erdnussbutter' }]), ['nuss', 'erdnuss']);
+});
+
+test('Einkaufsliste: Haken gelten nur für ihre Woche und nicht für mehr als gekauft', async () => {
+  const K = await import('../ernaehrung/js/kitchen.js'), x = { key: 'Reis', g: 300 }, ok = K.buy(['Reis|300 g'], ['w1'], x, true);
+  assert.ok(!K.bought(['Reis|300 g'], ['w1'], x)); assert.ok(K.bought(ok, ['w1'], x)); assert.ok(K.bought(ok, ['w1'], { ...x, g: 120 }), 'später in der Woche ist weniger offen'); assert.ok(!K.bought(ok, ['w1'], { ...x, g: 400 })); assert.ok(!K.bought(ok, ['w2'], x)); assert.ok(K.bought(ok, ['t3', 'w1'], x)); assert.ok(!K.bought(K.buy(ok, ['w1'], x, false), ['w1'], x));
+});
+
+test('Zuordnung: zweimal am Tag nach Uhrzeit, Krafttraining von App und Uhr zählt einmal', async () => {
+  const { assign, gymPairs } = await import('../ernaehrung/js/link.js'), d = '2026-01-02', w = { ext: 'i:1', date: d, time: '08:10', sport: 'run', done: { min: 30 } };
+  assert.equal(assign(w, [{ id: 'nachmittag', date: d, time: '16:00', sport: 'run' }, { id: 'ohne', date: d, sport: 'run' }, { id: 'frueh', date: d, time: '08:00', sport: 'run' }]).rec.id, 'frueh');
+  const g = { id: 'g', date: d, time: '17:00', sport: 'gym', gym: { ex: [] }, done: { min: 50, rpe: 7, note: 'gut' } }, u = { id: 'u', ext: 'i:2', date: d, time: '17:05', sport: 'gym', done: { min: 55, hr: 120 } }, [p, ...more] = gymPairs([g, u, { ...u, id: 'z', ext: 'i:3', date: '2026-01-03' }]);
+  assert.equal(more.length, 0); assert.equal(p.gone, 'u'); assert.equal(p.rec.id, 'g'); assert.equal(p.rec.ext, 'i:2'); assert.ok(p.rec.gym); assert.deepEqual(p.rec.done, { min: 55, hr: 120, rpe: 7, note: 'gut' }); assert.deepEqual(gymPairs([p.rec]), []); assert.deepEqual(gymPairs([{ ...g, done: undefined }, u]), []);
+});
