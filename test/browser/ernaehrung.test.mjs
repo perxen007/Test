@@ -382,3 +382,12 @@ test('Wettkampf-Essen: Küche und Heute kennen die Regatta, Portionen anpassen',
     await page.click('[data-a=kw][data-n="1"]'); assert.match(await tx(page, '.mday'), /Erholung nach dem Wettkampf/); assert.deepEqual(errs, []); await ctx.close();
   }
 });
+
+test('Quellen: aus „Mehr“ erreichbar, Links, Link teilen', { skip, timeout: 60000 }, async () => {
+  for (const [name, o] of VIEWS2) {
+    const { page, errs, ctx } = await open(o); await page.addInitScript(() => { Object.defineProperty(navigator, 'share', { value: undefined }); Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.copied = t; } } }); });
+    await nav(page, 'mehr'); await page.click('a[href="quellen.html"]'); await page.waitForSelector('.src'); const l = await page.$$eval('.src li a', (x) => x.map((a) => a.href)); assert.ok(l.length > 15 && l.every((u) => u.startsWith('https://')) && new Set(l).size === l.length); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); if (SHOTS) await page.screenshot({ path: `${SHOTS}/q-${name}.png` });
+    await page.click('#share'); await page.waitForFunction(() => /Link kopiert/.test(document.querySelector('#share').textContent)); assert.equal(await page.evaluate(() => window.copied), `${base}quellen.html`); if (SHOTS && name === 'desk') await page.pdf({ path: `${SHOTS}/Kombuese-Quellen.pdf`, format: 'A4', printBackground: true });
+    await page.click('.src a[href="./"]'); await page.waitForSelector('.tape'); assert.deepEqual(errs, []); await ctx.close();
+  }
+});
