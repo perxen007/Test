@@ -6,7 +6,7 @@ import { MODELS, OR_MODELS, isOr, shrink, recognize, ideas } from './ai.js';
 import { checkEan, lookup, searchOff, scanCamera } from './barcode.js';
 import * as L from './link.js';
 import * as P from './plan.js';
-import { ALLERGENS, DIETS, mealTarget, suggest, scaled } from './recipes.js';
+import { ALLERGENS, DIETS, mealTarget, suggest, scaled, webQuery, WEB } from './recipes.js';
 import { chart, resetCharts, wireCharts } from './charts.js';
 
 const $ = (s, r = document) => r.querySelector(s), main = $('#main'), dlg = $('#sheet');
@@ -263,20 +263,21 @@ function trainNear(kind) { // liegt die Mahlzeit kurz vor oder nach einem Traini
 }
 function ideaCtx() {
   const n = need(st.date), e = eaten(st.date), done = [...new Set(onDay('meals', st.date).map(kindOf))], [when, w] = trainNear(idea.kind);
-  return { target: mealTarget(n, e, idea.kind, done), when, w };
+  return { target: mealTarget(n, e, idea.kind, done), when, w, web: webQuery({ need: n, eaten: e, kind: idea.kind, when, have: idea.have, diet: prefs().diet }) };
 }
 function ideaSheet(kind) {
   idea.kind = kind ?? idea.kind ?? kindAt(defTime()); const f = prefs();
   sheet('Was kann ich essen?', `<div class="g2">${field('Für', sel('ikind', idea.kind, KINDS.map((n, i) => [i, n])))}${field('Zeit', sel('imax', idea.max, [[0, 'egal'], [10, 'bis 10 min'], [20, 'bis 20 min'], [30, 'bis 30 min']]))}</div>
     ${field('Was hast du da? (optional)', inp('ihave', idea.have, 'maxlength="200" placeholder="z. B. Reis, Eier, Paprika"'))}
     <details${kv('food') ? '' : ' open'}><summary>Allergien und Vorlieben${f.allergy.length ? `: ohne ${f.allergy.map((a) => ALLERGENS[a]).join(', ')}` : ''}</summary>${field('Ernährung', sel('idiet', f.diet, Object.entries(DIETS)))}<fieldset class="tags"><legend>Ich vertrage nicht</legend>${Object.entries(ALLERGENS).map(([k, t]) => `<label class="chk"><input type="checkbox" data-al="${k}"${f.allergy.includes(k) ? ' checked' : ''}> ${t}</label>`).join('')}</fieldset>${field('Mag ich nicht / weitere Allergien', inp('idis', f.dislike, 'maxlength="200" placeholder="z. B. Spinat, Pilze"'))}</details>
-    <div id="ideas"></div><div class="note"><b>Neue Ideen mit KI</b><p>Drei neue Rezepte, passend zu deinen Angaben. Das kostet etwas über deinen eigenen Schlüssel, meist rund 1 Cent, beim Modell „Genau“ mehrere Cent.</p><button class="btn" data-ki style="margin-top:8px">${aiKey() ? 'KI fragen (kostet etwas)' : 'KI einrichten'}</button><div id="ki-s"></div></div>`, '', () => {
+    <div id="ideas"></div><div class="note"><b>Rezepte im Internet</b> <span class="muted small">kostenlos</span><p id="web-why"></p>${field('Suchwort', inp('webq', '', 'maxlength="80"'))}<div class="row" style="margin-top:8px">${Object.entries(WEB).map(([k, [t]]) => `<a class="btn" data-web="${k}" target="_blank" rel="noopener noreferrer">${t}</a>`).join('')}</div><p class="small">Die Website kennt deine Allergien nicht. Bitte die Zutaten selbst prüfen.</p></div><div class="note"><b>Neue Ideen mit KI</b><p>Drei neue Rezepte, passend zu deinen Angaben. Das kostet etwas über deinen eigenen Schlüssel, meist rund 1 Cent, beim Modell „Genau“ mehrere Cent.</p><button class="btn" data-ki style="margin-top:8px">${aiKey() ? 'KI fragen (kostet etwas)' : 'KI einrichten'}</button><div id="ki-s"></div></div>`, '', () => {
     const upd = async () => {
       idea.kind = +val('ikind'); idea.max = +val('imax'); idea.have = val('ihave');
       const n = { diet: val('idiet'), allergy: [...dlg.querySelectorAll('[data-al]:checked')].map((x) => x.dataset.al), dislike: val('idis') }; if (JSON.stringify(n) !== JSON.stringify(prefs())) { ctl?.abort(); $('#ki-s').innerHTML = ''; await setKv('food', n); }
       drawIdeas();
     };
-    dlg.querySelectorAll('.sb select, .sb input').forEach((x) => { x.addEventListener(x.type === 'text' ? 'input' : 'change', () => upd().catch(fail)); });
+    dlg.querySelector('[name=webq]').oninput = (e) => { e.target.dataset.own = 1; webLinks(); };
+    dlg.querySelectorAll('.sb select, .sb input:not([name=webq])').forEach((x) => { x.addEventListener(x.type === 'text' ? 'input' : 'change', () => upd().catch(fail)); });
     drawIdeas(); if (!kv('food')) setKv('food', f).catch(fail); // Allergien nur beim ersten Mal aufgeklappt
     on('[data-ki]', () => (aiKey() ? askIdeas() : aiSheet()));
   }, () => ctl?.abort());
@@ -285,8 +286,11 @@ const ideaCard = (r, k, sum, note = '') => `<button class="wk" data-r="${k}"><b>
 function drawIdeas() {
   const el = $('#ideas'); if (!el) return; const c = ideaCtx(), l = suggest({ kind: idea.kind, target: c.target, when: c.when, maxMin: idea.max, have: idea.have, prefs: prefs() }).slice(0, 6);
   el.innerHTML = `<h3 style="margin:14px 0 4px">Passt gerade gut <span class="muted small">kostenlos</span></h3><p class="muted small">Ziel für diese Mahlzeit: etwa ${de(r5(c.target.c))} g Kohlenhydrate und ${de(r5(c.target.p))} g Protein.${c.when ? ` ${c.when === 'before' ? 'Vor' : 'Nach'} „${esc(c.w.title)}“ um ${c.w.time}: ${c.when === 'before' ? 'leicht und fettarm' : 'Kohlenhydrate und Protein zum Erholen'}.` : ''}</p>${l.length ? `<div class="list">${l.map((x, i) => ideaCard(x.r, i, x.sum, x.hits ? ' · hast du teilweise da' : '')).join('')}</div>` : '<p class="note">Dafür ist kein festes Rezept dabei. Ändere die Zeit oder die Angaben.</p>'}`;
+  const q = dlg.querySelector('[name=webq]'); if (!q.dataset.own) q.value = c.web.q;
+  $('#web-why').textContent = c.web.less ? `Dir ${c.web.less === 'p' ? 'hilft jetzt vor allem Protein' : 'helfen jetzt vor allem Kohlenhydrate'}. Das Suchwort ist schon ausgefüllt, du kannst es ändern.` : 'Das Suchwort ist schon ausgefüllt, du kannst es ändern.'; webLinks();
   el.querySelectorAll('[data-r]').forEach((b) => { b.onclick = () => { const x = l[+b.dataset.r]; ideaDetail({ ...x.r, items: scaled(x.r, x.scale) }); }; });
 }
+function webLinks() { const q = val('webq') || 'gesund'; dlg.querySelectorAll('[data-web]').forEach((a) => { a.href = WEB[a.dataset.web][1](q); }); }
 async function askIdeas() {
   const s = $('#ki-s'), b = $('[data-ki]'), c = ctl = new AbortController(), t = setTimeout(() => c.abort('zeit'), 90000), x = ideaCtx(), f = prefs(); b.disabled = true; s.innerHTML = '<div class="busy">Denkt sich Rezepte aus …</div>';
   const text = [`Mahlzeit: ${KINDS[idea.kind]}`, `Ziel: etwa ${r10(x.target.kcal)} kcal, ${r5(x.target.c)} g Kohlenhydrate, ${r5(x.target.p)} g Protein`, x.when && `Zeitpunkt: ${x.when === 'before' ? 'vor' : 'nach'} dem Training`, idea.max && `Höchstens ${idea.max} Minuten`, `Ernährung: ${DIETS[f.diet]}`, f.allergy.length && `Allergien, strikt meiden: ${f.allergy.map((a) => ALLERGENS[a]).join(', ')}`, f.dislike && `Nicht verwenden: ${f.dislike}`, idea.have && `Vorhanden, gern nutzen: ${idea.have}`].filter(Boolean).join('\n');

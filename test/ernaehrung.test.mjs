@@ -112,7 +112,7 @@ test('Richtwerte: Stichproben aus den EFSA-Tabellen', () => {
 });
 
 import * as P from '../ernaehrung/js/plan.js';
-import { RECIPES, INGR, allowed, suggest, mealTarget, scaled } from '../ernaehrung/js/recipes.js';
+import { RECIPES, INGR, allowed, suggest, mealTarget, scaled, webQuery, WEB } from '../ernaehrung/js/recipes.js';
 const PLAN = { start: '2027-01-04', target: '2027-04-24', hours: 6, days: [{ min: 0 }, { min: 60 }, { min: 120, water: true }, { min: 45 }, { min: 0 }, { min: 150, water: true }, { min: 150, water: true }] };
 const EV = [{ name: 'DM', date: '2027-04-24', days: 2, prio: 'A' }, { type: 'camp', name: 'Lager', date: '2027-02-15', days: 6 }, { name: 'Test', date: '2027-03-20', days: 2, prio: 'C' }, { type: 'sick', date: '2027-01-20', days: 3 }, { type: 'off', date: '2027-03-29', days: 7 }];
 test('Plan: Zyklen lückenlos für jede Länge, Belastung steigt langsam, leichte Wochen, Zuspitzen', () => {
@@ -149,4 +149,9 @@ test('Rezepte: Allergien, Ernährung, Abneigung, Ziel und Training', () => {
   assert.ok(!suggest({ kind: 1, target: { kcal: 700, p: 35, c: 90 }, prefs: { dislike: 'Nudeln, Pilze' } }).some((x) => /Nudel/.test(x.r.name)));
   assert.match(suggest({ kind: 2, target: { kcal: 700, p: 35, c: 90 }, have: 'Linsen und Karotten' })[0].r.name, /Linsen/); assert.ok(suggest({ kind: 3, target: { kcal: 350, p: 15, c: 50 }, when: 'before' })[0].r.sum.f < 9);
   const t = mealTarget({ kcal: 3000, p: 110, c: 420 }, { kcal: 2900, p: 100, c: 400 }, 2, [0, 1]); assert.ok(t.kcal >= 600, 'keine winzigen Portionen'); assert.equal(scaled(RECIPES[0], 1.5)[0].g, 105);
+});
+test('Rezepte im Internet: Suchwort nach dem, was fehlt', () => {
+  const need = { p: 100, c: 400 }, q = (o) => webQuery({ need, eaten: { p: 40, c: 300 }, kind: 2, ...o });
+  assert.deepEqual(q({}), { less: 'p', q: 'proteinreich' }); assert.equal(q({ have: 'Reis, Eier', diet: 'veggie' }).q, 'vegetarisch proteinreich Reis'); assert.equal(q({ eaten: { p: 90, c: 100 } }).q, 'Nudeln'); assert.equal(q({ when: 'before', kind: 3 }).q, 'Banane'); assert.equal(q({ eaten: { p: 120, c: 420 } }).q, 'Abendessen');
+  assert.equal(WEB.chefkoch[1]('Süß/ & sauer'), 'https://www.chefkoch.de/rs/s0/S%C3%BC%C3%9F%20%20%26%20sauer/Rezepte.html'); assert.match(WEB.google[1]('Reis'), /q=Reis%20Rezept$/);
 });

@@ -121,7 +121,7 @@ Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt
 
 - **Heute:** Bedarf aus Grundumsatz, Alltag, Wachstum und Training, Makros als Zielbereich, Essen und Trinken rund ums Training.
 - **Essen eintragen:** Foto oder Text (Claude-API oder OpenRouter mit eigenem Schlüssel), Barcode, Suche, eigene Lebensmittel, Rezepte.
-- **Was kann ich essen?** Feste Rezepte (kostenlos, offline) passend zu Bedarf, Training, Allergien und Vorräten. Neue Ideen per KI nur auf Knopfdruck.
+- **Was kann ich essen?** Feste Rezepte (kostenlos, offline) passend zu Bedarf, Training, Allergien und Vorräten. Links zu Chefkoch und Google mit ausgefülltem Suchwort. Neue Ideen per KI nur auf Knopfdruck.
 - **Training:** Woche/Monat, geplant und erledigt, Belastung, Termine. Übernahme aus Garmin-Dateien, Vakaros-Sessions
   (nur im selben Browser) und Intervals.icu.
 - **Trainingsplan:** rückwärts vom Hauptwettkampf in Blöcken mit leichten Wochen, mit Trainingslager, Trainingswettkampf, Ferien und Krankheit.

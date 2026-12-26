@@ -85,3 +85,12 @@ export function suggest({ kind, target, when = null, maxMin = 0, have = '', pref
   return out.sort((a, b) => a.score - b.score);
 }
 export const scaled = (r, s) => r.items.map((i) => ({ ...i, g: Math.max(1, i.g * s >= 20 ? Math.round(i.g * s / 5) * 5 : Math.round(i.g * s)) }));
+
+// Suchwort für eine Rezept-Website: was vom Tagesbedarf am meisten fehlt, dazu Ernährungsweise und die erste vorhandene Zutat
+export function webQuery({ need, eaten, kind, when = null, have = '', diet = 'alles' }) {
+  const miss = (k) => 1 - eaten[k] / need[k], p = miss('p'), c = miss('c'), less = Math.max(p, c) < 0.05 ? null : when === 'before' ? 'c' : when === 'after' || p >= c ? 'p' : 'c';
+  const word = less === 'p' ? 'proteinreich' : less === 'c' ? ['Haferflocken', 'Nudeln', 'Nudeln', 'Banane'][kind] : ['Frühstück', 'Mittagessen', 'Abendessen', 'Snack'][kind];
+  const first = String(have).split(/[,;\n]| und /)[0].trim().slice(0, 40);
+  return { less, q: [diet === 'vegan' || diet === 'veggie' ? DIETS[diet].toLowerCase() : '', less === 'c' && first ? '' : word, first].filter(Boolean).join(' ') };
+}
+export const WEB = { chefkoch: ['Bei Chefkoch suchen', (q) => `https://www.chefkoch.de/rs/s0/${encodeURIComponent(q.replace(/[/\\]/g, ' ').trim())}/Rezepte.html`], google: ['Im ganzen Internet suchen', (q) => `https://www.google.com/search?q=${encodeURIComponent(`${q.trim()} Rezept`)}`] };
