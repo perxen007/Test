@@ -280,3 +280,13 @@ test('Ziele: Wochen, Pausen, Bestwert in beide Richtungen, Zeitvergleich', () =>
   const best = [{ name: 'Rudern', unit: 't', value: 500, date: '2026-10-01' }, { name: 'Rudern', unit: 't', value: 480, date: '2026-11-01' }], q = (target, x) => C.goalState({ kind: 'best', name: 'rudern', unit: 't', target, ...x }, { best, today }); assert.equal(q(460).q, 0.5); assert.equal(q(480).q, 1); assert.equal(q(460, { start: 480 }).q, 0); assert.equal(q(460, { name: 'anders' }).cur, undefined);
   const f = (pct, by) => C.goalState({ pct, from: '2026-12-04', by }, { today }).mood; assert.deepEqual([f(75, '2027-01-13'), f(50, '2027-01-13'), f(0, '2027-01-13'), f(50, '2026-12-20'), f(0, null), f(100, '2026-12-20')], ['ahead', 'track', 'behind', 'late', 'start', 'done']);
 });
+
+test('Wettkampf-Essen: Vortag, Wettkampftag, Erholung nach Priorität', async () => {
+  const R = await import('../ernaehrung/js/race.js'), K = await import('../ernaehrung/js/kitchen.js'), p = { sex: 'm', age: 16, weight: 60, pal: 1.5 }, ev = [{ type: 'race', date: '2027-01-09', days: 2, prio: 'A' }, { type: 'race', date: '2027-01-10', prio: 'C' }, { date: '2027-01-12' }], ph = (d) => { const x = R.racePhase(ev, `2027-01-${d}`); return x && x.phase + x.prio; };
+  assert.deepEqual(['07', '08', '09', '10', '11', '12', '13', '14'].map(ph), [null, 'eveA', 'raceA', 'raceA', 'eveC', 'raceC', 'afterC', null]); assert.equal(R.racePhase([...ev, { type: 'sick', date: '2027-01-08', days: 3 }], '2027-01-08'), null);
+  const N = (phase, prio, w = []) => C.dayNeed(p, w, phase && { phase, prio }), rest = N(), a = N('eve', 'A'), b = N('eve', 'B'), c = N('eve', 'C'); assert.ok(a.c > b.c && b.c > c.c && c.c >= rest.c); near(a.cPerKg, 7.5, 0.01); assert.deepEqual(a.cRange, [420, 480]);
+  for (const x of [a, b, c, N('race', 'A'), N('race', 'C'), N('after', 'B')]) { near(x.kcal, x.p * 4 + x.f * 9 + x.c * 4, 1); assert.ok(x.kcal >= rest.kcal && x.kcal < rest.kcal * 1.8); assert.ok(x.f * 9 / x.kcal > 0.18, 'Fett nicht zu niedrig'); }
+  assert.equal(N('race', 'B').est, true); const long = [{ sport: 'sail', min: 300, rpe: 7 }], l = N('race', 'B', long); assert.equal(l.est, false); assert.ok(l.c >= C.dayNeed(p, long).c); assert.deepEqual(C.dayNeed(p, []), rest);
+  assert.deepEqual(R.racePlan(p, { prio: 'A' }).eve.c, [420, 480]); assert.deepEqual([R.raceWhen('eve', 2), R.raceWhen('eve', 1), R.raceWhen('race', 0), R.raceWhen('race', 2), R.raceWhen(undefined, 0)], ['before', null, 'before', 'after', null]);
+  const m = K.fillMenu({ days: ['a'], kinds: [2], needOf: () => rest }).menu; assert.equal(K.resize(m, ['a'], () => rest).n, 0); const s = K.resize(m, ['a'], () => ({ ...rest, kcal: rest.kcal * 1.5 })); assert.equal(s.n, 1); assert.ok(s.menu.a[2].items[0].g > m.a[2].items[0].g);
+});

@@ -370,3 +370,15 @@ test('Begrüßung mit Countdown und Anleitung', { skip, timeout: 60000 }, async 
     await nav(page, 'mehr'); await page.click('main a[href="#anleitung"]'); await page.waitForSelector('.toc'); assert.equal(await page.locator('.help h2').count(), await page.locator('.toc .btn').count()); await page.click('[data-id=h-ziele]'); await page.waitForFunction(() => { const y = document.querySelector('#h-ziele').getBoundingClientRect().top; return y >= -2 && y < 200; }); assert.ok(await wide(page)); await page.evaluate(() => scrollTo(0, 0)); if (SHOTS) await page.screenshot({ path: `${SHOTS}/h-${name}.png` }); assert.deepEqual(errs, []); await ctx.close();
   }
 });
+
+test('Wettkampf-Essen: Küche und Heute kennen die Regatta, Portionen anpassen', { skip, timeout: 60000 }, async () => {
+  for (const [name, o] of VIEWS2) {
+    const { page, errs, ctx } = await open(o); await page.evaluate(async () => { const s = await import('./js/store.js'); await s.setKv('food', { diet: 'alles', allergy: [], dislike: '' }); await s.setKv('menuSet', { kinds: [0, 1, 2], persons: 1 }); });
+    const kcal = async () => +(await tx(page, '.cols')).match(/Bedarf etwa ([\d.]+)/)[1].replace('.', ''), was = await kcal(); await nav(page, 'kueche'); await page.click('[data-a=kview][data-n=day]'); await page.click('[data-a=menufill]'); await page.waitForFunction(() => !document.querySelector('[data-a=menufill]')); assert.equal(await page.locator('[data-a=menufit]').count(), 0);
+    await page.evaluate(async () => { const s = await import('./js/store.js'), C = await import('./js/calc.js'); await s.put('events', { id: 'a', type: 'race', name: 'Meisterschaft', date: C.addDays(C.iso(Date.now()), 1), days: 1, prio: 'A' }); });
+    await nav(page, 'heute'); assert.match(await tx(page, '.head'), /Tag vor dem Wettkampf/); assert.ok(await kcal() > was + 100); await page.click('.cols summary'); assert.match(await tx(page, '.cols'), /Mehr Kohlenhydrate rund um den Wettkampf/);
+    await nav(page, 'kueche'); assert.match(await tx(page, '.mday'), /Tag vor dem Wettkampf.*Viele Kohlenhydrate/); assert.ok(await wide(page)); if (SHOTS) await page.screenshot({ path: `${SHOTS}/we-${name}.png` }); await page.click('[data-a=menufit]'); await page.waitForFunction(() => !document.querySelector('[data-a=menufit]'));
+    await page.click('[data-a=kw][data-n="1"]'); assert.match(await tx(page, '.mday'), /Wettkampftag.*zwischen den Rennen/); await page.click('[data-a=menufill]'); await page.waitForFunction(() => !document.querySelector('[data-a=menufill]')); if (SHOTS) await page.screenshot({ path: `${SHOTS}/we2-${name}.png` });
+    await page.click('[data-a=kw][data-n="1"]'); assert.match(await tx(page, '.mday'), /Erholung nach dem Wettkampf/); assert.deepEqual(errs, []); await ctx.close();
+  }
+});

@@ -135,6 +135,7 @@ Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt
 - **Wettkampf:** Countdown, Wetter am Ort, Essen und Trinken nach Startzeit, Packliste je Wettkampf (`race.js`; `kv` `race`, `packList`).
 - **Erholung:** Schlaf, Müdigkeit, Muskelkater, Ruhepuls und Morgen-Check im Vergleich zu den drei Wochen davor (`recovery` in `calc.js`).
 - **Essensplan:** Tages- und Wochenansicht, Gerichte tauschen per Ziehen (`swap`/`dropAt` in `kitchen.js`), Gericht als eigenes Rezept speichern.
+- **Wettkampf-Essen:** `racePhase` (`race.js`) erkennt Vortag, Wettkampftag und Tag danach, `dayNeed` hebt die Kohlenhydrate nach Priorität an (`RACE_C`).
 - **Ziele mit Fortschritt:** eigene Einschätzung, Regelmäßigkeit oder Bestwert (`goalState` in `calc.js`).
 - **Begrüßung:** Countdown zum nächsten Wettkampf und zum Hauptziel, einmal je Sitzung (`greet` in `app.js`).
 - **Anleitung:** `js/help.js`, bei neuen Funktionen mitpflegen.

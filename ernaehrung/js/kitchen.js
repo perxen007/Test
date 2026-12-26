@@ -44,6 +44,12 @@ export function swap(menu, [d1, k1], [d2, k2], needOf) {
   (out[d2] ??= {})[k2] = refit(a, needOf(d2), k2); if (b) out[d1][k1] = refit(b, needOf(d1), k1); else delete out[d1][k1];
   if (!Object.keys(out[d1]).length) delete out[d1]; return out;
 }
+// Portionen an den heutigen Stand von Training und Wettkämpfen angleichen
+export function resize(menu, days, needOf) {
+  const out = structuredClone(menu); let n = 0;
+  for (const d of days) for (const [k, m] of Object.entries(out[d] || {})) { const x = refit(m, needOf(d), +k); if (JSON.stringify(x.items) !== JSON.stringify(m.items)) { out[d][k] = x; n++; } }
+  return { menu: out, n };
+}
 // Wohin gehört ein losgelassenes Gericht? Mittag- und Abendessen sind untereinander tauschbar, sonst bleibt es beim gleichen Bereich.
 export function dropAt([d, k], d2, k2 = k) { const main = (x) => x === 1 || x === 2, to = k2 === k || (main(k) && main(k2)) ? k2 : k; return d2 === d && to === k ? null : [d2, to]; }
 export const prune = (menu, today) => Object.fromEntries(Object.entries(menu).filter(([d]) => d >= addDays(today, -28)));

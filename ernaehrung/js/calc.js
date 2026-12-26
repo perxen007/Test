@@ -71,8 +71,19 @@ export function carbCorridor(workouts) {
   return { h, range: [8, 12], label: 'Sehr langer Tag' };
 }
 
-// Tagesbedarf. p = { sex, age, weight, pal, rmr }
-export function dayNeed(p, workouts = []) {
+// Rund um Wettkämpfe: Kohlenhydrate in g/kg am Tag davor (eve), am Wettkampftag (race) und am Tag danach (after), je nach Priorität
+export const RACE_C = { eve: { A: [7, 8], B: [6, 8], C: [5, 7] }, race: { A: [6, 8], B: [6, 8], C: [5, 7] }, after: { A: [5, 7], B: [5, 7], C: [4, 6] } };
+const RACE_T = { eve: 'Tag vor dem Wettkampf', race: 'Wettkampftag', after: 'Erholung nach dem Wettkampf' };
+
+// Tagesbedarf. p = { sex, age, weight, pal, rmr }, race = { phase, prio } oder null
+export function dayNeed(p, workouts = [], race = null) {
+  const est = race?.phase === 'race' && !workouts.some((w) => minutes(w) > 0); if (est) workouts = [{ sport: race.sport || 'sail', min: 180, rpe: race.prio === 'C' ? 6 : 7 }]; // noch nichts eingetragen: wie im Trainingsplan
+  const n = baseNeed(p, workouts); if (!race) return n;
+  // Mehr Kohlenhydrate, Fett an die untere Grenze. Nie weniger als ohne Wettkampf.
+  const g = RACE_C[race.phase][race.prio] || RACE_C[race.phase].C, c = Math.max(n.c, (g[0] + g[1]) / 2 * p.weight), f = c > n.c ? n.fRange[0] : n.f, kcal = Math.max(n.kcal, n.p * 4 + f * 9 + c * 4), up = c > n.c;
+  return { ...n, phase: race.phase, est, extra: kcal - n.kcal, kcal, range: [kcal * 0.9, kcal * 1.1], c, f, cRange: up ? g.map((x) => x * p.weight) : n.cRange, cPerKg: c / p.weight, corridor: { ...n.corridor, range: n.corridor.range[0] > g[0] ? n.corridor.range : g, label: RACE_T[race.phase] } };
+}
+function baseNeed(p, workouts) {
   const b = bmr(p), everyday = b * (p.pal || 1.5), growth = p.age < 18 ? 30 : 0; // Wachstum: rund 15 g Gewebe/Tag × 2 kcal/g
   const train = sum(workouts, (w) => workoutKcal(w, p)), kcal = everyday + growth + train;
   const teen = p.age < 19, prot = [1.4 * p.weight, 2 * p.weight];
