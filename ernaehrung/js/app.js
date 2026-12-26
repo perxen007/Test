@@ -11,6 +11,7 @@ import * as K from './kitchen.js';
 import { racePlan, packList, FOODS, RACE } from './race.js';
 import { readYearPlan, guessMain } from './yearplan.js';
 import { ALLERGENS, DIETS, mealTarget, suggest, scaled, webQuery, WEB, allergyCheck } from './recipes.js';
+import { HELP } from './help.js';
 import { chart, resetCharts, wireCharts, formChart } from './charts.js';
 
 const $ = (s, r = document) => r.querySelector(s), main = $('#main'), dlg = $('#sheet');
@@ -29,7 +30,7 @@ const slotOf = (t) => { const h = hOf(t) < 4 ? hOf(t) + 24 : hOf(t); return SLOT
 // Bereiche der Mahlzeitenliste. Ohne eigene Zuordnung (ältere Einträge) entscheidet die Uhrzeit; alles zwischen den Hauptmahlzeiten ist ein Snack.
 const KINDS = ['Frühstück', 'Mittagessen', 'Abendessen', 'Snacks'];
 const kindAt = (t) => [0, 3, 1, 3, 2, 3][slotOf(t)] ?? 3, kindOf = (m) => (KINDS[m.kind] ? m.kind : kindAt(m.time));
-const st = { view: 'heute', date: today(), week: C.monday(today()), cal: 'week', range: 7, fit: 91, nut: 1, kw: C.monday(today()), race: null };
+const st = { view: 'heute', date: today(), week: C.monday(today()), cal: 'week', range: 7, fit: 91, nut: 1, kw: C.monday(today()), kv: 'week', kd: today(), race: null };
 
 let tt; const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 3200); };
 const fail = (e) => { console.warn(e); toast(e?.name === 'QuotaExceededError' ? 'Der Speicher des Geräts ist voll' : e?.message || 'Das hat nicht geklappt'); };
@@ -90,6 +91,7 @@ function tape(d, ws, ms) {
   if (d === today()) h += `<span class="now" style="left:${x(hOf(nowT()))}%"></span>`;
   return `<div class="tape" role="group" aria-label="Tagesverlauf: Training oben, Mahlzeiten als Punkte, Essensfenster als Streifen">${h}</div>`;
 }
+const DOTS = '<svg viewBox="0 0 12 20" width="12" height="20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.7"/><circle cx="9" cy="4" r="1.7"/><circle cx="3" cy="10" r="1.7"/><circle cx="9" cy="10" r="1.7"/><circle cx="3" cy="16" r="1.7"/><circle cx="9" cy="16" r="1.7"/></svg>';
 const wkMeta = (w) => `${dur(C.minutes(w))} · ${C.INTENS[C.intensOf(C.rpeOf(w))].toLowerCase()}${w.done ? ' · ✓ erledigt' : ' · geplant'}`;
 const sweatNow = (sport) => C.sweatBasis(all('sweat').sort((a, b) => a.date.localeCompare(b.date)), all('workouts'), sport), sweatSrc = (s) => (s.src === 'test' ? 'nach deinen Schweißtests' : `geschätzt aus ${s.n} Trainings mit deiner Uhr`);
 function fuelHtml(w, p, d) {
@@ -135,7 +137,7 @@ function vToday() {
       ${meter('c', e.c, n.cRange)}${meter('p', e.p, n.pRange)}${meter('f', e.f, n.fRange)}
       <p class="muted small" style="margin-top:12px">Protein verteilt: ${portions} von ${n.portions} Portionen à ca. ${de(n.meal)} g · Kohlenhydrat-Ziel ${de(n.cPerKg, 1)} g je kg, Richtwert für heute ${n.corridor.range.join('–')} g je kg</p>
       ${hideK() ? '' : `<details><summary class="small">So kommt der Bedarf zustande</summary><table><tr><td>Grundumsatz${p.rmr ? ' (gemessen)' : ''}</td><td class="right">${de(r10(n.bmr))} kcal</td></tr><tr><td>Alltag</td><td class="right">+ ${de(r10(n.everyday - n.bmr))} kcal</td></tr>${n.growth ? `<tr><td>Wachstum</td><td class="right">+ ${n.growth} kcal</td></tr>` : ''}<tr><td>Training${ws.some((w) => !w.done) ? ' (auch geplantes)' : ''}</td><td class="right">+ ${de(r10(n.train))} kcal</td></tr></table><p class="muted small">Schätzung nach Schofield, im Einzelfall leicht 10–15 % daneben. Hunger, Wachstum und Leistung zählen mehr als die Zahl.</p></details>`}</section>
-    <section class="card"><div class="row"><h2 class="grow">Mahlzeiten</h2><button class="btn sm" data-a="ideas">Was kann ich essen?</button></div>${KINDS.map((name, i) => { const l = ms.filter((m) => kindOf(m) === i); return `<div class="meal" data-kind="${i}"><div><h3>${name}</h3><button class="btn sq" data-a="add" data-slot="${i}" aria-label="${name} hinzufügen">＋</button></div>${!l.length && menu()[d]?.[i] ? `<button class="entry" data-a="dish" data-d="${d}" data-k="${i}"><span><span class="muted small">Geplant</span><br>${esc(menu()[d][i].name)}</span><span class="small">Ansehen</span></button>` : ''}${l.map((m) => { const t = C.total(m.items), what = m.title || m.items.map((x) => x.name).join(', '); return `<div class="drag"><button class="grip" data-a="move" data-id="${esc(m.id)}" aria-label="${esc(what)} verschieben"><svg viewBox="0 0 12 20" width="12" height="20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.7"/><circle cx="9" cy="4" r="1.7"/><circle cx="3" cy="10" r="1.7"/><circle cx="9" cy="10" r="1.7"/><circle cx="3" cy="16" r="1.7"/><circle cx="9" cy="16" r="1.7"/></svg></button><button class="entry" data-a="meal" data-id="${esc(m.id)}">${m.img ? `<img src="${esc(m.img)}" alt="">` : ''}<span>${esc(what)}<br><span class="muted small">${m.time} · ${de(t.c)} g KH · ${de(t.p)} g Protein</span></span><span>${hideK() ? '' : de(r5(t.kcal)) + ' kcal'}</span></button></div>`; }).join('')}</div>`; }).join('')}
+    <section class="card"><div class="row"><h2 class="grow">Mahlzeiten</h2><button class="btn sm" data-a="ideas">Was kann ich essen?</button></div>${KINDS.map((name, i) => { const l = ms.filter((m) => kindOf(m) === i); return `<div class="meal" data-kind="${i}"><div><h3>${name}</h3><button class="btn sq" data-a="add" data-slot="${i}" aria-label="${name} hinzufügen">＋</button></div>${!l.length && menu()[d]?.[i] ? `<button class="entry" data-a="dish" data-d="${d}" data-k="${i}"><span><span class="muted small">Geplant</span><br>${esc(menu()[d][i].name)}</span><span class="small">Ansehen</span></button>` : ''}${l.map((m) => { const t = C.total(m.items), what = m.title || m.items.map((x) => x.name).join(', '); return `<div class="drag"><button class="grip" data-a="move" data-id="${esc(m.id)}" aria-label="${esc(what)} verschieben">${DOTS}</button><button class="entry" data-a="meal" data-id="${esc(m.id)}">${m.img ? `<img src="${esc(m.img)}" alt="">` : ''}<span>${esc(what)}<br><span class="muted small">${m.time} · ${de(t.c)} g KH · ${de(t.p)} g Protein</span></span><span>${hideK() ? '' : de(r5(t.kcal)) + ' kcal'}</span></button></div>`; }).join('')}</div>`; }).join('')}
       <label class="chk"><input type="checkbox" data-c="complete"${b.complete ? ' checked' : ''}> Alles eingetragen <span class="muted small">(nur solche Tage zählen für Auswertung und Warnungen)</span></label></section>
   </div><div>
     <section class="card"><div class="row"><h2 class="grow">Training</h2><button class="btn sm" data-a="newwk">＋ Einheit</button></div>${ws.length ? `<div class="list">${ws.map((w) => `<div><button class="wk" data-a="wk" data-id="${esc(w.id)}"><b>${C.SPORTS[w.sport][1]} ${esc(w.title)}</b><br><span class="muted small">${w.time ? w.time + ' · ' : ''}${wkMeta(w)}</span></button><details${w.done ? '' : ' open'}><summary class="small">Essen und Trinken dazu</summary>${fuelHtml(w, p, d)}</details></div>`).join('')}</div>` : '<p class="muted">Ruhetag. Trag Training ein, dann passt sich der Bedarf an.</p>'}</section>
@@ -366,7 +368,7 @@ function ideaDetail(r) {
     <h3 style="margin:14px 0 4px">So geht’s</h3><ol>${r.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol><p class="muted small">${al.length ? `Enthält: ${al.map((a) => ALLERGENS[a]).join(', ')}. ` : ''}Bei Allergien immer die Packungen prüfen. Mengen kannst du nach dem Eintragen ändern.</p>`,
   '<button class="btn pri" data-eat>Eintragen</button><button class="btn" data-keep>Rezept speichern</button><button class="btn" data-back>Zurück</button>', () => {
     on('[data-eat]', () => { draft = { date: st.date, time: defTime(kind), kind, title: r.name, items: structuredClone(r.items), q: '' }; mealSheet(); });
-    on('[data-keep]', async (_, b) => { b.disabled = true; await put('recipes', { name: r.name, portions: 1, cooked: null, items: r.items, steps: r.steps, min: r.min }); toast('Unter „Küche“ → „Meine Rezepte“ gespeichert'); });
+    on('[data-keep]', async (_, b) => { b.disabled = true; await put('recipes', { name: r.name, portions: 1, cooked: null, items: r.items, steps: r.steps, min: r.min, allergens: r.allergens }); toast('Unter „Küche“ → „Meine Rezepte“ gespeichert'); });
     on('[data-back]', () => ideaSheet(kind));
   });
 }
@@ -380,15 +382,15 @@ function moveSheet(id) {
 let drag = null, dragged = 0;
 function dragTo() {
   const g = drag; g.row.style.transform = `translateY(${g.y - g.y0 + scrollY - g.s0}px)`;
-  const t = document.elementFromPoint(g.x, g.y)?.closest('[data-kind]') || null;
+  const t = document.elementFromPoint(g.x, g.y)?.closest(g.cell ? '[data-cell],[data-day]' : '[data-kind]') || null;
   if (t !== g.over) { g.over?.classList.remove('over'); t?.classList.add('over'); g.over = t; }
 }
 function dragEnd(ok) {
   const g = drag; drag = null; if (!g) return; cancelAnimationFrame(g.raf); if (!g.moved) return;
   dragged = Date.now(); const t = g.over; g.over?.classList.remove('over'); g.row.classList.remove('moving'); g.row.style.transform = '';
-  if (ok && t) moveMeal(g.id, +t.dataset.kind).catch(fail);
+  if (ok && t) (g.cell ? dropDish(g.cell, t) : moveMeal(g.id, +t.dataset.kind)).catch(fail);
 }
-main.addEventListener('pointerdown', (e) => { const b = e.target.closest('.grip'); if (!b || e.button || drag) return; drag = { id: b.dataset.id, row: b.closest('.drag'), pid: e.pointerId, x: e.clientX, y: e.clientY, y0: e.clientY, s0: scrollY }; b.setPointerCapture(e.pointerId); });
+main.addEventListener('pointerdown', (e) => { const b = e.target.closest('.grip'); if (!b || e.button || drag) return; drag = { id: b.dataset.id, cell: b.dataset.from, row: b.closest('.drag'), pid: e.pointerId, x: e.clientX, y: e.clientY, y0: e.clientY, s0: scrollY }; b.setPointerCapture(e.pointerId); });
 main.addEventListener('pointermove', (e) => {
   const g = drag; if (!g || e.pointerId !== g.pid) return; g.x = e.clientX; g.y = e.clientY;
   if (!g.moved) { if (Math.abs(g.y - g.y0) < 6) return; g.moved = true; g.row.classList.add('moving'); const roll = () => { if (drag !== g) return; const v = g.y < 90 ? -9 : g.y > innerHeight - 130 ? 9 : 0; if (v) { scrollBy(0, v); dragTo(); } g.raf = requestAnimationFrame(roll); }; roll(); }
@@ -746,19 +748,19 @@ function openBody() {
 // ================= Küche =================
 const menu = () => kv('menu', {}), menuSet = () => ({ kinds: [2], persons: 1, ...kv('menuSet', {}) }), shop = () => ({ ok: [], own: [], ...kv('shop', {}) });
 const MT = ['07:30', '12:30', '19:00', '16:00'], ORDER = [0, 1, 3, 2]; // Reihenfolge am Tag
-const kwDays = () => Array.from({ length: 7 }, (_, i) => C.addDays(st.kw, i));
+const kwDays = () => (st.kv === 'day' ? [st.kd] : Array.from({ length: 7 }, (_, i) => C.addDays(st.kw, i)));
 function vKitchen() {
-  const t = today(), s = menuSet(), m = menu(), days = kwDays(), open = days.filter((d) => d >= t), show = days.filter((d) => d >= t || m[d]), kinds = ORDER.filter((k) => s.kinds.includes(k)), f = prefs(), list = K.shopping(m, open, s.persons), sh = shop();
-  const free = open.some((d) => kinds.some((k) => !m[d]?.[k])), row = (d, k) => { const x = m[d]?.[k]; return `<button class="wk" data-a="dish" data-d="${d}" data-k="${k}"><span class="muted small">${KINDS[k]}</span><br>${x ? `<b>${esc(x.name)}</b> <span class="muted small">${x.min ? `${x.min} min` : ''}</span>${K.fits(x, f) ? '' : '<br><span class="small">⚠️ passt nicht zu deinen Allergien oder Vorlieben</span>'}` : `<span class="muted">Gericht wählen</span>`}</button>`; };
+  const t = today(), s = menuSet(), m = menu(), days = kwDays(), open = days.filter((d) => d >= t), show = days.filter((d) => d >= t || m[d]), one = st.kv === 'day', kinds = ORDER.filter((k) => s.kinds.includes(k)), f = prefs(), list = K.shopping(m, open, s.persons), sh = shop();
+  const free = open.some((d) => kinds.some((k) => !m[d]?.[k])), row = (d, k) => { const x = m[d]?.[k], mv = x && d >= t; return `<div class="drag slot"${d >= t ? ` data-cell="${d}|${k}"` : ''}>${mv ? `<button class="grip" data-a="dishmove" data-from="${d}|${k}" aria-label="${esc(x.name)} tauschen">${DOTS}</button>` : '<span class="gap"></span>'}<button class="wk" data-a="dish" data-d="${d}" data-k="${k}"><span class="muted small">${KINDS[k]}</span><br>${x ? `<b>${esc(x.name)}</b> <span class="muted small">${x.min ? `${x.min} min` : ''}</span>${K.fits(x, f) ? '' : '<br><span class="small">⚠️ passt nicht zu deinen Allergien oder Vorlieben</span>'}` : `<span class="muted">Gericht wählen</span>`}</button></div>`; };
   const items = K.GROUPS.map((g, i) => [g, list.filter((x) => x.group === i)]).filter(([, l]) => l.length);
-  return `<div class="head"><div><h1>Küche</h1><p class="muted">Essensplan ${dShort(days[0])} – ${dShort(days[6])}</p></div><div class="row"><button class="btn sq" data-a="kw" data-n="-1" aria-label="Woche zurück">‹</button><button class="btn" data-a="kw" data-n="0">Diese Woche</button><button class="btn sq" data-a="kw" data-n="1" aria-label="Woche vor">›</button></div></div>
+  return `<div class="head"><div><h1>Küche</h1><p class="muted">${one ? dLong(st.kd) : `Essensplan ${dShort(days[0])} – ${dShort(days[6])}`}</p></div><div class="row"><div class="seg">${[['day', 'Tag'], ['week', 'Woche']].map(([k, n]) => `<button data-a="kview" data-n="${k}" aria-pressed="${st.kv === k}">${n}</button>`).join('')}</div><span class="row nowrap"><button class="btn sq" data-a="kw" data-n="-1" aria-label="${one ? 'Tag' : 'Woche'} zurück">‹</button><button class="btn" data-a="kw" data-n="0">${one ? 'Heute' : 'Diese Woche'}</button><button class="btn sq" data-a="kw" data-n="1" aria-label="${one ? 'Tag' : 'Woche'} vor">›</button></span></div></div>
   <div class="cols"><div>
-    <section class="card"><div class="row"><h2 class="grow">Essensplan</h2><button class="btn sm" data-a="menuset">Einstellen</button></div><p class="muted small">Die Gerichte passen zu deinem Training: an harten Tagen gibt es größere Portionen.</p>
-      ${open.length && free ? '<button class="btn pri" data-a="menufill" style="margin:10px 0">Freie Tage füllen</button>' : ''}
-      ${show.length ? '' : '<p class="muted">In dieser Woche war nichts geplant.</p>'}<div class="list">${show.map((d) => `<div class="mday${d === t ? ' today' : ''}"><p><b>${dShort(d)}</b> <span class="muted small">${need(d).corridor.label}</span></p>${[...new Set([...kinds, ...ORDER.filter((k) => m[d]?.[k])])].filter((k) => d >= t || m[d][k]).sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).map((k) => row(d, k)).join('')}</div>`).join('')}</div></section>
+    <section class="card"><div class="row"><h2 class="grow">Essensplan</h2><button class="btn sm" data-a="menuset">Einstellen</button></div><p class="muted small">Die Gerichte passen zu deinem Training: an harten Tagen gibt es größere Portionen.${Object.keys(m).some((d) => d >= t) ? ' Zum Tauschen ein Gericht an den Punkten auf einen anderen Tag ziehen oder die Punkte antippen.' : ''}</p>
+      ${open.length && free ? '<button class="btn pri" data-a="menufill" style="margin:10px 0">' + (one ? 'Diesen Tag füllen' : 'Freie Tage füllen') + '</button>' : ''}
+      ${show.length ? '' : `<p class="muted">${one ? 'An diesem Tag' : 'In dieser Woche'} war nichts geplant.</p>`}<div class="list">${show.map((d) => `<div class="mday${d === t ? ' today' : ''}"${d >= t ? ` data-day="${d}"` : ''}>${one ? `<p class="muted small">${need(d).corridor.label}</p>` : `<button class="dayb" data-a="kday" data-d="${d}" aria-label="${dLong(d)} planen"><b>${dShort(d)}</b> <span class="muted small">${need(d).corridor.label}</span><span aria-hidden="true">›</span></button>`}${[...new Set([...(one ? ORDER : kinds), ...ORDER.filter((k) => m[d]?.[k])])].filter((k) => d >= t || m[d][k]).sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b)).map((k) => row(d, k)).join('')}</div>`).join('')}</div></section>
   </div><div>
     <section class="card" id="shop"><div class="row"><h2 class="grow">Einkaufsliste</h2>${list.length || sh.own.length ? '<button class="btn sm" data-a="shopshare">Teilen</button>' : ''}</div>
-      ${list.length ? `<p class="muted small">Aus dem Essensplan${open.length < 7 ? ' ab heute' : ''}, für ${s.persons} ${s.persons === 1 ? 'Person' : 'Personen'}. Schau zuerst, was du noch da hast.</p>${items.map(([g, l]) => `<h3 style="margin-top:12px">${g}</h3>${l.map((x) => `<label class="chk"><input type="checkbox" data-c="shop" data-k="${esc(x.key)}"${sh.ok.includes(x.key) ? ' checked' : ''}><span class="grow">${esc(x.name)}</span><span class="muted">${x.how}</span></label>`).join('')}`).join('')}` : `<p class="muted">${open.length ? 'Füllt sich, sobald Gerichte im Plan stehen.' : 'Diese Woche ist vorbei.'}</p>`}
+      ${list.length ? `<p class="muted small">Aus dem Essensplan${one ? ` für ${st.kd === t ? 'heute' : dShort(st.kd)}` : open.length < 7 ? ' ab heute' : ''}, für ${s.persons} ${s.persons === 1 ? 'Person' : 'Personen'}. Schau zuerst, was du noch da hast.</p>${items.map(([g, l]) => `<h3 style="margin-top:12px">${g}</h3>${l.map((x) => `<label class="chk"><input type="checkbox" data-c="shop" data-k="${esc(x.key)}"${sh.ok.includes(x.key) ? ' checked' : ''}><span class="grow">${esc(x.name)}</span><span class="muted">${x.how}</span></label>`).join('')}`).join('')}` : `<p class="muted">${open.length ? 'Füllt sich, sobald Gerichte im Plan stehen.' : one ? 'Dieser Tag ist vorbei.' : 'Diese Woche ist vorbei.'}</p>`}
       ${sh.own.length ? `<h3 style="margin-top:12px">Selbst dazugeschrieben</h3>${sh.own.map((x) => `<div class="row nowrap"><label class="chk grow"><input type="checkbox" data-c="shopown" data-id="${esc(x.id)}"${x.ok ? ' checked' : ''}><span>${esc(x.t)}</span></label><button class="btn sq" data-a="shopdel" data-id="${esc(x.id)}" aria-label="${esc(x.t)} löschen">✕</button></div>`).join('')}` : ''}
       <div class="row nowrap" style="margin-top:10px"><input id="shopin" class="grow" maxlength="80" aria-label="Etwas dazuschreiben" placeholder="Etwas dazuschreiben"><button class="btn" data-a="shopadd">＋</button></div></section>
     <section class="card"><h2>Rezepte</h2><div class="list"><button class="wk" data-a="ideasnow"><b>Was kann ich jetzt essen?</b><br><span class="muted small">Ideen passend zu heute</span></button><button class="wk" data-a="recipes"><b>Meine Rezepte</b><br><span class="muted small">${S.recipes.size} gespeichert</span></button></div></section>
@@ -776,20 +778,29 @@ function menuSetup(then) {
     await setKv('food', readPrefs()); await setKv('menuSet', { kinds, persons }); close(); if (then) await menuFill(); else render();
   }));
 }
+async function swapDish(a, b) { const m = menu(), had = m[b[0]]?.[b[1]]; await setKv('menu', K.swap(m, a, b, need)); render(); toast(had ? 'Getauscht' : `Verschoben auf ${dShort(b[0])}`); }
+const cellOf = (s) => { const [d, k] = s.split('|'); return [d, +k]; };
+async function dropDish(from, t) { const a = cellOf(from), b = t.dataset.cell ? cellOf(t.dataset.cell) : [t.dataset.day], to = K.dropAt(a, ...b); if (to) await swapDish(a, to); }
+function dishMove(btn) {
+  if (Date.now() - dragged < 400) return; const a = cellOf(btn.dataset.from), m = menu(), t = today(), days = [...new Set([...Array.from({ length: 7 }, (_, i) => C.addDays(t, i)), ...kwDays()])].filter((d) => d >= t).sort();
+  const to = [...([1, 2].includes(a[1]) ? [[a[0], 3 - a[1]]] : []), ...days.filter((d) => d !== a[0]).map((d) => [d, a[1]])];
+  sheet('Tauschen mit', `<p class="muted">${esc(m[a[0]]?.[a[1]]?.name)}, ${dShort(a[0])}</p><div class="list">${to.map(([d, k], i) => `<button class="wk" data-to="${i}"><b>${dShort(d)}, ${KINDS[k]}</b><br><span class="muted small">${m[d]?.[k] ? esc(m[d][k].name) : 'noch frei'}</span></button>`).join('')}</div>`, '', () => on('[data-to]', async (_, b) => { close(); await swapDish(a, to[+b.dataset.to]); }));
+}
 async function setDish(d, k, x) { const m = K.prune(menu(), today()); m[d] = { ...m[d] }; if (x) m[d][k] = x; else delete m[d][k]; if (!Object.keys(m[d]).length) delete m[d]; await setKv('menu', m); }
 function dishSheet(b) {
   const d = b.dataset.d, k = +b.dataset.k, x = menu()[d]?.[k]; if (!x) return dishPick(d, k);
-  const t = C.total(x.items), ok = K.fits(x, prefs());
+  const t = C.total(x.items), ok = K.fits(x, prefs()), kept = all('recipes').some((r) => r.name === x.name);
   sheet(x.name, `<p class="muted">${KINDS[k]}, ${dShort(d)}${x.min ? ` · ${x.min} min` : ''} · 1 Portion · ${sumText(t)}</p>${ok ? '' : '<p class="note bad"><b>Passt nicht zu deinen Allergien oder Vorlieben.</b> Wähle lieber ein anderes Gericht.</p>'}<h3 style="margin:14px 0 4px">Zutaten</h3><table><tbody>${x.items.map((i) => `<tr><td>${esc(i.name)}</td><td class="right">${de(i.g)} g</td></tr>`).join('')}</tbody></table>${x.steps?.length ? `<h3 style="margin:14px 0 4px">So geht’s</h3><ol>${x.steps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}<p class="muted small">${x.allergens?.length ? `Enthält: ${x.allergens.map((a) => ALLERGENS[a]).join(', ')}. ` : ''}Bei Allergien immer die Packungen prüfen.</p>`,
-    `${d <= today() ? '<button class="btn pri" data-eat>Gegessen, eintragen</button>' : ''}<button class="btn" data-other>Anderes Gericht</button><button class="btn bad" data-del>Entfernen</button>`, () => {
+    `${d <= today() ? '<button class="btn pri" data-eat>Gegessen, eintragen</button>' : ''}<button class="btn" data-keep${kept ? ' disabled' : ''}>${kept ? '✓ Gespeichert' : 'Gericht speichern'}</button><button class="btn" data-other>Anderes Gericht</button><button class="btn bad" data-del>Entfernen</button>`, () => {
       on('[data-eat]', () => { draft = { date: d, time: d === today() ? defTime(k) : MT[k], kind: k, title: x.name, items: structuredClone(x.items), q: '' }; mealSheet(); });
+      on('[data-keep]', async (_, b) => { b.disabled = true; await put('recipes', { name: x.name, portions: 1, cooked: null, items: structuredClone(x.items), steps: x.steps || [], min: x.min, allergens: x.allergens }); b.textContent = '✓ Gespeichert'; render(); toast('Unter „Meine Rezepte“ gespeichert'); });
       on('[data-other]', () => dishPick(d, k)); on('[data-del]', async () => { await setDish(d, k, null); close(); render(); });
     });
 }
 function dishPick(d, k) {
   const n = need(d), l = suggest({ kind: k, target: mealTarget(n, { kcal: 0, p: 0, c: 0, f: 0 }, k), when: whenOf(d, k), prefs: prefs() }), own = all('recipes').sort((a, b) => a.name.localeCompare(b.name, 'de'));
-  const mine = own.map((r) => { const f = Math.max(1, r.portions || 1); return { own: true, name: r.name, min: r.min, steps: r.steps, items: r.items.map((i) => ({ ...i, g: Math.max(1, Math.round(i.g / f)) })) }; });
-  sheet(`${KINDS[k]}, ${dShort(d)}`, `${kv('food') ? '' : '<p class="note">Du hast noch keine Allergien und Vorlieben eingetragen. Das geht unter „Einstellen“.</p>'}${mine.length ? `<h3>Meine Rezepte</h3><p class="muted small">Allergien kann die App hier nicht prüfen.</p><div class="list">${mine.map((r, i) => `<button class="wk" data-own="${i}"><b>${esc(r.name)}</b></button>`).join('')}</div>` : ''}<h3 style="margin-top:14px">Passt zum Tag <span class="muted small">${n.corridor.label}</span></h3>${l.length ? `<div class="list">${l.map((x, i) => ideaCard(x.r, i, x.sum)).join('')}</div>` : '<p class="note">Dafür passt kein festes Rezept.</p>'}`, '', () => {
+  const mine = own.map((r) => { const f = Math.max(1, r.portions || 1); return { own: true, name: r.name, min: r.min, steps: r.steps, allergens: r.allergens, items: r.items.map((i) => ({ ...i, g: Math.max(1, Math.round(i.g / f)) })) }; });
+  sheet(`${KINDS[k]}, ${dShort(d)}`, `${kv('food') ? '' : '<p class="note">Du hast noch keine Allergien und Vorlieben eingetragen. Das geht unter „Einstellen“.</p>'}${mine.length ? `<h3>Meine Rezepte</h3><p class="muted small">Bitte bei Allergien selbst prüfen, vor allem wenn du ein Rezept geändert hast.</p><div class="list">${mine.map((r, i) => `<button class="wk" data-own="${i}"><b>${esc(r.name)}</b>${K.fits(r, prefs()) ? '' : '<br><span class="small">⚠️ passt nicht zu deinen Allergien</span>'}</button>`).join('')}</div>` : ''}<h3 style="margin-top:14px">Passt zum Tag <span class="muted small">${n.corridor.label}</span></h3>${l.length ? `<div class="list">${l.map((x, i) => ideaCard(x.r, i, x.sum)).join('')}</div>` : '<p class="note">Dafür passt kein festes Rezept.</p>'}`, '', () => {
     const take = async (x) => { await setDish(d, k, x); close(); render(); }; on('[data-r]', (_, b) => { const x = l[+b.dataset.r]; return take(K.entry(x.r, x.scale)); }); on('[data-own]', (_, b) => take(mine[+b.dataset.own]));
   });
 }
@@ -859,19 +870,57 @@ function weekLook(mon) { // nur Fakten aus der Woche
 }
 function vGoals() {
   const t = today(), mon = C.monday(t), gs = kv('goals', []), open = gs.filter((g) => !g.done).sort((a, b) => (a.by || '9').localeCompare(b.by || '9')), done = gs.filter((g) => g.done).sort((a, b) => b.done.localeCompare(a.done)), bl = C.bests(kv('best', [])), a = weekLook(C.addDays(mon, -7)), b = weekLook(mon), sails = prof().sport === 'sail' || all('workouts').some((x) => x.sport === 'sail');
-  const goal = (g) => `<div class="row nowrap"><label class="chk grow"><input type="checkbox" data-c="goal" data-id="${esc(g.id)}"${g.done ? ' checked' : ''}><span>${esc(g.text)}${g.done ? `<br><span class="muted small">geschafft am ${dNum(g.done)}</span>` : g.by ? `<br><span class="muted small">bis ${dNum(g.by)}${g.by >= t ? `, noch ${C.daysBetween(t, g.by)} Tage` : ', Termin vorbei'}</span>` : ''}</span></label><button class="btn sq" data-a="goal" data-id="${esc(g.id)}" aria-label="${esc(g.text)} bearbeiten">✎</button></div>`;
   const cmp = [['Trainiert', dur(a.s.doneMin), dur(b.s.doneMin)], ['Geplant', dur(a.s.planMin), dur(b.s.planMin)], ['Einheiten erledigt', `${a.s.nDone} von ${a.s.n}`, `${b.s.nDone} von ${b.s.n}`], ...(sails ? [['Wassertage', a.water, b.water]] : []), ['Schlaf im Schnitt', a.sleep ? `${de(a.sleep, 1)} h` : '–', b.sleep ? `${de(b.sleep, 1)} h` : '–'], ['Essen ganz eingetragen', `${a.full} Tage`, `${b.full} Tage`]];
   return `<div class="head"><div><h1>Ziele</h1></div></div><div class="cols"><div>
-    <section class="card"><div class="row"><h2 class="grow">Meine Ziele</h2><button class="btn sm" data-a="goal">＋ Ziel</button></div>${open.map(goal).join('') || '<p class="muted">Was willst du in dieser Saison schaffen? Am besten etwas, das du selbst in der Hand hast, zum Beispiel „zweimal pro Woche Krafttraining“.</p>'}${done.length ? `<details><summary>Geschafft: ${done.length}</summary>${done.map(goal).join('')}</details>` : ''}</section>
+    <section class="card"><div class="row"><h2 class="grow">Meine Ziele</h2><button class="btn sm" data-a="goal">＋ Ziel</button></div>${done.length ? `<p class="medal">${'🏅'.repeat(Math.min(10, done.length))} <span class="small">${done.length} ${done.length === 1 ? 'Ziel' : 'Ziele'} geschafft</span></p>` : ''}${open.map(goalCard).join('') || '<p class="muted">Was willst du in dieser Saison schaffen? Am besten etwas, das du selbst in der Hand hast, zum Beispiel „zweimal pro Woche Krafttraining“.</p>'}${done.length ? `<details><summary>Geschafft: ${done.length}</summary>${done.map(goalDone).join('')}</details>` : ''}</section>
     ${sails ? waterCard() : ''}
   </div><div>
     <section class="card"><h2>Wochenrückblick</h2><table><thead><tr><th></th><th>Letzte Woche</th><th>Diese Woche</th></tr></thead><tbody>${cmp.map((x) => `<tr><td>${x[0]}</td><td>${x[1]}</td><td>${x[2]}</td></tr>`).join('')}</tbody></table><p class="muted small">Mehr ist nicht immer besser. Leichte Wochen gehören dazu.</p></section>
     <section class="card" id="best"><div class="row"><h2 class="grow">Bestwerte</h2><button class="btn sm" data-a="best">＋ Wert</button></div>${bl.length ? `<div class="list">${bl.map((x) => `<button class="wk" data-a="bestlist" data-name="${esc(x.name)}" data-unit="${x.unit}"><b>${esc(x.name)}: ${bVal(x.best)}</b><br><span class="muted small">${dNum(x.best.date)}${x.best.note ? ` · ${esc(x.best.note)}` : ''}${x.list.length > 1 ? ` · Start ${bVal(x.first)}` : ''}</span></button>`).join('')}</div>` : '<p class="muted">Zum Beispiel Klimmzüge, Kniebeuge oder Unterarmstütz.</p>'}<p class="muted small" style="margin-top:8px">Saubere Technik geht vor. Schwere Versuche nur mit Trainer.</p></section>
   </div></div>`;
 }
+// Ein Ziel mit Fortschritt: das Boot segelt zur Zielflagge
+const gState = (g) => C.goalState(g, { workouts: all('workouts'), events: all('events'), best: kv('best', []), today: today() });
+const MOOD = {
+  week: { done: ['🏆', 'Diese Woche geschafft!'], ahead: ['🚀', 'Stark, du bist fast immer dabei.'], track: ['👍', 'Gut dabei, bleib dran.'], behind: ['🌱', 'Ein kleineres Ziel passt vielleicht besser. Lieber wenig und regelmäßig.'], start: ['⛵', 'Los geht’s.'] },
+  any: { done: ['🏆', 'Ziel erreicht!'], ahead: ['🚀', 'Du bist weiter als gedacht.'], track: ['👍', 'Guter Kurs, weiter so.'], behind: ['💪', 'Da geht noch was. Was wäre der nächste kleine Schritt?'], late: ['🧭', 'Der Termin ist vorbei. Setz dir einen neuen oder teil das Ziel auf.'], start: ['⛵', 'Leinen los, der erste Schritt zählt.'] },
+};
+function goalCard(g) {
+  const t = today(), x = gState(g), week = g.kind === 'week', [ico, msg] = week && x.free && x.mood !== 'done' ? ['😌', 'Diese Woche ist Pause, sie zählt nicht.'] : MOOD[week ? 'week' : 'any'][x.mood], pct = Math.round(x.q * 100), unit = g.unit && C.UNITS[g.unit][0].split(',')[0];
+  const info = week ? `${x.now} von ${g.n} in dieser Woche` : g.kind === 'best' ? (x.cur == null ? 'Noch kein Wert eingetragen' : `${de(x.cur, 1)} von ${de(g.target, 1)} ${unit}, Start ${de(x.start, 1)}`) : `${pct} % geschafft`;
+  return `<article class="goal"><div class="row nowrap"><label class="chk grow"><input type="checkbox" data-c="goal" data-id="${esc(g.id)}"><span><b>${esc(g.text)}</b>${g.by ? `<br><span class="muted small">bis ${dNum(g.by)}${g.by >= t ? `, noch ${C.daysBetween(t, g.by)} Tage` : ''}</span>` : ''}</span></label><button class="btn sq" data-a="goal" data-id="${esc(g.id)}" aria-label="${esc(g.text)} bearbeiten">✎</button></div>
+    <div class="voy" role="img" aria-label="${pct} Prozent"><div><i style="width:${pct}%"></i><span class="boat" style="left:${pct}%"><span>⛵</span></span></div><span aria-hidden="true">🏁</span></div>
+    <p class="small"><b>${info}</b></p><p class="small">${ico} ${msg}</p>
+    ${week ? (x.weeks.length ? `<div class="wks" role="img" aria-label="Geschafft in ${x.hits} von ${x.counted} Wochen">${x.weeks.map((w) => `<span title="Woche ab ${dShort(w.mon)}: ${w.n}×">${w.free ? '😌' : w.ok ? '⭐' : '·'}</span>`).join('')}</div><p class="muted small">Geschafft in ${x.hits} von ${x.counted} Wochen. Krankheit und Ferien zählen nicht.</p>` : '') : g.kind === 'best' ? `<button class="link small" data-a="best" data-name="${esc(g.name)}" data-unit="${g.unit}">Neuen Wert eintragen</button>` : `<div class="seg pcts" role="group" aria-label="Wie weit bist du?">${[0, 25, 50, 75, 100].map((n) => `<button data-a="gpct" data-id="${esc(g.id)}" data-n="${n}" aria-pressed="${pct === n}">${n} %</button>`).join('')}</div>`}</article>`;
+}
+const goalDone = (g) => `<div class="row nowrap"><label class="chk grow"><input type="checkbox" data-c="goal" data-id="${esc(g.id)}" checked><span>🏅 ${esc(g.text)}<br><span class="muted small">geschafft am ${dNum(g.done)}</span></span></label><button class="btn sq" data-a="goal" data-id="${esc(g.id)}" aria-label="${esc(g.text)} bearbeiten">✎</button></div>`;
+async function setGoal(id, x) { await setKv('goals', kv('goals', []).map((g) => (g.id === id ? { ...g, ...x } : g))); render(); if (x.done) party('🏆', 'Ziel geschafft!'); }
+// Kleine Feier; bei „Bewegung reduzieren“ ohne Konfetti
+function party(ico, text) {
+  document.querySelector('.party')?.remove(); const el = document.createElement('div'); el.className = 'party'; el.setAttribute('role', 'status');
+  el.innerHTML = `${Array.from({ length: 28 }, (_, i) => `<i style="left:${(i * 37) % 100}%;background:var(--s${i % 4 + 1});animation-delay:${(i % 7) * 0.09}s;--x:${(i * 53) % 90 - 45}px"></i>`).join('')}<p><span>${ico}</span>${esc(text)}</p>`; document.body.append(el); setTimeout(() => el.remove(), 2600);
+}
+async function cheer() { // Wochenziel oder Bestwert erreicht: einmal feiern
+  const c = kv('cheer', {}), mon = C.monday(today()), hit = kv('goals', []).filter((g) => !g.done && ['week', 'best'].includes(g.kind) && c[g.id] !== (g.kind === 'week' ? mon : 'x') && gState(g).q >= 1); if (!hit.length) return;
+  await setKv('cheer', { ...c, ...Object.fromEntries(hit.map((g) => [g.id, g.kind === 'week' ? mon : 'x'])) }); party(hit[0].kind === 'week' ? '⭐' : '🏆', hit[0].kind === 'week' ? 'Wochenziel geschafft!' : 'Ziel erreicht!');
+}
+const NOLOSS = /abnehm|abspeck|diät|körpergewicht|^gewicht$|gewicht (verlieren|reduzieren|runter)|(kilo|kg) (weniger|verlieren|runter|abnehm)/i;
 function goalSheet(g) {
-  sheet(g ? 'Ziel' : 'Neues Ziel', `${field('Was willst du schaffen?', inp('gtext', g?.text, 'maxlength="160"'))}${field('Bis wann? (optional)', inp('gby', g?.by, 'type="date"'))}`, `<button class="btn pri" data-save>Speichern</button>${g ? '<button class="btn bad" data-del>Löschen</button>' : ''}`, () => {
-    on('[data-save]', async () => { const text = val('gtext'), l = kv('goals', []); need1(text, 'Bitte ein Ziel eingeben'); need1(!/abnehm|abspeck|diät|gewicht (verlieren|reduzieren|runter)|(kilo|kg) (weniger|verlieren|runter|abnehm)/i.test(text), 'Abnehmen ist hier kein Ziel. Sprich darüber bitte mit Sportarzt oder Ernährungsberatung.'); const x = { ...(g || { id: uid() }), text, by: val('gby') || null }; await setKv('goals', g ? l.map((y) => (y.id === g.id ? x : y)) : [...l, x]); close(); render(); });
+  const kind = g?.kind || 'free';
+  sheet(g ? 'Ziel' : 'Neues Ziel', `${field('Was für ein Ziel?', sel('gkind', kind, [['free', 'Eigenes Ziel'], ['week', 'Regelmäßig trainieren'], ['best', 'Bestwert erreichen']]))}
+    <div data-for="free">${field('Was willst du schaffen?', inp('gtext', g?.text, 'maxlength="160"'), 'Am besten etwas, das du selbst in der Hand hast.')}</div>
+    <div data-for="week"><div class="g2">${field('Wie oft pro Woche?', numI('gn', g?.n || 2))}${field('Was?', sel('gsport', g ? g.sport || '' : 'gym', [['', 'Jedes Training'], ...Object.entries(C.SPORTS).map(([k, v]) => [k, v[0]])]))}</div><p class="muted small">Zählt erledigte Einheiten von allein. Mehr als geplant ist nicht besser: Sprich die Zahl mit deinem Trainer ab.</p></div>
+    <div data-for="best"><div class="g2">${field('Übung', inp('gname', g?.name, 'maxlength="60" list="gbest"'))}${field('Ziel', numI('gtarget', g?.target))}${field('Einheit', sel('gunit', g?.unit || 'x', Object.entries(C.UNITS).map(([k, v]) => [k, v[0]])))}</div><datalist id="gbest">${[...new Set(C.bests(kv('best', [])).map((b) => b.name))].map((n) => `<option>${esc(n)}`).join('')}</datalist><p class="muted small">Der Fortschritt kommt aus deinen Bestwerten.</p></div>
+    ${field('Bis wann? (optional)', inp('gby', g?.by, 'type="date"'))}`, `<button class="btn pri" data-save>Speichern</button>${g ? '<button class="btn bad" data-del>Löschen</button>' : ''}`, () => {
+    const k = dlg.querySelector('[name=gkind]'), show = () => dlg.querySelectorAll('[data-for]').forEach((x) => { x.hidden = x.dataset.for !== k.value; }); k.onchange = show; show();
+    on('[data-save]', async () => {
+      const l = kv('goals', []), x = { ...(g || { id: uid(), from: today() }), by: val('gby') || null, kind: k.value };
+      if (x.kind === 'week') { x.n = Math.round(nval('gn') || 0); x.sport = val('gsport'); need1(x.n >= 1 && x.n <= 14, 'Bitte 1 bis 14 Mal pro Woche angeben'); x.text = `${x.n}× pro Woche ${x.sport ? C.SPORTS[x.sport][0] : 'Training'}`; }
+      else if (x.kind === 'best') { x.name = val('gname'); x.target = nval('gtarget'); x.unit = val('gunit'); need1(x.name && x.target > 0, 'Bitte Übung und Ziel eingeben'); x.text = `${x.name}: ${de(x.target, 1)} ${C.UNITS[x.unit][0].split(',')[0]}`; if (!g || g.name !== x.name || g.unit !== x.unit) x.start = C.bests(kv('best', [])).find((b) => b.name.toLowerCase() === x.name.toLowerCase() && b.unit === x.unit)?.best.value; }
+      else { x.text = val('gtext'); need1(x.text, 'Bitte ein Ziel eingeben'); }
+      need1(!NOLOSS.test(x.text) && !NOLOSS.test(x.kind === 'best' ? x.name : ''), 'Abnehmen ist hier kein Ziel. Sprich darüber bitte mit Sportarzt oder Ernährungsberatung.');
+      await setKv('goals', g ? l.map((y) => (y.id === g.id ? x : y)) : [...l, x]); close(); render();
+    });
     on('[data-del]', async () => { if (!confirm('Ziel löschen?')) return; await setKv('goals', kv('goals', []).filter((x) => x.id !== g.id)); close(); render(); });
   });
 }
@@ -891,8 +940,9 @@ function vMore() {
   const p = prof(), s = sets(), cost = kv('cost', {})[today().slice(0, 7)] || 0, bls = kv('bls'), sw = sweatNow(p.sport);
   const item = (a, t, d) => `<button class="wk" data-a="${a}"><b>${t}</b><br><span class="muted small">${d}</span></button>`;
   return `<div class="head"><div><h1>Mehr</h1></div></div><div class="cols"><div>
+    <section class="card"><a class="wk" href="#anleitung" style="color:inherit;text-decoration:none"><b>📖 Anleitung</b><br><span class="muted small">Alle Bereiche kurz erklärt</span></a></section>
     <section class="card"><h2>Du</h2><div class="list">${item('profile', 'Profil', `${person(today()).age} Jahre, ${p.height ? de(p.height) + ' cm, ' : ''}${de(person(today()).weight, 1)} kg, ${C.SPORTS[p.sport]?.[0] || ''}`)}${item('sweat', 'Schweißtest', sw ? `Du verlierst etwa ${de(sw.rate / 1000, 1)} l je Stunde, ${sweatSrc(sw)}` : 'Wiegen vor und nach dem Training zeigt, wie viel du trinken solltest')}</div>
-      <label class="chk"><input type="checkbox" data-c="hideKcal"${s.hideKcal ? ' checked' : ''}> Ohne Kalorienzahlen anzeigen</label>${field('Darstellung', `<select data-c="theme">${[['', 'Wie das Gerät'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, t]) => `<option value="${k}"${(s.theme || '') === k ? ' selected' : ''}>${t}</option>`).join('')}</select>`)}</section>
+      <label class="chk"><input type="checkbox" data-c="hideKcal"${s.hideKcal ? ' checked' : ''}> Ohne Kalorienzahlen anzeigen</label><label class="chk"><input type="checkbox" data-c="greet"${s.noGreet ? '' : ' checked'}> Beim Öffnen Countdown zum Wettkampf zeigen</label>${field('Darstellung', `<select data-c="theme">${[['', 'Wie das Gerät'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, t]) => `<option value="${k}"${(s.theme || '') === k ? ' selected' : ''}>${t}</option>`).join('')}</select>`)}</section>
     <section class="card"><h2>Verbindungen</h2><div class="list">${item('ai', 'KI-Erkennung', aiKey() ? `${isOr(aiModel()) ? 'OpenRouter' : 'Claude'} eingerichtet · diesen Monat etwa ${de(cost, 2)} $ verbraucht` : 'Noch nicht eingerichtet, für Foto und Text nötig')}${item('wxset', 'Wetter', kv('wxHome') ? `Vorhersage für ${esc(kv('wxHome').name)} im Wochenplan` : 'Noch kein Ort gewählt')}${item('icu', 'Intervals.icu / Garmin', secrets().icu ? `Verbunden${kv('icuLast') ? ` · zuletzt geholt ${new Date(kv('icuLast')).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ', noch nichts geholt'}` : 'Noch nicht eingerichtet')}<a class="wk" href="../" style="color:inherit;text-decoration:none"><b>Vakaros Analyse öffnen</b><br><span class="muted small">Segel-Sessions auswerten</span></a></div></section>
   </div><div>
     <section class="card"><h2>Lebensmittel</h2><div class="list">${item('recipes', 'Rezepte', `${S.recipes.size} gespeichert`)}${item('foods', 'Eigene Lebensmittel', `${S.foods.size} gespeichert`)}${item('bls', 'Lebensmitteltabelle laden', bls ? `${de(bls.foods.length)} Lebensmittel aus ${esc(bls.name)}` : `Eingebaut sind ${BASE.length} Grundlebensmittel; mit der BLS-Tabelle werden es über 7000`)}</div></section>
@@ -974,16 +1024,17 @@ function csv() {
 
 // ================= Ablauf =================
 // Am Handy teilen sich verwandte Bereiche einen Platz unten; oben wird umgeschaltet. Ab 900 px steht alles in der Leiste links.
-const VIEWS = { heute: vToday, naehrwerte: vNutri, kueche: vKitchen, training: vTraining, ziele: vGoals, wettkampf: vRace, verlauf: vHistory, erholung: vRecovery, mehr: vMore };
+const VIEWS = { heute: vToday, naehrwerte: vNutri, kueche: vKitchen, training: vTraining, ziele: vGoals, wettkampf: vRace, verlauf: vHistory, erholung: vRecovery, mehr: vMore, anleitung: () => HELP };
 const SUBS = [[['naehrwerte', 'Nährwerte'], ['kueche', 'Küche']], [['training', 'Plan'], ['ziele', 'Ziele']], [['verlauf', 'Kurven'], ['erholung', 'Erholung']]];
 const GEAR = '<a class="gear" href="#mehr" aria-label="Mehr: Einstellungen und Daten"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg></a>';
 function render() {
   const th = sets().theme; if (th) document.documentElement.dataset.theme = th; else delete document.documentElement.dataset.theme;
   document.querySelectorAll('.nav a:not(.brand)').forEach((a) => (a.hash === '#' + st.view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   const sub = SUBS.find((l) => l.some(([k]) => k === st.view)); document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('in', !!sub && a.hash === '#' + sub[0][0]));
-  if (!prof()) { main.innerHTML = '<div class="card" style="max-width:560px;margin:8vh auto"><h1>Kombüse</h1><p style="margin:10px 0 16px">Essen, Trinken und Training für den Leistungssport an einem Ort. Zuerst brauchst du ein Profil.</p><div class="row"><button class="btn pri" data-a="first">Profil anlegen</button><label class="btn">Backup laden<input type="file" accept=".json,application/json" data-c="restore"></label></div></div>'; return; }
+  if (!prof() && st.view !== 'anleitung') { main.innerHTML = '<div class="card" style="max-width:560px;margin:8vh auto"><h1>Kombüse</h1><p style="margin:10px 0 16px">Essen, Trinken und Training für den Leistungssport an einem Ort. Zuerst brauchst du ein Profil.</p><div class="row"><button class="btn pri" data-a="first">Profil anlegen</button><label class="btn">Backup laden<input type="file" accept=".json,application/json" data-c="restore"></label></div><p style="margin-top:14px"><a href="#anleitung" style="color:var(--accent)">Erst die Anleitung lesen</a></p></div>'; return; }
   resetCharts(); main.innerHTML = (sub ? `<div class="subnav"><nav class="seg" aria-label="Unterbereiche">${sub.map(([k, t]) => `<a href="#${k}"${k === st.view ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>${GEAR}</div>` : '') + VIEWS[st.view]();
   if (!sub && st.view !== 'mehr') { const h = $('.head', main); (h.querySelector('.tight') || h.firstElementChild).insertAdjacentHTML('afterend', GEAR); }
+  if (st.view === 'ziele') cheer().catch(fail);
 }
 const ACT = {
   icusend: icuSend, wx: wxSheet, wxset: wxSetup, first: () => profileSheet(true), profile: () => profileSheet(false), ai: aiSheet, icu: icuSheet, sweat: sweatSheet, recipes: () => listSheet('recipes'), foods: () => listSheet('foods'), bls: blsSheet, body: openBody, import: openImport, csv,
@@ -997,9 +1048,10 @@ const ACT = {
   cal: (b) => { st.cal = b.dataset.v; render(); }, nut: (b) => { st.nut = +b.dataset.n; render(); }, fitrng: (b) => { st.fit = +b.dataset.n; render(); }, rng: (b) => { st.range = +b.dataset.n; render(); }, pick: (b) => { st.week = C.monday(b.dataset.d); st.cal = 'week'; render(); scrollTo(0, 0); },
   wknav: (b) => { const n = +b.dataset.n; if (!n) st.week = C.monday(today()); else if (st.cal === 'week') st.week = C.addDays(st.week, 7 * n); else { const m = C.fromIso(C.addDays(st.week, 3)); st.week = C.monday(C.iso(new Date(m.getFullYear(), m.getMonth() + n, 4, 12))); } render(); },
   copyweek: async () => { const l = all('workouts').filter((w) => w.date >= st.week && w.date <= C.addDays(st.week, 6) && (w.min || 0) > 0); need1(l.length, 'In dieser Woche ist nichts geplant'); const nx = C.addDays(st.week, 7); if (all('workouts').some((w) => w.date >= nx && w.date <= C.addDays(nx, 6)) && !confirm('In der nächsten Woche steht schon Training. Trotzdem dazu kopieren?')) return; await putMany('workouts', l.map(({ done, ext, auto, ...w }) => ({ ...w, id: uid(), date: C.addDays(w.date, 7) }))); st.week = nx; render(); toast(`${l.length} Einheiten kopiert`); },
-  kw: (b) => { const n = +b.dataset.n; st.kw = n ? C.addDays(st.kw, 7 * n) : C.monday(today()); render(); }, menufill: () => (kv('food') && kv('menuSet') ? menuFill() : menuSetup(true)), menuset: () => menuSetup(), dish: dishSheet, shopadd: shopAdd, shopshare: shopShare, shopdel: async (b) => { await setKv('shop', { ...shop(), own: shop().own.filter((x) => x.id !== b.dataset.id) }); render(); }, ideasnow: () => { st.date = today(); ideaSheet(); },
+  kview: (b) => { if (b.dataset.n === st.kv) return; st.kv = b.dataset.n; if (st.kv === 'day') st.kd = today() >= st.kw && today() <= C.addDays(st.kw, 6) ? today() : st.kw; else st.kw = C.monday(st.kd); render(); }, kday: (b) => { st.kv = 'day'; st.kd = b.dataset.d; render(); scrollTo(0, 0); }, dishmove: dishMove,
+  kw: (b) => { const n = +b.dataset.n; if (st.kv === 'day') st.kd = n ? C.addDays(st.kd, n) : today(); else st.kw = n ? C.addDays(st.kw, 7 * n) : C.monday(today()); render(); }, menufill: () => (kv('food') && kv('menuSet') ? menuFill() : menuSetup(true)), menuset: () => menuSetup(), dish: dishSheet, shopadd: shopAdd, shopshare: shopShare, shopdel: async (b) => { await setKv('shop', { ...shop(), own: shop().own.filter((x) => x.id !== b.dataset.id) }); render(); }, ideasnow: () => { st.date = today(); ideaSheet(); },
   racetime: raceTimes, packadd: packAdd, packdel: async (b) => { const r = curRace(), l = packOf(r).filter((_, i) => i !== +b.dataset.i); await savePack(r, l); render(); }, packedit: () => { st.pack = !st.pack; render(); },
-  bodynow: () => { st.date = today(); openBody(); }, goal: (b) => goalSheet((kv('goals', [])).find((x) => x.id === b.dataset.id)), best: (b) => bestSheet((kv('best', [])).find((x) => x.id === b.dataset.id), b.dataset.name, b.dataset.unit), bestlist: bestList,
+  bodynow: () => { st.date = today(); openBody(); }, gpct: (b) => setGoal(b.dataset.id, +b.dataset.n === 100 ? { pct: 100, done: today() } : { pct: +b.dataset.n }), jump: (b) => $('#' + b.dataset.id).scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }), goal: (b) => goalSheet((kv('goals', [])).find((x) => x.id === b.dataset.id)), best: (b) => bestSheet((kv('best', [])).find((x) => x.id === b.dataset.id), b.dataset.name, b.dataset.unit), bestlist: bestList,
   backup: () => save(`kombuese-backup-${today()}.json`, backup(), 'application/json'),
 };
 main.addEventListener('click', async (e) => { const b = e.target.closest('[data-a]'); if (!b) return; try { await ACT[b.dataset.a](b); } catch (x) { fail(x); } });
@@ -1012,15 +1064,24 @@ main.addEventListener('change', async (e) => {
     if (c === 'shopown') { const s = shop(); await setKv('shop', { ...s, own: s.own.map((x) => (x.id === e.target.dataset.id ? { ...x, ok: e.target.checked } : x)) }); }
     if (c === 'pack') { const r = curRace(), l = packOf(r).map((x, i) => (i === +e.target.dataset.i ? { ...x, ok: e.target.checked } : x)); await savePack(r, l); $('#packn').textContent = packN(l); }
     if (c === 'race') { st.race = e.target.value; render(); }
-    if (c === 'goal') { await setKv('goals', kv('goals', []).map((x) => (x.id === e.target.dataset.id ? { ...x, done: e.target.checked ? today() : null } : x))); render(); }
+    if (c === 'goal') await setGoal(e.target.dataset.id, e.target.checked ? { done: today() } : { done: null, pct: 75 });
+    if (c === 'greet') await setKv('settings', { ...sets(), noGreet: !e.target.checked });
     if (c === 'theme') { await setKv('settings', { ...sets(), theme: e.target.value }); render(); }
     if (c === 'restore' && e.target.files[0]) { const n = await restore(await e.target.files[0].text()); useCache = null; render(); toast(`${n} Einträge geladen`); }
   } catch (x) { fail(x); }
 });
+// Begrüßung beim Öffnen: Countdown zum nächsten Wettkampf und zum Hauptziel. Der nächste Klick schließt sie.
+function greet() {
+  const l = races(), next = l[0], goal = l.find((e) => e.prio === 'A') || l.find((e) => e.id === kv('plan')?.eventId); if (!prof() || !next || sets().noGreet || st.view !== 'heute' || sessionStorage.getItem('greet') === today()) return;
+  sessionStorage.setItem('greet', today()); const h = +nowT().slice(0, 2), el = document.createElement('dialog'); el.id = 'greet'; el.setAttribute('aria-label', 'Countdown');
+  const box = (e, label, c) => { const n = C.daysBetween(today(), e.date); return `<div class="cd ${c}"><span>${label}</span>${n > 0 ? `<b>${n}</b><span>${n === 1 ? 'Tag' : 'Tage'}</span>` : `<b class="now">${n === 0 ? 'Heute!' : 'Läuft!'}</b>`}<strong>${esc(evName(e))}</strong><small>${dLong(e.date)}</small></div>`; };
+  el.innerHTML = `<h1>${h < 11 ? 'Guten Morgen' : h < 18 ? 'Moin' : 'Guten Abend'}! 👋</h1><div class="cds">${goal && goal !== next ? box(next, '🏁 Nächster Wettkampf', 'a') + box(goal, '🏆 Dein Hauptziel', 'b') : box(next, goal === next ? '🏆 Dein Hauptziel' : '🏁 Nächster Wettkampf', goal === next ? 'b' : 'a')}</div><button class="btn">Los geht’s</button><div class="sea" aria-hidden="true"><span>⛵</span></div>`;
+  el.onclick = () => el.close(); el.onclose = () => el.remove(); document.body.append(el); el.showModal();
+}
 function route() { const v = location.hash.slice(1); st.view = VIEWS[v] ? v : 'heute'; if (dlg.open) close(); render(); scrollTo(0, 0); }
 addEventListener('hashchange', route);
-let lastDay = today(); document.addEventListener('visibilitychange', () => { if (!document.hidden) { icuAuto(); vakAuto(); wxAuto(); } if (!document.hidden && today() !== lastDay) { if (st.date === lastDay) st.date = today(); lastDay = today(); if (!dlg.open) render(); } });
+let lastDay = today(); document.addEventListener('visibilitychange', () => { if (!document.hidden) { icuAuto(); vakAuto(); wxAuto(); } if (!document.hidden && today() !== lastDay) { if (st.date === lastDay) st.date = today(); lastDay = today(); if (!dlg.open) { render(); if (!$('#greet')) greet(); } } });
 wireCharts(main, $('#tip'), (p) => { $('#fitr').innerHTML = fitRead(p); });
 onOtherTab(async () => { await loadAll().catch(() => {}); useCache = null; if (!dlg.open) render(); });
-try { await loadAll(); route(); icuAuto(); wxAuto(); setTimeout(vakAuto, 800); } catch (e) { console.error(e); main.innerHTML = '<div class="note bad"><b>Die Daten lassen sich nicht öffnen.</b> Im privaten Modus des Browsers kann die App nichts speichern. Sonst die App schließen und neu öffnen.</div>'; }
+try { await loadAll(); route(); greet(); icuAuto(); wxAuto(); setTimeout(vakAuto, 800); } catch (e) { console.error(e); main.innerHTML = '<div class="note bad"><b>Die Daten lassen sich nicht öffnen.</b> Im privaten Modus des Browsers kann die App nichts speichern. Sonst die App schließen und neu öffnen.</div>'; }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch((e) => console.warn(e));

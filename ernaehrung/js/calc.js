@@ -286,3 +286,22 @@ export function bests(list) { // [{ name, value, unit, date }] → je Übung Bes
   const by = {}; for (const x of [...list].sort((a, b) => a.date.localeCompare(b.date))) (by[`${x.name.trim().toLowerCase()}|${x.unit}`] ??= []).push(x);
   return Object.values(by).map((l) => { const low = UNITS[l[0].unit]?.[1], best = l.reduce((a, b) => (low ? b.value < a.value : b.value > a.value) ? b : a); return { name: l.at(-1).name, unit: l[0].unit, best, first: l[0], last: l.at(-1), list: l }; }).sort((a, b) => a.name.localeCompare(b.name, 'de'));
 }
+// Wie steht es um ein Ziel? g.kind: 'week' (n-mal pro Woche), 'best' (Bestwert), sonst selbst eingeschätzt (pct)
+// → { q: Anteil 0–1, mood: done | ahead | track | behind | late | start, … }. Wochen mit Krankheit oder Ferien zählen nicht.
+export function goalState(g, { workouts = [], events = [], best = [], today }) {
+  const out = { q: 0 };
+  if (g.kind === 'week') {
+    const mon = monday(today), cnt = (m) => workouts.filter((w) => w.done && w.date >= m && w.date <= addDays(m, 6) && (!g.sport || w.sport === g.sport)).length;
+    const from = g.from || today, first = monday(from) === from ? from : addDays(monday(from), 7), free = (m) => [0, 1, 2, 3, 4, 5, 6].filter((i) => events.some((e) => ['sick', 'off'].includes(e.type) && e.date <= addDays(m, i) && addDays(e.date, Math.max(1, e.days || 1) - 1) >= addDays(m, i))).length >= 3;
+    out.weeks = []; for (let m = addDays(mon, -84); m < mon; m = addDays(m, 7)) if (m >= first) { const n = cnt(m); out.weeks.push({ mon: m, n, ok: n >= g.n, free: n < g.n && free(m) }); }
+    const c = out.weeks.filter((w) => !w.free); out.now = cnt(mon); out.hits = c.filter((w) => w.ok).length; out.counted = c.length; out.free = free(mon); out.q = clamp(out.now / g.n, 0, 1);
+    const r = out.counted ? out.hits / out.counted : null; out.mood = out.q >= 1 ? 'done' : out.free || r == null ? 'start' : r >= 0.8 ? 'ahead' : r >= 0.5 ? 'track' : 'behind'; return out;
+  }
+  if (g.kind === 'best') {
+    const b = bests(best).find((x) => x.name.trim().toLowerCase() === g.name.trim().toLowerCase() && x.unit === g.unit), low = UNITS[g.unit]?.[1];
+    if (b) { const start = g.start ?? b.first.value; out.cur = b.best.value; out.start = start; out.q = (low ? out.cur <= g.target : out.cur >= g.target) ? 1 : start === g.target ? 0 : clamp((out.cur - start) / (g.target - start), 0, 0.99); }
+  } else out.q = g.done ? 1 : (g.pct || 0) / 100;
+  if (out.q >= 1) out.mood = 'done'; else if (g.by && g.by < today) out.mood = 'late';
+  else { const el = g.by && g.from ? daysBetween(g.from, today) / Math.max(1, daysBetween(g.from, g.by)) : 0; out.mood = el <= 0.1 ? (out.q >= 0.25 ? 'track' : 'start') : out.q >= el + 0.1 ? 'ahead' : out.q >= el - 0.15 ? 'track' : 'behind'; }
+  return out;
+}
