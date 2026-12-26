@@ -460,7 +460,7 @@ function openWk(w, d) {
       const rep = +val('rep') || 1; await putMany('workouts', Array.from({ length: rep }, (_, i) => ({ ...r, id: i || !r.id ? uid() : r.id, date: C.addDays(r.date, 7 * i), ...(i ? { done: undefined } : {}) })));
       close(); render(); toast('Gespeichert');
     });
-    on('[data-del]', async () => { if (!confirm('Einheit löschen?')) return; if (n.auto) await skipDay(n.date); await del('workouts', n.id); close(); render(); });
+    on('[data-del]', async () => { if (!confirm('Einheit löschen?')) return; if (n.auto) await skipDay(n.date); if (n.ext?.startsWith('i:')) await setKv('icuSkip', [...kv('icuSkip', []), n.ext].slice(-500)); await del('workouts', n.id); close(); render(); });
   });
 }
 function openEv(e, type = 'race') {
@@ -486,14 +486,35 @@ async function takeIn(list) { // Trainings übernehmen
   for (const w of list) { const r = L.assign(w, all('workouts')); if (r.dup) { dup++; continue; } await put('workouts', r.rec); added++; }
   return `${added} übernommen${dup ? `, ${dup} schon vorhanden` : ''}`;
 }
+// ---- Intervals.icu: holen (auf Knopfdruck beliebig weit zurück, sonst still beim Öffnen) ----
+const icuRange = () => sel('icudays', 365, [[28, 'Letzte 4 Wochen'], [90, 'Letzte 3 Monate'], [365, 'Letztes Jahr'], [1095, 'Letzte 3 Jahre']]);
+let icuBusy = false;
+async function icuSync(days, auto = false) {
+  const key = secrets().icu, t = today(), skip = auto ? kv('icuSkip', []) : [], r = await L.icuActivities(key, t, days), w = await L.icuWellness(key, t, days), list = r.list.filter((x) => !skip.includes(x.ext));
+  const n0 = all('workouts').filter((x) => x.done).length, msg = await takeIn(list), full = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== ''));
+  if (w.length) await putMany('body', w.map((x) => ({ ...full(x), ...full(body(x.id)), id: x.id, date: x.id }))); // selbst Eingetragenes geht vor
+  await setKv('icuLast', Date.now()); return { msg, n: list.length, added: all('workouts').filter((x) => x.done).length - n0, hidden: r.hidden, last: list.map((x) => x.date).sort().at(-1) };
+}
+async function icuFetch(b) {
+  if (icuBusy) return toast('Holt gerade schon Daten'); const days = +val('icudays'), g = sheetGen, name = b.textContent; icuBusy = b.disabled = true; b.textContent = 'Holt Daten …'; let r;
+  try { r = await icuSync(days); } finally { icuBusy = b.disabled = false; b.textContent = name; }
+  render(); if (g !== sheetGen) return toast(r.msg);
+  sheet('Intervals.icu', `${r.n ? `<p><b>${r.msg}.</b> Die neueste Aktivität ist vom ${dLong(r.last)}.</p>` : `<p><b>In diesem Zeitraum kam keine Aktivität an.</b></p>${r.hidden ? '' : '<p style="margin-top:8px">Prüfe, ob du sie auf intervals.icu im selben Konto siehst, oder wähle einen längeren Zeitraum.</p>'}`}${r.hidden ? `<p class="note">${r.hidden} ${r.hidden === 1 ? 'Eintrag kam' : 'Einträge kamen'} ohne Daten an. Das passiert bei Aktivitäten, die über Strava zu Intervals.icu gekommen sind. Verbinde dort Garmin direkt und lade die alten Aktivitäten von Garmin.</p>` : ''}`, `${r.n ? '<button class="btn pri" data-show>Im Kalender ansehen</button>' : ''}<button class="btn" data-again>${r.n ? 'Fertig' : 'Nochmal versuchen'}</button>`, () => {
+    on('[data-show]', () => { st.week = C.monday(r.last); st.cal = 'month'; close(); if (st.view === 'training') render(); else location.hash = 'training'; }); on('[data-again]', () => (r.n ? close() : openImport()));
+  });
+}
+async function icuAuto() { // höchstens einmal pro Stunde, Fehler stören nicht
+  if (!secrets().icu || icuBusy || !navigator.onLine || Date.now() - kv('icuLast', 0) < 36e5) return; icuBusy = true;
+  try { const r = await icuSync(14, true); if (!dlg.open) render(); if (r.added) toast(`${r.added} neue ${r.added === 1 ? 'Aktivität' : 'Aktivitäten'} von Intervals.icu`); } catch (e) { console.warn(e); } finally { icuBusy = false; }
+}
 async function openImport() {
   const key = secrets().icu;
   sheet('Training holen', `<div class="note"><b>Garmin-Datei</b><p>In Garmin Connect die Aktivität öffnen und „Original exportieren“ wählen. Auch .tcx und .gpx gehen.</p><label class="btn" style="margin-top:8px">Datei wählen<input type="file" multiple accept=".fit,.zip,.tcx,.gpx,application/octet-stream,application/zip" data-fit></label></div>
     <div class="note"><b>Vakaros Analyse</b><div id="vak">Sucht Sessions …</div></div>
-    <div class="note"><b>Intervals.icu</b>${key ? '<p>Holt Training und Werte der letzten 28 Tage und schickt geplante Einheiten der nächsten 14 Tage.</p><div class="row" style="margin-top:8px"><button class="btn" data-get>Holen</button><button class="btn" data-push>Geplantes senden</button></div>' : '<p>Verbindet Garmin automatisch. <button class="link" data-set>Schlüssel eintragen</button></p>'}</div>`, '', () => {
+    <div class="note"><b>Intervals.icu</b>${key ? `<p>Neue Aktivitäten kommen beim Öffnen der App von selbst. Hier holst du ältere oder schickst geplante Einheiten der nächsten 14 Tage.</p>${field('Zeitraum', icuRange())}<div class="row" style="margin-top:8px"><button class="btn" data-get>Holen</button><button class="btn" data-push>Geplantes senden</button></div>` : '<p>Verbindet Garmin automatisch. <button class="link" data-set>Schlüssel eintragen</button></p>'}</div>`, '', () => {
     dlg.querySelector('[data-fit]').onchange = async (e) => { const fs = [...e.target.files], l = [], bad = []; for (const f of fs) { try { l.push(...await L.fromFitness(f)); } catch (x) { console.warn(x); bad.push(f.name); } } const m = l.length ? await takeIn(l).catch((x) => x.message) : ''; if (l.length) { st.week = C.monday(l[0].date); close(); render(); } toast([m, bad.length && `Nicht lesbar: ${bad.join(', ')}`].filter(Boolean).join(' · ')); };
     on('[data-set]', icuSheet);
-    on('[data-get]', async (_, b) => { b.disabled = true; try { const a = await L.icuActivities(key, today()), w = await L.icuWellness(key, today()), m = await takeIn(a); if (w.length) await putMany('body', w.map((x) => ({ ...body(x.id), ...Object.fromEntries(Object.entries(x).filter(([, v]) => v != null)) }))); close(); render(); toast(m); } finally { b.disabled = false; } });
+    on('[data-get]', (_, b) => icuFetch(b));
     on('[data-push]', async (_, b) => { const l = all('workouts').filter((w) => !w.done && w.date >= today() && w.date <= C.addDays(today(), 14)); need1(l.length, 'Keine geplanten Einheiten in den nächsten 14 Tagen'); b.disabled = true; try { await L.icuPush(key, l); toast(`${l.length} Einheiten gesendet`); } finally { b.disabled = false; } });
   });
   const g = sheetGen, l = await L.vakarosSessions(); if (g !== sheetGen) return; const el = $('#vak');
@@ -547,7 +568,7 @@ function vMore() {
   return `<div class="head"><div><h1>Mehr</h1></div></div><div class="cols"><div>
     <section class="card"><h2>Du</h2><div class="list">${item('profile', 'Profil', `${person(today()).age} Jahre, ${p.height ? de(p.height) + ' cm, ' : ''}${de(person(today()).weight, 1)} kg, ${C.SPORTS[p.sport]?.[0] || ''}`)}${item('sweat', 'Schweißtest', sw ? `Du verlierst etwa ${de(sw / 1000, 1)} l je Stunde` : 'Wiegen vor und nach dem Training zeigt, wie viel du trinken solltest')}</div>
       <label class="chk"><input type="checkbox" data-c="hideKcal"${s.hideKcal ? ' checked' : ''}> Ohne Kalorienzahlen anzeigen</label>${field('Darstellung', `<select data-c="theme">${[['', 'Wie das Gerät'], ['light', 'Hell'], ['dark', 'Dunkel']].map(([k, t]) => `<option value="${k}"${(s.theme || '') === k ? ' selected' : ''}>${t}</option>`).join('')}</select>`)}</section>
-    <section class="card"><h2>Verbindungen</h2><div class="list">${item('ai', 'KI-Erkennung', aiKey() ? `${isOr(aiModel()) ? 'OpenRouter' : 'Claude'} eingerichtet · diesen Monat etwa ${de(cost, 2)} $ verbraucht` : 'Noch nicht eingerichtet, für Foto und Text nötig')}${item('icu', 'Intervals.icu / Garmin', secrets().icu ? 'Schlüssel eingetragen' : 'Noch nicht eingerichtet')}<a class="wk" href="../" style="color:inherit;text-decoration:none"><b>Vakaros Analyse öffnen</b><br><span class="muted small">Segel-Sessions auswerten</span></a></div></section>
+    <section class="card"><h2>Verbindungen</h2><div class="list">${item('ai', 'KI-Erkennung', aiKey() ? `${isOr(aiModel()) ? 'OpenRouter' : 'Claude'} eingerichtet · diesen Monat etwa ${de(cost, 2)} $ verbraucht` : 'Noch nicht eingerichtet, für Foto und Text nötig')}${item('icu', 'Intervals.icu / Garmin', secrets().icu ? `Verbunden${kv('icuLast') ? ` · zuletzt geholt ${new Date(kv('icuLast')).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ', noch nichts geholt'}` : 'Noch nicht eingerichtet')}<a class="wk" href="../" style="color:inherit;text-decoration:none"><b>Vakaros Analyse öffnen</b><br><span class="muted small">Segel-Sessions auswerten</span></a></div></section>
   </div><div>
     <section class="card"><h2>Lebensmittel</h2><div class="list">${item('recipes', 'Rezepte', `${S.recipes.size} gespeichert`)}${item('foods', 'Eigene Lebensmittel', `${S.foods.size} gespeichert`)}${item('bls', 'Lebensmitteltabelle laden', bls ? `${de(bls.foods.length)} Lebensmittel aus ${esc(bls.name)}` : `Eingebaut sind ${BASE.length} Grundlebensmittel; mit der BLS-Tabelle werden es über 7000`)}</div></section>
     <section class="card"><h2>Daten</h2><p class="muted small">Alles liegt nur auf diesem Gerät. Bitte regelmäßig sichern.</p><div class="row" style="margin-top:10px"><button class="btn" data-a="backup">Backup sichern</button><label class="btn">Backup laden<input type="file" accept=".json,application/json" data-c="restore"></label></div></section>
@@ -585,8 +606,8 @@ function aiSheet(_, d = isOr(aiModel()) ? 'or' : 'ai') {
 }
 function icuSheet() {
   const k = secrets().icu;
-  sheet('Intervals.icu / Garmin', `<ol><li>Auf <b>intervals.icu</b> anmelden und in den Einstellungen Garmin verbinden.</li><li>Dort „Upload planned workouts“ einschalten, damit geplante Einheiten auf die Uhr kommen.</li><li>Ganz unten unter „Developer Settings“ den API-Schlüssel kopieren und hier einfügen.</li></ol>${field('API-Schlüssel', `<input name="key" type="password" autocomplete="off" placeholder="${k ? 'Gespeichert – zum Ändern neu einfügen' : ''}">`)}<p class="muted small">Der Schlüssel bleibt auf diesem Gerät und kommt nicht ins Backup.</p>`, `<button class="btn pri" data-save>Speichern</button>${k ? '<button class="btn bad" data-del>Schlüssel löschen</button>' : ''}`, () => {
-    on('[data-save]', async () => { need1(val('key') || k, 'Bitte den Schlüssel einfügen'); if (val('key')) await setKv('secrets', { ...secrets(), icu: val('key') }); close(); render(); });
+  sheet('Intervals.icu / Garmin', `<ol><li>Auf <b>intervals.icu</b> anmelden und in den Einstellungen Garmin verbinden.</li><li>Dort „Upload planned workouts“ einschalten, damit geplante Einheiten auf die Uhr kommen.</li><li>Ganz unten unter „Developer Settings“ den API-Schlüssel kopieren und hier einfügen.</li></ol>${field('API-Schlüssel', `<input name="key" type="password" autocomplete="off" placeholder="${k ? 'Gespeichert – zum Ändern neu einfügen' : ''}">`)}<p class="muted small">Der Schlüssel bleibt auf diesem Gerät und kommt nicht ins Backup.</p>${field('Alte Aktivitäten holen', icuRange())}`, `<button class="btn pri" data-save>Speichern und holen</button>${k ? '<button class="btn bad" data-del>Schlüssel löschen</button>' : ''}`, () => {
+    on('[data-save]', async (_, b) => { need1(val('key') || k, 'Bitte den Schlüssel einfügen'); if (val('key')) await setKv('secrets', { ...secrets(), icu: val('key') }); await icuFetch(b); });
     on('[data-del]', async () => { const { icu, ...r } = secrets(); await setKv('secrets', r); close(); render(); });
   });
 }
@@ -657,8 +678,8 @@ main.addEventListener('change', async (e) => {
 });
 function route() { const v = location.hash.slice(1); st.view = VIEWS[v] ? v : 'heute'; if (dlg.open) close(); render(); scrollTo(0, 0); }
 addEventListener('hashchange', route);
-let lastDay = today(); document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== lastDay) { if (st.date === lastDay) st.date = today(); lastDay = today(); if (!dlg.open) render(); } });
+let lastDay = today(); document.addEventListener('visibilitychange', () => { if (!document.hidden) icuAuto(); if (!document.hidden && today() !== lastDay) { if (st.date === lastDay) st.date = today(); lastDay = today(); if (!dlg.open) render(); } });
 wireCharts(main, $('#tip'));
 onOtherTab(async () => { await loadAll().catch(() => {}); useCache = null; if (!dlg.open) render(); });
-try { await loadAll(); route(); } catch (e) { console.error(e); main.innerHTML = '<div class="note bad"><b>Die Daten lassen sich nicht öffnen.</b> Im privaten Modus des Browsers kann die App nichts speichern. Sonst die App schließen und neu öffnen.</div>'; }
+try { await loadAll(); route(); icuAuto(); } catch (e) { console.error(e); main.innerHTML = '<div class="note bad"><b>Die Daten lassen sich nicht öffnen.</b> Im privaten Modus des Browsers kann die App nichts speichern. Sonst die App schließen und neu öffnen.</div>'; }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch((e) => console.warn(e));

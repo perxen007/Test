@@ -57,8 +57,13 @@ const ICU_TYPE = { sail: 'Sail', run: 'Run', bike: 'Ride', row: 'Rowing', swim: 
 const icuSport = (t = '') => (/run/i.test(t) ? 'run' : /ride|cycl/i.test(t) ? 'bike' : /sail/i.test(t) ? 'sail' : /row/i.test(t) ? 'row' : /swim/i.test(t) ? 'swim' : /weight/i.test(t) ? 'gym' : /yoga|pilates/i.test(t) ? 'mob' : /interval/i.test(t) ? 'hiit' : /soccer|ball|tennis|hockey/i.test(t) ? 'ball' : 'other');
 export async function icuActivities(key, today, days = 28) {
   const l = await icu(key, `/activities?oldest=${addDays(today, -days)}&newest=${today}T23:59:59`);
-  return l.filter((a) => a.start_date_local && a.moving_time).map((a) => { const min = Math.round((a.elapsed_time && a.type === 'Sail' ? a.elapsed_time : a.moving_time) / 60);
-    return { date: a.start_date_local.slice(0, 10), time: a.start_date_local.slice(11, 16), sport: icuSport(a.type), title: a.name || a.type, min, rpe: a.icu_rpe || 5, ext: 'i:' + a.id, done: { min, kcal: a.calories || null, rpe: a.icu_rpe || undefined, hr: a.average_heartrate ? Math.round(a.average_heartrate) : null, src: 'Intervals.icu' } }; });
+  return icuList(l);
+}
+// → { list, hidden }: hidden zählt Einträge ohne Zeiten, die Intervals.icu nicht herausgibt (z. B. von Strava)
+export function icuList(l) {
+  const secs = (a) => (a.type === 'Sail' ? a.elapsed_time || a.moving_time : a.moving_time || a.elapsed_time) || 0, ok = l.filter((a) => a.start_date_local && secs(a) >= 30);
+  return { hidden: l.filter((a) => !secs(a) && (a._note || /strava/i.test(a.source || '') || !a.start_date_local)).length, list: ok.map((a) => { const min = Math.max(1, Math.round(secs(a) / 60));
+    return { date: a.start_date_local.slice(0, 10), time: a.start_date_local.slice(11, 16), sport: icuSport(a.type), title: a.name || a.type, min, rpe: a.icu_rpe || 5, ext: 'i:' + a.id, done: { min, kcal: a.calories || null, rpe: a.icu_rpe || undefined, hr: a.average_heartrate ? Math.round(a.average_heartrate) : null, src: 'Intervals.icu' } }; }) };
 }
 export async function icuWellness(key, today, days = 28) {
   const l = await icu(key, `/wellness?oldest=${addDays(today, -days)}&newest=${today}`);
