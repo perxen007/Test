@@ -213,3 +213,7 @@ test('Wetter: Zusammenfassung, Windrichtung über Nord, Hinweise', () => {
   const s = wxSum(d); assert.deepEqual([s.tmin, s.tmax, s.code, s.wmin, s.wmax, s.gust, s.dir], [5, 9, 95, 10, 18, 31, 'N']); assert.deepEqual(hints(s, 'sail'), ['Gewitter möglich', 'starke Böen bis 31 kn', 'kalt, warm anziehen']); assert.deepEqual(hints(wxSum(d, 10, 11.5), 'run'), []); assert.equal(wxSum(d, 10, 11.5).wmax, 10);
   assert.equal(wxSum(undefined), null); assert.deepEqual(hints(null, 'sail'), []); assert.deepEqual([0, 2, 3, 48, 63, 82, 99].map((c) => sky(c)[2]), ['klar', 'leicht bewölkt', 'bedeckt', 'Nebel', 'Regen', 'Regenschauer', 'Gewitter']); assert.deepEqual([0, 200, 340].map(compass), ['N', 'S', 'N']); assert.deepEqual(wxParse({}), {});
 });
+test('Nährwerte: Anteile, Ziele, zu wenige Daten', () => {
+  const n = { cRange: [200, 300], pRange: [80, 100], fRange: [60, 90], range: [2000, 2500] }, day = (g, x) => ({ n, e: C.total([{ g: 100, n: { kcal: 500, c: 50, p: 25, f: 20, ca: g } }, ...(x ? [{ g: 100, n: { kcal: 900, c: 0, p: 0, f: 100 } }] : [])]) }), r = C.nutrients([day(300), day(500)], { ca: 800 });
+  assert.equal(r.e.c, 50); assert.ok(Math.abs(r.share.c + r.share.f + r.share.p - 1) < 1e-9 && Math.abs(r.share.c - 200 / 480) < 1e-9); assert.deepEqual([r.goal.c, r.one('ca').v, r.one('ca').q], [[200, 300], 400, 0.5]); assert.equal(r.one('fe').q, null); assert.equal(C.nutrients([day(300, true)], { ca: 800 }).one('ca').q, null); assert.equal(C.nutrients([], {}).share, null);
+});

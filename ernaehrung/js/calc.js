@@ -242,3 +242,11 @@ export function waterDays(workouts, events, { from, to }, today) {
   const months = {}; for (const d of done) months[d.slice(0, 7)] = (months[d.slice(0, 7)] || 0) + 1;
   return { done: done.size, plan: plan.size, months };
 }
+
+// ---- Nährwerte im Überblick ---- days: [{ e: total(), n: dayNeed() }] → Durchschnitt je Tag. micro.q = Anteil vom Richtwert, null bei zu wenigen Angaben
+export function nutrients(days, ref) {
+  const n = days.length, avg = (f) => days.reduce((s, x) => s + f(x), 0) / (n || 1), e = Object.fromEntries(MACROS.map((k) => [k, avg((x) => x.e[k] || 0)])), kc = e.c * 4 + e.p * 4 + e.f * 9;
+  const one = (k) => { const l = days.filter((x) => x.e[k] != null), cov = avg((x) => (x.e[k] == null ? 0 : x.e.cover[k] || 0)), v = l.length && cov >= 0.5 ? l.reduce((s, x) => s + x.e[k], 0) / l.length : null; return { k, v, cov, ref: ref[k] ?? null, q: v != null && ref[k] ? v / ref[k] : null }; };
+  const R = (k) => [0, 1].map((i) => avg((x) => x.n[k][i])), share = kc ? [e.c * 4, e.f * 9, e.p * 4].map((x) => x / kc) : null;
+  return { e, share: share && { c: share[0], f: share[1], p: share[2] }, goal: { c: R('cRange'), p: R('pRange'), f: R('fRange'), kcal: R('range') }, one };
+}

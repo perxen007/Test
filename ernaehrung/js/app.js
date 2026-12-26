@@ -27,7 +27,7 @@ const slotOf = (t) => { const h = hOf(t) < 4 ? hOf(t) + 24 : hOf(t); return SLOT
 // Bereiche der Mahlzeitenliste. Ohne eigene Zuordnung (ältere Einträge) entscheidet die Uhrzeit; alles zwischen den Hauptmahlzeiten ist ein Snack.
 const KINDS = ['Frühstück', 'Mittagessen', 'Abendessen', 'Snacks'];
 const kindAt = (t) => [0, 3, 1, 3, 2, 3][slotOf(t)] ?? 3, kindOf = (m) => (KINDS[m.kind] ? m.kind : kindAt(m.time));
-const st = { view: 'heute', date: today(), week: C.monday(today()), cal: 'week', range: 7, fit: 91 };
+const st = { view: 'heute', date: today(), week: C.monday(today()), cal: 'week', range: 7, fit: 91, nut: 1 };
 
 let tt; const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 3200); };
 const fail = (e) => { console.warn(e); toast(e?.name === 'QuotaExceededError' ? 'Der Speicher des Geräts ist voll' : e?.message || 'Das hat nicht geklappt'); };
@@ -151,6 +151,34 @@ function microTable(days, ref, keys) {
     const q = avg / ref[k]; return `<tr><td>${name}</td><td>${de(avg, dec)} ${u}</td><td>${Math.round(q * 100)} % ${q >= 0.9 ? '✓' : q >= 0.6 ? '– etwas wenig' : '– niedrig'}</td></tr>`;
   });
   return `<table><thead><tr><th>Nährstoff</th><th>Ø am Tag</th><th>vom Richtwert</th></tr></thead><tbody>${rows.join('')}</tbody></table><p class="muted small">Grober Trend, keine Diagnose. ${keys.includes('vd') ? 'Vitamin D entsteht vor allem durch Sonne auf der Haut; aus dem Essen allein ist der Wert fast immer niedrig. ' : ''}Ob ein Mangel vorliegt, zeigt nur ein Bluttest. Bitte keine Präparate ohne Rücksprache.</p>`;
+}
+
+// ================= Nährwerte als Kreise =================
+const VITA = ['va', 'b1', 'b2', 'b6', 'b12', 'fol', 'vc', 'vd', 've'], MINER = ['ca', 'fe', 'mg', 'zn', 'k', 'iod', 'se'];
+const donut = (parts, mid) => { const U = 2 * Math.PI * 38; let a = 0; return `<svg viewBox="0 0 100 100" class="pie" aria-hidden="true">${parts.filter(([, q]) => q > 0.005).map(([, q, c], _, l) => { const o = `<circle cx="50" cy="50" r="38" stroke="var(${c})" stroke-width="15" stroke-dasharray="${Math.max(0.5, q * U - (l.length > 1 ? 1.6 : 0)).toFixed(2)} ${U.toFixed(2)}" transform="rotate(${(a * 360 - 90).toFixed(2)} 50 50)"/>`; a += q; return o; }).join('')}${mid}</svg>`; };
+// Ring: voll = Ziel erreicht. col fehlt → Richtwert mit Urteil, sonst nur Fortschritt
+function ring(name, q, text, { col, judge } = {}) {
+  if (q != null) q = Math.round(q * 100) / 100; // Urteil passt immer zur angezeigten Zahl
+  const U = 2 * Math.PI * 40, low = judge && q != null && q < 0.6, c = col || (low ? '--s2' : '--s1'), len = Math.min(1, q || 0) * U;
+  return `<div class="ri"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="40" stroke="var(--soft)" stroke-width="11"/>${len > 0.5 ? `<circle cx="50" cy="50" r="40" stroke="var(${c})" stroke-width="11"${q < 1 ? ' stroke-linecap="round"' : ''} stroke-dasharray="${len.toFixed(1)} ${U.toFixed(1)}" transform="rotate(-90 50 50)"/>` : ''}<text x="50" y="57" text-anchor="middle">${q == null ? '?' : `${Math.round(q * 100)} %`}</text></svg><b>${name}</b><span class="muted small">${text}</span>${judge && q != null ? `<span class="small">${q >= 0.9 ? '✓ gut' : low ? '▼ niedrig' : 'etwas wenig'}</span>` : ''}</div>`;
+}
+function vNutri() {
+  const N = st.nut, d = st.date, day = N === 1, l = (day ? [d] : range(N)).map(dayInfo), used = l.filter((x) => (day ? x.has : x.complete && x.has)), full = !day || l[0].complete, seg = `<div class="seg">${[[1, 'Tag'], [7, '7 Tage'], [28, '28 Tage']].map(([k, t]) => `<button data-a="nut" data-n="${k}" aria-pressed="${k === N}">${t}</button>`).join('')}</div>`;
+  const head = `<div class="head"><div><h1>Nährwerte</h1><p class="muted">${day ? `${d === today() ? 'Heute, ' : ''}${dLong(d)}` : `Schnitt pro Tag, aus ${used.length} ${used.length === 1 ? 'vollständigen Tag' : 'vollständigen Tagen'}`}</p></div><div class="row">${seg}${day ? `<span class="row nowrap"><button class="btn sq" data-a="day" data-n="-1" aria-label="Tag zurück">‹</button>${d !== today() ? '<button class="btn" data-a="day" data-n="0">Heute</button>' : ''}<button class="btn sq" data-a="day" data-n="1" aria-label="Tag vor">›</button></span>` : ''}</div></div>`;
+  if (!used.length) return `${head}<section class="card">${day ? '<p>An diesem Tag ist noch nichts eingetragen.</p><button class="btn pri" data-a="add" style="margin-top:12px">＋ Essen</button>' : '<p>In diesem Zeitraum gibt es noch keinen vollständigen Tag. Hake unter „Heute“ bei den Mahlzeiten „Alles eingetragen“ an, wenn ein Tag komplett ist.</p>'}</section>`;
+  const p = person(day ? d : today()), x = C.nutrients(used, C.microRef(p, used.reduce((s, y) => s + y.n.kcal, 0) / used.length)), g = (v) => de(Math.round(v)), goal = (k) => `${g(x.e[k])} von ${de(r5(x.goal[k][0]))}–${de(r5(x.goal[k][1]))} g`;
+  const parts = x.share ? [['Kohlenhydrate', x.share.c, '--s1'], ['Fett', x.share.f, '--s2'], ['Protein', x.share.p, '--s3']] : [], one = (k) => { const m = x.one(k), [name, u, dec] = C.NUTR[k]; return ring(name, m.q, m.v == null ? 'zu wenige Daten' : `${de(m.v, dec)} von ${de(m.ref, dec)} ${u}`, { judge: full }); };
+  const more = ['sug', 'sat', 'na'].map((k) => [C.NUTR[k], x.one(k)]).map(([[name, u, dec], m]) => `<tr><td>${name}</td><td class="right">${m.v == null ? '<span class="muted">zu wenige Daten</span>' : `${de(m.v, dec)} ${u}`}</td></tr>`).join('');
+  const fib = x.one('fib'), kcalMid = hideK() ? `<text x="50" y="54" class="sm" text-anchor="middle">Anteile</text>` : `<text x="50" y="50" class="kc" text-anchor="middle">${de(r10(x.e.kcal))}</text><text x="50" y="62" class="sm" text-anchor="middle">kcal</text>`;
+  return `${head}${full ? '' : '<p class="note">Der Tag ist noch nicht als vollständig abgehakt. Die Kreise füllen sich mit jeder Mahlzeit, ein Urteil gibt es erst danach.</p>'}
+  <div class="cols"><div>
+    <section class="card"><h2>Woher die Energie kommt</h2>${parts.length ? `<div class="en">${donut(parts, kcalMid)}<div class="lg">${parts.map(([n, q, c]) => `<p><i style="background:var(${c})"></i><b>${n}</b> ${Math.round(q * 100)} %</p>`).join('')}${hideK() ? '' : `<p class="muted small">Bedarf etwa ${de(r10(x.goal.kcal[0]))}–${de(r10(x.goal.kcal[1]))} kcal</p>`}</div></div>` : '<p class="muted">Noch keine Energie eingetragen.</p>'}</section>
+    <section class="card"><h2>Ziele${day ? ' für den Tag' : ' im Schnitt'}</h2><div class="rg four">${ring('Kohlenhydrate', x.e.c / x.goal.c[0], goal('c'), { col: '--s1' })}${ring('Protein', x.e.p / x.goal.p[0], goal('p'), { col: '--s3' })}${ring('Fett', x.e.f / x.goal.f[0], goal('f'), { col: '--s2' })}${ring('Ballaststoffe', fib.q, fib.v == null ? 'zu wenige Daten' : `${g(fib.v)} von ${g(fib.ref)} g`, { col: '--z3' })}</div><p class="muted small" style="margin-top:10px">100 % heißt: Der untere Wert vom Zielbereich ist erreicht.</p></section>
+    <section class="card"><h2>Weitere Werte</h2><table><tbody>${more}</tbody></table></section>
+  </div><div>
+    ${[...VITA, ...MINER].some((k) => x.one(k).v == null) ? `<p class="note"><b>„?“ heißt:</b> Bei deinen Lebensmitteln fehlen dazu Angaben.${kv('bls') ? '' : ' Mit der kostenlosen Lebensmitteltabelle wird es bei neuen Einträgen genauer. <button class="link" data-a="bls">Tabelle laden</button>'}</p>` : ''}<section class="card"><h2>Vitamine</h2><div class="rg">${VITA.map(one).join('')}</div><p class="muted small" style="margin-top:10px">Vitamin D entsteht vor allem durch Sonne auf der Haut. Aus dem Essen allein ist der Wert fast immer niedrig.</p></section>
+    <section class="card"><h2>Mineralstoffe</h2><div class="rg">${MINER.map(one).join('')}</div><p class="muted small" style="margin-top:10px">${day ? 'Ein einzelner Tag sagt wenig, schau eher auf 7 oder 28 Tage. ' : ''}Grober Trend, keine Diagnose. Ob ein Mangel vorliegt, zeigt nur ein Bluttest. Bitte keine Präparate ohne Rücksprache mit Arzt oder Ärztin.</p></section>
+  </div></div>`;
 }
 
 // ================= Mahlzeit eintragen =================
@@ -778,7 +806,7 @@ function csv() {
 }
 
 // ================= Ablauf =================
-const VIEWS = { heute: vToday, training: vTraining, verlauf: vHistory, mehr: vMore };
+const VIEWS = { heute: vToday, naehrwerte: vNutri, training: vTraining, verlauf: vHistory, mehr: vMore };
 function render() {
   const th = sets().theme; if (th) document.documentElement.dataset.theme = th; else delete document.documentElement.dataset.theme;
   document.querySelectorAll('.nav a:not(.brand)').forEach((a) => (a.hash === '#' + st.view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
@@ -794,7 +822,7 @@ const ACT = {
   soften: async (b) => { await putMany('workouts', onDay('workouts', today()).filter((w) => !w.done && !w.was && w.min > 0).map((w) => C.soften(w, b.dataset.l))); render(); toast(b.dataset.l === 'rest' ? 'Training gestrichen. Gute Erholung!' : 'Training gekürzt und lockerer'); },
   unsoften: async () => { await putMany('workouts', onDay('workouts', today()).filter((w) => w.was).map(C.unsoften)); render(); }, water: waterSheet,
   drink: async (b) => { const x = body(st.date); await put('body', { ...x, drink: Math.max(0, (x.drink || 0) + +b.dataset.n) }); render(); },
-  cal: (b) => { st.cal = b.dataset.v; render(); }, fitrng: (b) => { st.fit = +b.dataset.n; render(); }, rng: (b) => { st.range = +b.dataset.n; render(); }, pick: (b) => { st.week = C.monday(b.dataset.d); st.cal = 'week'; render(); scrollTo(0, 0); },
+  cal: (b) => { st.cal = b.dataset.v; render(); }, nut: (b) => { st.nut = +b.dataset.n; render(); }, fitrng: (b) => { st.fit = +b.dataset.n; render(); }, rng: (b) => { st.range = +b.dataset.n; render(); }, pick: (b) => { st.week = C.monday(b.dataset.d); st.cal = 'week'; render(); scrollTo(0, 0); },
   wknav: (b) => { const n = +b.dataset.n; if (!n) st.week = C.monday(today()); else if (st.cal === 'week') st.week = C.addDays(st.week, 7 * n); else { const m = C.fromIso(C.addDays(st.week, 3)); st.week = C.monday(C.iso(new Date(m.getFullYear(), m.getMonth() + n, 4, 12))); } render(); },
   copyweek: async () => { const l = all('workouts').filter((w) => w.date >= st.week && w.date <= C.addDays(st.week, 6) && (w.min || 0) > 0); need1(l.length, 'In dieser Woche ist nichts geplant'); const nx = C.addDays(st.week, 7); if (all('workouts').some((w) => w.date >= nx && w.date <= C.addDays(nx, 6)) && !confirm('In der nächsten Woche steht schon Training. Trotzdem dazu kopieren?')) return; await putMany('workouts', l.map(({ done, ext, auto, ...w }) => ({ ...w, id: uid(), date: C.addDays(w.date, 7) }))); st.week = nx; render(); toast(`${l.length} Einheiten kopiert`); },
   backup: () => save(`kombuese-backup-${today()}.json`, backup(), 'application/json'),
