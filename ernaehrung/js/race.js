@@ -36,7 +36,13 @@ const packRec = (list, r = {}) => (r.pack ? { ok: r.pack.filter((x) => x.ok).map
 export const packItems = (list, rec) => { const r = packRec(list, rec); return [...list.filter((t) => !r.off.includes(t)).map((t) => ({ t, own: false })), ...r.own.filter((t) => !list.includes(t)).map((t) => ({ t, own: true }))].map((x) => ({ ...x, ok: r.ok.includes(x.t) })); };
 export const packOff = (list, rec) => packRec(list, rec).off.filter((t) => list.includes(t));
 // op: tick, add, del, back (wieder dazunehmen). here = nur für diesen Termin. Gibt die neue Liste und die neuen Einträge zurück.
-export function packChange(list, race, id, op, t, here = false) {
+// Jede Änderung an Haken und Einträgen bekommt ihre Zeit (at), damit der Abgleich zwei Geräte Punkt für Punkt zusammenführt (merge.js)
+export function packChange(list, race, id, op, t, here = false, now = Date.now()) {
+  const r = change(list, race, id, op, t, here);
+  for (const [k, x] of Object.entries(r.race)) if (x !== race[k]) { const old = packRec(list, race[k]), at = { ...x.at }; for (const f of ['ok', 'own', 'off']) for (const y of new Set([...old[f], ...x[f]])) if (old[f].includes(y) !== x[f].includes(y)) at[`${f}|${y}`] = Math.max(now, (at[`${f}|${y}`] || 0) + 1); r.race[k] = { ...x, at }; }
+  return r;
+}
+function change(list, race, id, op, t, here) {
   const all = { ...race }, no = (l) => l.filter((x) => x !== t), set = (k, f) => { const { pack, ...rest } = all[k] || {}; all[k] = { ...rest, ...f(packRec(list, all[k])) }; }; let next = list;
   if (op === 'tick') set(id, (r) => ({ ...r, ok: r.ok.includes(t) ? no(r.ok) : [...r.ok, t] }));
   else if (op === 'back') set(id, (r) => ({ ...r, off: no(r.off) }));

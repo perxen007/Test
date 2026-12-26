@@ -213,8 +213,9 @@ test('Jahresplan laden: Auswahl, Hauptwettkampf, Plan daraus, neue Version erset
   assert.equal(await page.locator('[data-y]:checked').count(), 3); assert.match(await page.locator('[name=ymain] option:checked').textContent(), /EM See/); await page.click('[data-save]'); await gone(); let e = await E(); assert.equal(e.length, 5); assert.deepEqual(e.filter((x) => x.prio === 'A').map((x) => x.name), ['EM See TBC']);
   await page.click('[data-a=planedit]'); await page.click('[data-save]'); await page.waitForSelector('.season'); assert.equal((await W()).filter((w) => w.date === day(19)).length, 0); assert.equal((await W()).filter((w) => w.date === day(20)).length, 2);
   await page.click(`[data-a=ev][data-id="jp:race:${day(60)}"]`); await page.fill('[name=name]', 'Mein Pokal'); await page.click('[data-save]'); await gone();
+  await page.evaluate(async (id) => { const s = await import('./js/store.js'); await s.setKv('race', { [id]: { start: '10:30', ok: ['Schwimmweste'] } }); }, `jp:race:${day(120)}`);
   await page.click('[data-a=year]'); await load([[day(27), 5, 1, 1, 'Lager neu'], [day(60), 2, 1, 2, 'Pokal'], [day(127), 5, 1, 2, 'EM See']]); await page.waitForSelector('[data-y]'); assert.match(await tx(page, 'dialog'), /schon eingetragen/); await page.click('[data-save]'); await gone(); assert.match(await tx(page, '#toast'), /übernommen · Plan angepasst/);
-  e = await E(); assert.deepEqual(e.map((x) => x.name).sort(), ['EM See', 'Lager neu', 'Mein Pokal']); assert.equal((await W()).filter((w) => w.date === day(127)).length, 1); assert.equal(calls.length, 0, 'Datei bleibt auf dem Gerät'); assert.deepEqual(errs, []); await ctx.close();
+  e = await E(); assert.deepEqual(e.map((x) => x.name).sort(), ['EM See', 'Lager neu', 'Mein Pokal']); const race = await page.evaluate(async () => (await import('./js/store.js')).kv('race')); assert.deepEqual(Object.keys(race), [e.find((x) => x.name === 'EM See').id]); assert.equal(Object.values(race)[0].start, '10:30'); assert.equal((await W()).filter((w) => w.date === day(127)).length, 1); assert.equal(calls.length, 0, 'Datei bleibt auf dem Gerät'); assert.deepEqual(errs, []); await ctx.close();
 });
 
 test('Morgen-Check: antippen, Training leichter und zurück, krank', { skip, timeout: 60000 }, async () => {
@@ -505,4 +506,19 @@ test('Krafttraining: Uhr zuerst oder über das andere Gerät, zählt nur einmal;
   await db(page, `(s, x) => s.put('workouts', { id: 'kurz', date: x.t, time: '18:00', sport: 'run', title: 'Lauf', min: 35, rpe: 4, was: { min: 60, rpe: 6, title: 'Lauf', auto: true } })`, { t }); await page.click('[data-a=copyweek]');
   await page.waitForFunction(async () => { const s = await import('./js/store.js'); return s.all('workouts').some((w) => w.title === 'Lauf' && w.id !== 'kurz'); }); const c = await db(page, `(s) => s.all('workouts').find((w) => w.title === 'Lauf' && w.id !== 'kurz')`); assert.equal(c.min, 60); assert.equal(c.was, undefined); assert.equal(c.auto, undefined);
   assert.deepEqual(errs, []); await ctx.close();
+});
+
+test('Nährwerte antippen: Lebensmittel absteigend, mehr oder weniger wovon, Allergien', { skip, timeout: 90000 }, async () => {
+  const t = iso(Date.now()), y = iso(Date.now() - 864e5);
+  for (const [name, o] of VIEWS2) {
+    const { page, errs, ctx } = await open(o); await db(page, `async (s, x) => { await s.setKv('food', { diet: 'alles', allergy: ['nuss'], dislike: 'Fisch' }); const m = (id, date, items) => s.put('meals', { id, date, kind: 'lunch', time: '12:00', items });
+      await m('m1', x.t, [{ name: 'Nudeln <b>', g: 200, n: { kcal: 150, p: 5, c: 30, f: 1, fib: 2, ca: 8, fe: 0.6 } }, { name: 'Pizza', g: 700, n: { kcal: 280, p: 10, c: 28, f: 14, fib: 2, ca: 150, fe: 1 } }, { name: 'Butterkekse', g: 150, n: { kcal: 480, p: 6, c: 65, f: 40 } }]);
+      await m('m2', x.y, [{ name: 'Pizza', g: 300, n: { kcal: 280, p: 10, c: 28, f: 14, fib: 2, ca: 150, fe: 1 } }]); for (const d of [x.t, x.y]) await s.put('body', { id: d, date: d, complete: true }); }`, { t, y });
+    await page.reload(); await nav(page, 'naehrwerte'); await page.waitForSelector('.pie'); assert.equal(await page.locator('.nbox').count(), 0); const box = () => tx(page, '.nbox');
+    await page.click('.ri[data-k=ca]'); assert.match(await box(), /Kalzium.*Bis zum Ziel haben etwa \d+ mg gefehlt.*(Geschafft hättest du es zum Beispiel|Näher dran wärst du) mit .* mehr.*Das war drin.*Pizza.*Nudeln <b>.*Ohne Angabe: Butterkekse/); assert.equal(await page.getAttribute('.ri[data-k=ca]', 'aria-expanded'), 'true'); if (SHOTS) await page.screenshot({ path: `${SHOTS}/nk-ca-${name}.png`, fullPage: true });
+    await page.click('.ri[data-k=f]'); assert.equal(await page.locator('.nbox').count(), 1); assert.match(await box(), /Fett.*über dem Bereich.*Weniger ginge.*g weniger Pizza.*tausche/i); assert.ok(!/Mandeln|Walnüsse|Lachs/.test(await box())); if (SHOTS) await page.screenshot({ path: `${SHOTS}/nk-f-${name}.png`, fullPage: true });
+    const pct = await page.$$eval('.nbox table:first-of-type td:last-child', (l) => l.map((x) => parseInt(x.textContent))); assert.deepEqual(pct, [...pct].sort((a, b) => b - a)); assert.ok(await wide(page)); await page.click('.nbox [data-a=nutk]'); assert.equal(await page.locator('.nbox').count(), 0);
+    await page.click('.pieb'); assert.match(await box(), /Energie.*kcal/); await page.click('.ri[data-k=vd]'); assert.match(await box(), /fehlen Angaben/); await page.click('.ri[data-k=ca]'); await page.click('[data-a=nut][data-n="7"]'); assert.match(await box(), /pro Tag.*an 2 Tagen/);
+    await db(page, `(s) => s.setKv('settings', { ...s.kv('settings', {}), hideKcal: true })`); await page.click('.pieb'); assert.ok(!/kcal/.test(await tx(page, 'main'))); assert.match(await box(), /Energie/); assert.ok(await wide(page)); assert.deepEqual(errs, []); await ctx.close();
+  }
 });

@@ -38,5 +38,12 @@ export function parse(rows) {
   const code = (l) => l.replace(/schulferien|ferien|[^\p{L}\d ]/giu, '').trim();
   return { groups: groups.map((l) => ({ label: l, code: code(l) })), events: out.map((e) => { const all = e.text.join(' · '); return { kind: e.kind, label: e.label, date: e.from, days: daysBetween(e.from, e.to) + 1, name: e.text[0]?.slice(0, 80) || e.label, note: e.text.slice(1).join(' · ').slice(0, 300), unsure: /\bTBC\b|unklar|vakant|oder\b/i.test(all), only: groups.map(code).filter((g) => g && new RegExp(`\\bnur (\\d+ ?x )?${g}\\b`, 'i').test(all)) }; }) };
 }
+// Verschobene Termine erkennen: gleiche Art, gleicher Name, anderes Datum (höchstens ein halbes Jahr) → [[alte Kennung, neue Kennung]]
+export function moved(gone, fresh) {
+  const key = (e) => `${e.type}|${e.name.toLowerCase().replace(/\b(tbc|unklar|unsicher)\b/g, ' ').replace(/[^\p{L}\d]+/gu, ' ').trim()}`, used = new Set(), out = [];
+  const pairs = gone.flatMap((g) => fresh.filter((f) => key(f) === key(g)).map((f) => [g, f, Math.abs(daysBetween(g.date, f.date))])).filter(([, , n]) => n <= 183).sort((a, b) => a[2] - b[2]);
+  for (const [g, f] of pairs) if (!used.has(g.id) && !used.has(f.id)) { used.add(g.id); used.add(f.id); out.push([g.id, f.id]); }
+  return out;
+}
 // Hauptwettkampf vorschlagen: der erste kommende mit Meisterschafts-Kürzel, sonst der letzte
 export const guessMain = (races) => races.find((e) => /\b(EM|WM)\b/.test(e.name)) || races.find((e) => /\b(J?EM|J?WM|IDM|IDJM|DM)\b|meisterschaft/i.test(e.name)) || races.at(-1);
