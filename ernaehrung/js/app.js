@@ -2,9 +2,12 @@
 import * as C from './calc.js';
 import { BASE, search, matchAi, importTable, importXlsx } from './foods.js';
 import { S, all, kv, setKv, put, putMany, del, loadAll, onOtherTab, backup, restore, uid } from './store.js';
-import { MODELS, OR_MODELS, isOr, shrink, recognize } from './ai.js';
+import { MODELS, OR_MODELS, isOr, shrink, recognize, ideas } from './ai.js';
 import { checkEan, lookup, searchOff, scanCamera } from './barcode.js';
 import * as L from './link.js';
+import * as P from './plan.js';
+import { readYearPlan, guessMain } from './yearplan.js';
+import { ALLERGENS, DIETS, mealTarget, suggest, scaled, webQuery, WEB } from './recipes.js';
 import { chart, resetCharts, wireCharts } from './charts.js';
 
 const $ = (s, r = document) => r.querySelector(s), main = $('#main'), dlg = $('#sheet');
@@ -103,7 +106,7 @@ function eaNote() {
 function vToday() {
   const d = st.date, p = person(d), n = need(d), e = eaten(d), ws = onDay('workouts', d), ms = onDay('meals', d), b = body(d);
   const portions = SLOTS.filter((_, i) => ms.filter((m) => slotOf(m.time) === i).reduce((s, m) => s + C.total(m.items).p, 0) >= 15).length;
-  const next = all('events').filter((x) => x.date >= d).sort((a, z) => a.date.localeCompare(z.date))[0], days = next && C.daysBetween(d, next.date);
+  const next = all('events').filter((x) => x.date >= d && P.typeOf(x) === 'race').sort((a, z) => a.date.localeCompare(z.date))[0], days = next && C.daysBetween(d, next.date);
   const base = C.baseDrink(p.age);
   const pct = Math.round(e.kcal / n.kcal * 100), lo = r10(n.range[0]), hi = r10(n.range[1]);
   const wk = range(7, d).map(dayInfo).filter((x) => x.has), ref = C.microRef(p, n.kcal);
@@ -115,7 +118,7 @@ function vToday() {
       ${meter('c', e.c, n.cRange)}${meter('p', e.p, n.pRange)}${meter('f', e.f, n.fRange)}
       <p class="muted small" style="margin-top:12px">Protein verteilt: ${portions} von ${n.portions} Portionen à ca. ${de(n.meal)} g · Kohlenhydrat-Ziel ${de(n.cPerKg, 1)} g je kg, Richtwert für heute ${n.corridor.range.join('–')} g je kg</p>
       ${hideK() ? '' : `<details><summary class="small">So kommt der Bedarf zustande</summary><table><tr><td>Grundumsatz${p.rmr ? ' (gemessen)' : ''}</td><td class="right">${de(r10(n.bmr))} kcal</td></tr><tr><td>Alltag</td><td class="right">+ ${de(r10(n.everyday - n.bmr))} kcal</td></tr>${n.growth ? `<tr><td>Wachstum</td><td class="right">+ ${n.growth} kcal</td></tr>` : ''}<tr><td>Training${ws.some((w) => !w.done) ? ' (auch geplantes)' : ''}</td><td class="right">+ ${de(r10(n.train))} kcal</td></tr></table><p class="muted small">Schätzung nach Schofield, im Einzelfall leicht 10–15 % daneben. Hunger, Wachstum und Leistung zählen mehr als die Zahl.</p></details>`}</section>
-    <section class="card"><h2>Mahlzeiten</h2>${KINDS.map((name, i) => { const l = ms.filter((m) => kindOf(m) === i); return `<div class="meal" data-kind="${i}"><div><h3>${name}</h3><button class="btn sq" data-a="add" data-slot="${i}" aria-label="${name} hinzufügen">＋</button></div>${l.map((m) => { const t = C.total(m.items), what = m.title || m.items.map((x) => x.name).join(', '); return `<div class="drag"><button class="grip" data-a="move" data-id="${esc(m.id)}" aria-label="${esc(what)} verschieben"><svg viewBox="0 0 12 20" width="12" height="20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.7"/><circle cx="9" cy="4" r="1.7"/><circle cx="3" cy="10" r="1.7"/><circle cx="9" cy="10" r="1.7"/><circle cx="3" cy="16" r="1.7"/><circle cx="9" cy="16" r="1.7"/></svg></button><button class="entry" data-a="meal" data-id="${esc(m.id)}">${m.img ? `<img src="${esc(m.img)}" alt="">` : ''}<span>${esc(what)}<br><span class="muted small">${m.time} · ${de(t.c)} g KH · ${de(t.p)} g Protein</span></span><span>${hideK() ? '' : de(r5(t.kcal)) + ' kcal'}</span></button></div>`; }).join('')}</div>`; }).join('')}
+    <section class="card"><div class="row"><h2 class="grow">Mahlzeiten</h2><button class="btn sm" data-a="ideas">Was kann ich essen?</button></div>${KINDS.map((name, i) => { const l = ms.filter((m) => kindOf(m) === i); return `<div class="meal" data-kind="${i}"><div><h3>${name}</h3><button class="btn sq" data-a="add" data-slot="${i}" aria-label="${name} hinzufügen">＋</button></div>${l.map((m) => { const t = C.total(m.items), what = m.title || m.items.map((x) => x.name).join(', '); return `<div class="drag"><button class="grip" data-a="move" data-id="${esc(m.id)}" aria-label="${esc(what)} verschieben"><svg viewBox="0 0 12 20" width="12" height="20" fill="currentColor" aria-hidden="true"><circle cx="3" cy="4" r="1.7"/><circle cx="9" cy="4" r="1.7"/><circle cx="3" cy="10" r="1.7"/><circle cx="9" cy="10" r="1.7"/><circle cx="3" cy="16" r="1.7"/><circle cx="9" cy="16" r="1.7"/></svg></button><button class="entry" data-a="meal" data-id="${esc(m.id)}">${m.img ? `<img src="${esc(m.img)}" alt="">` : ''}<span>${esc(what)}<br><span class="muted small">${m.time} · ${de(t.c)} g KH · ${de(t.p)} g Protein</span></span><span>${hideK() ? '' : de(r5(t.kcal)) + ' kcal'}</span></button></div>`; }).join('')}</div>`; }).join('')}
       <label class="chk"><input type="checkbox" data-c="complete"${b.complete ? ' checked' : ''}> Alles eingetragen <span class="muted small">(nur solche Tage zählen für Auswertung und Warnungen)</span></label></section>
   </div><div>
     <section class="card"><div class="row"><h2 class="grow">Training</h2><button class="btn sm" data-a="newwk">＋ Einheit</button></div>${ws.length ? `<div class="list">${ws.map((w) => `<div><button class="wk" data-a="wk" data-id="${esc(w.id)}"><b>${C.SPORTS[w.sport][1]} ${esc(w.title)}</b><br><span class="muted small">${w.time ? w.time + ' · ' : ''}${wkMeta(w)}</span></button><details${w.done ? '' : ' open'}><summary class="small">Essen und Trinken dazu</summary>${fuelHtml(w, p, d)}</details></div>`).join('')}</div>` : '<p class="muted">Ruhetag. Trag Training ein, dann passt sich der Bedarf an.</p>'}</section>
@@ -150,7 +153,7 @@ function mealSheet() {
     <div id="way"></div>
     <input type="search" id="q" placeholder="Lebensmittel suchen, z. B. Nudeln" autocomplete="off" aria-label="Lebensmittel suchen"><div id="hits" class="hits"></div>
     <div id="items"></div>
-    ${rec ? `${field('Name des Rezepts', inp('title', draft.title))}<div class="g2">${field('Portionen', numI('portions', draft.portions))}${field('Fertiges Gewicht (g)', numI('cooked', draft.cooked), 'Leer = Summe der Zutaten')}</div>` : `${field('Gehört zu', sel('kind', kindOf(draft), KINDS.map((n, i) => [i, n])))}<div class="g2">${field('Uhrzeit', inp('time', draft.time, 'type="time" required'))}${field('Tag', inp('date', draft.date, 'type="date" required'))}</div>${field('Name (optional)', inp('title', draft.title, 'maxlength="80"'))}`}`,
+    ${rec ? `${field('Name des Rezepts', inp('title', draft.title))}<div class="g2">${field('Portionen', numI('portions', draft.portions))}${field('Fertiges Gewicht (g)', numI('cooked', draft.cooked), 'Leer = Summe der Zutaten')}</div>${field('Zubereitung', `<textarea name="steps" rows="4" placeholder="Ein Schritt je Zeile">${esc((draft.steps || []).join('\n'))}</textarea>`)}` : `${field('Gehört zu', sel('kind', kindOf(draft), KINDS.map((n, i) => [i, n])))}<div class="g2">${field('Uhrzeit', inp('time', draft.time, 'type="time" required'))}${field('Tag', inp('date', draft.date, 'type="date" required'))}</div>${field('Name (optional)', inp('title', draft.title, 'maxlength="80"'))}`}`,
   `<button class="btn pri" data-save>Speichern</button>${edit && !rec ? '<button class="btn" data-again>Heute nochmal</button>' : ''}${edit ? '<button class="btn bad" data-del>Löschen</button>' : ''}`,
   () => {
     drawItems(); drawHits();
@@ -169,7 +172,7 @@ function mealSheet() {
 async function saveDraft() {
   need1(draft.items.length, 'Noch kein Lebensmittel eingetragen'); need1(draft.items.every((i) => i.g > 0), 'Bei einem Lebensmittel fehlt die Menge');
   const { q, recipe, ...m } = draft; m.title = val('title');
-  if (recipe) { need1(m.title, 'Bitte einen Namen eingeben'); m.name = m.title; delete m.title; m.portions = Math.max(1, nval('portions') || 1); m.cooked = nval('cooked') || null; await put('recipes', m); }
+  if (recipe) { need1(m.title, 'Bitte einen Namen eingeben'); m.name = m.title; delete m.title; m.portions = Math.max(1, nval('portions') || 1); m.cooked = nval('cooked') || null; m.steps = val('steps').split('\n').map((x) => x.trim()).filter(Boolean); await put('recipes', m); }
   else { need1(val('date') && val('time'), 'Bitte Tag und Uhrzeit angeben'); m.date = val('date'); m.time = val('time'); m.kind = +val('kind'); await put('meals', m); st.date = m.date; }
   useCache = null; close(); render(); toast('Gespeichert');
 }
@@ -251,6 +254,65 @@ function wayCode() {
   scanCamera($('video', w), c.signal).then((x) => x && find(x)).catch(() => { if (c.signal.aborted) return; $('.cam', w)?.remove(); const s = $('#cam-s'); if (s) s.textContent = 'Kein Zugriff auf die Kamera. In den Einstellungen des Geräts erlauben oder die Nummer eintippen.'; });
 }
 
+// ================= Rezeptideen =================
+// Feste Sammlung ist kostenlos und offline. Die KI wird nur über den eigenen Knopf gefragt.
+const idea = { kind: null, max: 0, have: '' };
+const prefs = () => ({ diet: 'alles', allergy: [], dislike: '', ...kv('food', {}) });
+function trainNear(kind) { // liegt die Mahlzeit kurz vor oder nach einem Training?
+  const h = hOf(defTime(kind)), l = onDay('workouts', st.date).filter((w) => w.time && C.minutes(w) >= 40).map((w) => [w, hOf(w.time), hOf(w.time) + C.minutes(w) / 60]);
+  const a = l.find(([, , b]) => h >= b - 0.25 && h - b <= 2), v = l.find(([, s]) => s > h && s - h <= 3); return a ? ['after', a[0]] : v ? ['before', v[0]] : [null, null];
+}
+function ideaCtx() {
+  const n = need(st.date), e = eaten(st.date), done = [...new Set(onDay('meals', st.date).map(kindOf))], [when, w] = trainNear(idea.kind);
+  return { target: mealTarget(n, e, idea.kind, done), when, w, web: webQuery({ need: n, eaten: e, kind: idea.kind, when, have: idea.have, diet: prefs().diet }) };
+}
+function ideaSheet(kind) {
+  idea.kind = kind ?? idea.kind ?? kindAt(defTime()); const f = prefs();
+  sheet('Was kann ich essen?', `<div class="g2">${field('Für', sel('ikind', idea.kind, KINDS.map((n, i) => [i, n])))}${field('Zeit', sel('imax', idea.max, [[0, 'egal'], [10, 'bis 10 min'], [20, 'bis 20 min'], [30, 'bis 30 min']]))}</div>
+    ${field('Was hast du da? (optional)', inp('ihave', idea.have, 'maxlength="200" placeholder="z. B. Reis, Eier, Paprika"'))}
+    <details${kv('food') ? '' : ' open'}><summary>Allergien und Vorlieben${f.allergy.length ? `: ohne ${f.allergy.map((a) => ALLERGENS[a]).join(', ')}` : ''}</summary>${field('Ernährung', sel('idiet', f.diet, Object.entries(DIETS)))}<fieldset class="tags"><legend>Ich vertrage nicht</legend>${Object.entries(ALLERGENS).map(([k, t]) => `<label class="chk"><input type="checkbox" data-al="${k}"${f.allergy.includes(k) ? ' checked' : ''}> ${t}</label>`).join('')}</fieldset>${field('Mag ich nicht / weitere Allergien', inp('idis', f.dislike, 'maxlength="200" placeholder="z. B. Spinat, Pilze"'))}</details>
+    <div id="ideas"></div><div class="note"><b>Rezepte im Internet</b> <span class="muted small">kostenlos</span><p id="web-why"></p>${field('Suchwort', inp('webq', '', 'maxlength="80"'))}<div class="row" style="margin-top:8px">${Object.entries(WEB).map(([k, [t]]) => `<a class="btn" data-web="${k}" target="_blank" rel="noopener noreferrer">${t}</a>`).join('')}</div><p class="small">Die Website kennt deine Allergien nicht. Bitte die Zutaten selbst prüfen.</p></div><div class="note"><b>Neue Ideen mit KI</b><p>Drei neue Rezepte, passend zu deinen Angaben. Das kostet etwas über deinen eigenen Schlüssel, meist rund 1 Cent, beim Modell „Genau“ mehrere Cent.</p><button class="btn" data-ki style="margin-top:8px">${aiKey() ? 'KI fragen (kostet etwas)' : 'KI einrichten'}</button><div id="ki-s"></div></div>`, '', () => {
+    const upd = async () => {
+      idea.kind = +val('ikind'); idea.max = +val('imax'); idea.have = val('ihave');
+      const n = { diet: val('idiet'), allergy: [...dlg.querySelectorAll('[data-al]:checked')].map((x) => x.dataset.al), dislike: val('idis') }; if (JSON.stringify(n) !== JSON.stringify(prefs())) { ctl?.abort(); $('#ki-s').innerHTML = ''; await setKv('food', n); }
+      drawIdeas();
+    };
+    dlg.querySelector('[name=webq]').oninput = (e) => { e.target.dataset.own = 1; webLinks(); };
+    dlg.querySelectorAll('.sb select, .sb input:not([name=webq])').forEach((x) => { x.addEventListener(x.type === 'text' ? 'input' : 'change', () => upd().catch(fail)); });
+    drawIdeas(); if (!kv('food')) setKv('food', f).catch(fail); // Allergien nur beim ersten Mal aufgeklappt
+    on('[data-ki]', () => (aiKey() ? askIdeas() : aiSheet()));
+  }, () => ctl?.abort());
+}
+const ideaCard = (r, k, sum, note = '') => `<button class="wk" data-r="${k}"><b>${esc(r.name)}</b><br><span class="muted small">${r.min} min · ${hideK() ? '' : `ca. ${de(r10(sum.kcal))} kcal · `}${de(r5(sum.c))} g KH · ${de(r5(sum.p))} g Protein${note}</span></button>`;
+function drawIdeas() {
+  const el = $('#ideas'); if (!el) return; const c = ideaCtx(), l = suggest({ kind: idea.kind, target: c.target, when: c.when, maxMin: idea.max, have: idea.have, prefs: prefs() }).slice(0, 6);
+  el.innerHTML = `<h3 style="margin:14px 0 4px">Passt gerade gut <span class="muted small">kostenlos</span></h3><p class="muted small">Ziel für diese Mahlzeit: etwa ${de(r5(c.target.c))} g Kohlenhydrate und ${de(r5(c.target.p))} g Protein.${c.when ? ` ${c.when === 'before' ? 'Vor' : 'Nach'} „${esc(c.w.title)}“ um ${c.w.time}: ${c.when === 'before' ? 'leicht und fettarm' : 'Kohlenhydrate und Protein zum Erholen'}.` : ''}</p>${l.length ? `<div class="list">${l.map((x, i) => ideaCard(x.r, i, x.sum, x.hits ? ' · hast du teilweise da' : '')).join('')}</div>` : '<p class="note">Dafür ist kein festes Rezept dabei. Ändere die Zeit oder die Angaben.</p>'}`;
+  const q = dlg.querySelector('[name=webq]'); if (!q.dataset.own) q.value = c.web.q;
+  $('#web-why').textContent = c.web.less ? `Dir ${c.web.less === 'p' ? 'hilft jetzt vor allem Protein' : 'helfen jetzt vor allem Kohlenhydrate'}. Das Suchwort ist schon ausgefüllt, du kannst es ändern.` : 'Das Suchwort ist schon ausgefüllt, du kannst es ändern.'; webLinks();
+  el.querySelectorAll('[data-r]').forEach((b) => { b.onclick = () => { const x = l[+b.dataset.r]; ideaDetail({ ...x.r, items: scaled(x.r, x.scale) }); }; });
+}
+function webLinks() { const q = val('webq') || 'gesund'; dlg.querySelectorAll('[data-web]').forEach((a) => { a.href = WEB[a.dataset.web][1](q); }); }
+async function askIdeas() {
+  const s = $('#ki-s'), b = $('[data-ki]'), c = ctl = new AbortController(), t = setTimeout(() => c.abort('zeit'), 90000), x = ideaCtx(), f = prefs(); b.disabled = true; s.innerHTML = '<div class="busy">Denkt sich Rezepte aus …</div>';
+  const text = [`Mahlzeit: ${KINDS[idea.kind]}`, `Ziel: etwa ${r10(x.target.kcal)} kcal, ${r5(x.target.c)} g Kohlenhydrate, ${r5(x.target.p)} g Protein`, x.when && `Zeitpunkt: ${x.when === 'before' ? 'vor' : 'nach'} dem Training`, idea.max && `Höchstens ${idea.max} Minuten`, `Ernährung: ${DIETS[f.diet]}`, f.allergy.length && `Allergien, strikt meiden: ${f.allergy.map((a) => ALLERGENS[a]).join(', ')}`, f.dislike && `Nicht verwenden: ${f.dislike}`, idea.have && `Vorhanden, gern nutzen: ${idea.have}`].filter(Boolean).join('\n');
+  try {
+    const r = await ideas({ key: aiKey(), model: aiModel(), text, signal: c.signal }); await addCost(r.cost); if (c.signal.aborted) return;
+    const list = foodList(), l = r.list.map((q) => ({ ...q, ai: true, items: q.items.map((i) => { const m = matchAi(list, i.search, i.est); return { name: i.name, g: i.g, n: m ? { ...i.est, ...m.n } : i.est, fid: m?.id, src: m ? `Werte: ${m.name}` : 'Werte von der KI geschätzt' }; }) }));
+    s.innerHTML = `<div class="list" style="margin-top:8px">${l.map((q, i) => ideaCard(q, i, C.total(q.items))).join('')}</div>${f.allergy.length || f.dislike ? '<p class="small"><b>Allergie?</b> Die KI kann sich irren. Bitte jede Zutat selbst prüfen.</p>' : ''}`; b.textContent = 'Nochmal fragen (kostet wieder)';
+    s.querySelectorAll('[data-r]').forEach((e) => { e.onclick = () => ideaDetail(l[+e.dataset.r]); });
+  } catch (e) { if (e.cost) await addCost(e.cost).catch(() => {}); if (c.signal.aborted && c.signal.reason !== 'zeit') return; s.innerHTML = `<p class="note bad"><b>${esc(c.signal.aborted ? 'Das dauert zu lange – bitte nochmal versuchen.' : e.message)}</b></p>`; } finally { clearTimeout(t); b.disabled = false; }
+}
+function ideaDetail(r) {
+  const t = C.total(r.items), kind = idea.kind, al = r.ai ? [] : r.allergens;
+  sheet(r.name, `<p class="muted">${r.min} min · 1 Portion · ${sumText(t)}</p><h3 style="margin:14px 0 4px">Zutaten</h3><table><tbody>${r.items.map((i) => `<tr><td>${esc(i.name)}</td><td class="right">${de(i.g)} g</td></tr>`).join('')}</tbody></table>
+    <h3 style="margin:14px 0 4px">So geht’s</h3><ol>${r.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol><p class="muted small">${al.length ? `Enthält: ${al.map((a) => ALLERGENS[a]).join(', ')}. ` : ''}Bei Allergien immer die Packungen prüfen. Mengen kannst du nach dem Eintragen ändern.</p>`,
+  '<button class="btn pri" data-eat>Eintragen</button><button class="btn" data-keep>Rezept speichern</button><button class="btn" data-back>Zurück</button>', () => {
+    on('[data-eat]', () => { draft = { date: st.date, time: defTime(kind), kind, title: r.name, items: structuredClone(r.items), q: '' }; mealSheet(); });
+    on('[data-keep]', async (_, b) => { b.disabled = true; await put('recipes', { name: r.name, portions: 1, cooked: null, items: r.items, steps: r.steps, min: r.min }); toast('Unter „Mehr → Rezepte“ gespeichert'); });
+    on('[data-back]', () => ideaSheet(kind));
+  });
+}
+
 // Mahlzeit in einen anderen Bereich verschieben: am Griff ziehen (Finger oder Maus) oder Griff antippen und auswählen
 async function moveMeal(id, kind) { const m = S.meals.get(id); if (!m || kindOf(m) === kind) return render(); await put('meals', { ...m, kind }); render(); toast(`Jetzt bei ${KINDS[kind]}`); }
 function moveSheet(id) {
@@ -278,33 +340,113 @@ main.addEventListener('pointerup', (e) => { if (e.pointerId === drag?.pid) dragE
 main.addEventListener('pointercancel', (e) => { if (e.pointerId === drag?.pid) dragEnd(false); });
 
 // ================= Training =================
+const plan = () => kv('plan'), planAge = () => person(today()).age;
+const evs = () => all('events').sort((a, b) => a.date.localeCompare(b.date)), evOn = (d) => evs().filter((e) => P.covers(e, d));
+const evIcon = (e) => P.EVENTS[P.typeOf(e)][1], evName = (e) => e.name || P.EVENTS[P.typeOf(e)][0];
+const planWeeks = () => (plan() ? P.weeksOf(plan(), evs(), planAge()) : []);
+const weekKind = (w) => (w.camp ? 'Trainingslager' : w.light ? 'leichte Woche' : w.phase === 'peak' ? 'kürzer und schnell' : w.phase === 'taper' ? 'ausruhen und schärfen' : 'Belastungswoche');
+// Plan neu rechnen: ersetzt nur künftige, unveränderte Plan-Einheiten. Erledigtes und von Hand Geändertes bleibt.
+async function replan(p = plan()) {
+  if (!p) return null; const t = today(), from = p.start > t ? p.start : t, ws = all('workouts'); p = { ...p, adjust: P.adherence(p, ws, t) ?? (p.adjust && ws.some((w) => w.done && w.date >= C.addDays(t, -14)) ? null : p.adjust) };
+  const keep = ws.filter((w) => !(w.auto && !w.done && w.date >= from)), r = P.build(p, { events: evs(), workouts: keep, age: planAge(), sport: p.sport, from });
+  need1(r.weeks.length, 'Der Hauptwettkampf muss 4 bis 60 Wochen nach dem Start liegen');
+  for (const w of ws) if (w.auto && !w.done && w.date >= from) await del('workouts', w.id);
+  for (const x of all('phases')) if (x.plan || (x.from <= p.target && x.to >= p.start)) await del('phases', x.id);
+  const used = new Set(keep.map((w) => w.id)); await putMany('workouts', r.workouts.map((w) => (used.has(w.id) ? { ...w, id: uid() } : w))); await putMany('phases', r.mesos.map((m) => ({ ...m, plan: true, id: uid() }))); await setKv('plan', p); return r;
+}
+const replanNote = async () => { if (!plan() || plan().target < today()) return ''; await replan(); return ' · Plan angepasst'; };
+function vPlan() {
+  const p = plan(), t = today();
+  if (!p) return `<section class="card"><h2>Dein Trainingsplan</h2><p>Die App plant rückwärts vom Hauptwettkampf: Blöcke von 3 bis 4 Wochen, jede Woche mit konkreten Einheiten. Trainingslager, Trainingswettkämpfe und Ferien werden eingebaut.</p><button class="btn pri" data-a="planedit" style="margin-top:12px">Plan erstellen</button> <button class="btn" data-a="year" style="margin-top:12px">Jahresplan aus Excel laden</button></section>`;
+  const ws = planWeeks(), mesos = P.mesosOf(ws), all_ = all('workouts'), stat = ws.map((w) => C.weekStats(all_, w.mon)), cur = ws.find((w) => w.mon === C.monday(t)), main = S.events.get(p.eventId);
+  return `<section class="card"><div class="row"><h2 class="grow">${main ? `Bis ${esc(main.name)}, ${dShort(p.target)}` : `Plan bis ${dShort(p.target)}`}</h2><button class="btn sm" data-a="planedit">Plan ändern</button></div>
+    <p class="muted">${cur ? `Woche ${cur.no} von ${cur.of} · Block ${cur.meso}: ${C.PHASES[cur.phase][0]} · ${weekKind(cur)}` : p.start > t ? `Beginnt am ${dShort(p.start)}` : 'Der Plan ist abgelaufen.'}</p>
+    <div class="season">${mesos.map((m) => `<button data-a="pick" data-d="${m.from > t ? m.from : m.to < t ? m.from : t}" class="${m.from <= t && m.to >= t ? 'cur' : ''}" style="flex:${C.daysBetween(m.from, m.to) + 1};--c:var(${C.PHASES[m.phase][1]})" title="${C.PHASES[m.phase][0]} ${dShort(m.from)}–${dShort(m.to)}">${C.PHASES[m.phase][0]}</button>`).join('')}</div>
+    ${p.adjust ? '<p class="note">Zuletzt war weniger Training möglich als geplant. Der Plan startet deshalb etwas niedriger.</p>' : ''}
+    ${chart({ title: 'Trainingsstunden je Woche', dates: ws.map((w) => w.mon), unit: 'h', dec: 1, series: [{ name: 'Geplant', color: '--s1', type: 'bar', v: stat.map((x) => x.planMin / 60) }, { name: 'Erledigt', color: '--s2', type: 'line', join: true, v: stat.map((x, i) => (ws[i].mon <= t && x.doneMin ? x.doneMin / 60 : null)) }] })}
+    <div class="row"><button class="btn" data-a="ev" data-t="camp">＋ Trainingslager</button><button class="btn" data-a="ev" data-t="race">＋ Wettkampf</button><button class="btn" data-a="ev" data-t="off">＋ Frei / Ferien</button><button class="btn" data-a="ev" data-t="sick">Ich bin krank</button></div></section>
+  ${mesos.map((m, k) => `<section class="card"><h2>Block ${k + 1}: ${C.PHASES[m.phase][0]}</h2><p class="muted" style="margin:-6px 0 6px">${P.FOCUS[m.phase]}</p><div class="list">${ws.filter((w) => w.meso === k + 1).map((w) => `<button class="wk" data-a="pick" data-d="${w.mon}"${w === cur ? ' aria-current="true"' : ''}><b>Woche ${w.no}</b> <span class="muted">ab ${dShort(w.mon)}</span>${w === cur ? ' <b>· jetzt</b>' : ''}<br><span class="muted small">${weekKind(w)} · ${dur(stat[w.no - 1].planMin)}${w.events.length ? ` · ${w.events.map((e) => `${evIcon(e)} ${esc(evName(e))}`).join(', ')}` : ''}</span></button>`).join('')}</div></section>`).join('')}
+  <p class="muted small" style="margin:12px 4px">Der Plan ist ein Vorschlag. Sprich ihn mit deinem Trainer ab. Bei Schmerzen, Fieber oder starker Müdigkeit geht Pause vor.</p>`;
+}
 function vTraining() {
-  const all_ = all('workouts'), mon = st.week, w = C.weekStats(all_, mon), ramp = C.rampWarning(all_, mon), t = today();
-  const phases = all('phases').sort((a, b) => a.from.localeCompare(b.from)), ph = phases.find((p) => p.from <= C.addDays(mon, 6) && p.to >= mon), ev = all('events').filter((e) => e.date >= t).sort((a, b) => a.date.localeCompare(b.date));
-  const evOn = (d) => all('events').filter((e) => e.date === d), week = Array.from({ length: 7 }, (_, i) => C.addDays(mon, i));
+  const all_ = all('workouts'), mon = st.week, w = C.weekStats(all_, mon), ramp = C.rampWarning(all_, mon), t = today(), week = Array.from({ length: 7 }, (_, i) => C.addDays(mon, i));
+  const pw = planWeeks().find((x) => x.mon === mon), ph = all('phases').find((p) => p.from <= week[6] && p.to >= mon), ev = evs().filter((e) => P.endOf(e) >= t);
+  const evBtn = (e) => `<button class="wk" data-a="ev" data-id="${esc(e.id)}"><b>${evIcon(e)} ${esc(evName(e))}</b></button>`;
+  const evRow = (e) => { const n = C.daysBetween(t, e.date); return `<button class="wk" data-a="ev" data-id="${esc(e.id)}"><b>${evIcon(e)} ${esc(evName(e))}</b> <span class="muted">${dShort(e.date)}${e.days > 1 ? `, ${e.days} Tage` : ''}${P.typeOf(e) === 'race' ? ` · Priorität ${e.prio}` : ''} · ${n > 0 ? `in ${n} ${n === 1 ? 'Tag' : 'Tagen'}` : 'läuft'}</span></button>`; };
   let cal;
-  if (st.cal === 'week') cal = `<div class="week">${week.map((d) => `<section class="day${d === t ? ' today' : ''}"><div><b>${dShort(d)}</b><button class="btn sq" data-a="newwk" data-d="${d}" aria-label="Einheit am ${dShort(d)} hinzufügen">＋</button></div>${evOn(d).map((e) => `<button class="wk" data-a="ev" data-id="${esc(e.id)}"><b>🏁 ${esc(e.name)}</b></button>`).join('')}<div class="list">${onDay('workouts', d).map((x) => `<button class="wk" data-a="wk" data-id="${esc(x.id)}"><b>${C.SPORTS[x.sport][1]} ${esc(x.title)}</b><br><span class="muted small">${x.time ? x.time + ' · ' : ''}${wkMeta(x)}</span></button>`).join('')}</div></section>`).join('')}</div>`;
+  if (st.cal === 'plan') cal = vPlan();
+  else if (st.cal === 'week') cal = `<div class="week">${week.map((d) => `<section class="day${d === t ? ' today' : ''}"><div><b>${dShort(d)}</b><button class="btn sq" data-a="newwk" data-d="${d}" aria-label="Einheit am ${dShort(d)} hinzufügen">＋</button></div>${evOn(d).map(evBtn).join('')}<div class="list">${onDay('workouts', d).map((x) => `<button class="wk" data-a="wk" data-id="${esc(x.id)}"><b>${C.SPORTS[x.sport][1]} ${esc(x.title)}</b><br><span class="muted small">${x.time ? x.time + ' · ' : ''}${wkMeta(x)}</span></button>`).join('')}</div></section>`).join('')}</div>`;
   else {
     const m0 = C.addDays(mon, 3).slice(0, 7), start = C.monday(m0 + '-01'), days = Array.from({ length: 42 }, (_, i) => C.addDays(start, i)).filter((d, i) => i < 35 || C.addDays(start, 35).slice(0, 7) === m0);
-    cal = `<div class="month">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((x) => `<span class="muted small">${x}</span>`).join('')}${days.map((d) => { const l = onDay('workouts', d); return `<button data-a="pick" data-d="${d}" class="${d.slice(0, 7) === m0 ? '' : 'off'}${d === t ? ' today' : ''}" aria-label="${dLong(d)}, ${l.length} Einheiten"><b>${+d.slice(8)}</b><span>${evOn(d).map(() => '🏁').join('')}${l.map((x) => C.SPORTS[x.sport][1]).join('')}</span>${l.length ? `<span class="muted">${dur(l.reduce((s, x) => s + C.minutes(x), 0))}</span>` : ''}</button>`; }).join('')}</div>`;
+    cal = `<div class="month">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((x) => `<span class="muted small">${x}</span>`).join('')}${days.map((d) => { const l = onDay('workouts', d); return `<button data-a="pick" data-d="${d}" class="${d.slice(0, 7) === m0 ? '' : 'off'}${d === t ? ' today' : ''}" aria-label="${dLong(d)}, ${l.length} Einheiten"><b>${+d.slice(8)}</b><span>${evOn(d).map(evIcon).join('')}${l.map((x) => C.SPORTS[x.sport][1]).join('')}</span>${l.length ? `<span class="muted">${dur(l.reduce((s, x) => s + C.minutes(x), 0))}</span>` : ''}</button>`; }).join('')}</div>`;
   }
-  const title = st.cal === 'week' ? `${dShort(mon)} – ${dShort(week[6])}` : C.fromIso(C.addDays(mon, 3)).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
-  return `<div class="head"><div><h1>${title}</h1><p class="muted">${ph ? `Phase: ${C.PHASES[ph.phase][0]} · ` : ''}${dur(w.doneMin)} von ${dur(w.planMin)} trainiert · Belastung ${de(w.doneLoad)}${w.planLoad ? ` von ${de(w.planLoad)} geplant` : ''}</p></div>
-    <div class="row"><div class="seg"><button data-a="cal" data-v="week" aria-pressed="${st.cal === 'week'}">Woche</button><button data-a="cal" data-v="month" aria-pressed="${st.cal !== 'week'}">Monat</button></div><button class="btn sq" data-a="wknav" data-n="-1" aria-label="Zurück">‹</button><button class="btn" data-a="wknav" data-n="0">Heute</button><button class="btn sq" data-a="wknav" data-n="1" aria-label="Weiter">›</button></div></div>
-  ${ramp ? `<div class="note bad"><b>Großer Sprung:</b> Diese Woche ist ${Math.round((ramp.ratio - 1) * 100)} % belastender als der Schnitt der letzten Wochen. Langsamer steigern senkt das Risiko für Überlastung.</div>` : ''}
+  const isPlan = st.cal === 'plan', title = isPlan ? 'Trainingsplan' : st.cal === 'week' ? `${dShort(mon)} – ${dShort(week[6])}` : C.fromIso(C.addDays(mon, 3)).toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
+  return `<div class="head"><div><h1>${title}</h1>${isPlan ? '' : `<p class="muted">${ph && !pw ? `Phase: ${C.PHASES[ph.phase][0]} · ` : ''}${dur(w.doneMin)} von ${dur(w.planMin)} trainiert · Belastung ${de(w.doneLoad)}${w.planLoad ? ` von ${de(w.planLoad)} geplant` : ''}</p>`}</div>
+    <div class="row"><div class="seg">${[['week', 'Woche'], ['month', 'Monat'], ['plan', 'Plan']].map(([k, n]) => `<button data-a="cal" data-v="${k}" aria-pressed="${st.cal === k}">${n}</button>`).join('')}</div>${isPlan ? '' : '<span class="row nowrap"><button class="btn sq" data-a="wknav" data-n="-1" aria-label="Zurück">‹</button><button class="btn" data-a="wknav" data-n="0">Heute</button><button class="btn sq" data-a="wknav" data-n="1" aria-label="Weiter">›</button></span>'}</div></div>
+  ${!isPlan && ramp ? `<div class="note bad"><b>Großer Sprung:</b> Diese Woche ist ${Math.round((ramp.ratio - 1) * 100)} % belastender als der Schnitt der letzten Wochen. Langsamer steigern senkt das Risiko für Überlastung.</div>` : ''}
+  ${st.cal === 'week' && pw ? `<div class="note"><b>Woche ${pw.no} von ${pw.of} · ${C.PHASES[pw.phase][0]} · ${weekKind(pw)}</b><br>${P.FOCUS[pw.phase]}</div>` : ''}
   ${cal}
-  <div class="row" style="margin:12px 0"><button class="btn pri" data-a="newwk" data-d="${week.includes(t) ? t : mon}">＋ Einheit</button><button class="btn" data-a="copyweek">Woche in die nächste kopieren</button><button class="btn" data-a="import">Training holen</button></div>
-  <section class="card"><div class="row"><h2 class="grow">Saison</h2><button class="btn sm" data-a="ev">＋ Wettkampf</button><button class="btn sm" data-a="phase">＋ Phase</button>${ev.some((e) => e.prio === 'A') ? '<button class="btn sm" data-a="season">Phasen vorschlagen</button>' : ''}</div>
-    ${phases.length ? `<div class="season">${phases.filter((p) => p.to >= C.addDays(t, -56)).map((p) => `<button data-a="phase" data-id="${esc(p.id)}" class="${p.from <= t && p.to >= t ? 'cur' : ''}" style="flex:${C.daysBetween(p.from, p.to) + 1};--c:var(${C.PHASES[p.phase][1]})" title="${C.PHASES[p.phase][0]} ${dShort(p.from)}–${dShort(p.to)}">${C.PHASES[p.phase][0]}</button>`).join('')}</div>` : ''}
-    ${ev.length ? `<div class="list">${ev.map((e) => `<button class="wk" data-a="ev" data-id="${esc(e.id)}"><b>🏁 ${esc(e.name)}</b> <span class="muted">${dShort(e.date)}${e.days > 1 ? `, ${e.days} Tage` : ''} · Priorität ${e.prio} · in ${C.daysBetween(t, e.date)} Tagen</span></button>`).join('')}</div>` : '<p class="muted">Trag deinen Hauptwettkampf mit Priorität A ein. Dann schlägt die App Trainingsphasen bis dahin vor.</p>'}</section>`;
+  ${isPlan ? '' : `<div class="row" style="margin:12px 0"><button class="btn pri" data-a="newwk" data-d="${week.includes(t) ? t : mon}">＋ Einheit</button><button class="btn" data-a="copyweek">Woche in die nächste kopieren</button><button class="btn" data-a="import">Training holen</button></div>`}
+  <section class="card"${isPlan ? ' style="margin-top:12px"' : ''}><div class="row"><h2 class="grow">Termine</h2><button class="btn sm" data-a="ev">＋ Termin</button><button class="btn sm" data-a="year">Jahresplan laden</button>${isPlan ? '' : `<button class="btn sm" data-a="${plan() ? 'toplan' : 'planedit'}">${plan() ? 'Zum Plan' : 'Plan erstellen'}</button>`}</div>
+    ${ev.length ? `<div class="list">${ev.slice(0, 8).map(evRow).join('')}</div>${ev.length > 8 ? `<details><summary>Alle ${ev.length} Termine</summary><div class="list">${ev.slice(8).map(evRow).join('')}</div></details>` : ''}` : '<p class="muted">Trag deinen Hauptwettkampf mit Priorität A ein oder lade euren Jahresplan. Dann kann die App einen Plan bis dahin erstellen.</p>'}</section>`;
 }
+function planSheet() {
+  const races = evs().filter((e) => P.typeOf(e) === 'race' && e.prio === 'A' && C.daysBetween(C.monday(today()), C.monday(e.date)) >= 21), p = plan();
+  if (!races.length) { toast('Zuerst den Hauptwettkampf eintragen, mindestens 4 Wochen entfernt'); return openEv(null, 'race'); }
+  const week0 = C.monday(today()), hist = [1, 2, 3, 4].map((k) => C.weekStats(all('workouts'), C.addDays(week0, -7 * k)).doneMin).filter(Boolean), sport = p?.sport || prof().sport || 'sail';
+  const n = { hours: hist.length ? Math.round(hist.reduce((s, x) => s + x, 0) / hist.length / 30) / 2 : 5, days: [{ min: 0 }, { min: 60 }, { min: 120, water: true }, { min: 45 }, { min: 0 }, { min: 150, water: true }, { min: 120, water: true }], ...p };
+  sheet(p ? 'Plan ändern' : 'Plan erstellen', `${field('Hauptwettkampf', sel('pev', n.eventId, races.map((e) => [e.id, `${e.name}, ${dShort(e.date)}`])))}<div class="g2">${field('Hauptsportart', sel('psport', sport, Object.entries(C.SPORTS).filter(([k]) => !['gym', 'mob'].includes(k)).map(([k, v]) => [k, v[0]])))}${field('Training zur Zeit (Stunden pro Woche)', numI('phours', n.hours), 'Ehrlich schätzen. Der Plan steigert von hier langsam.')}</div>
+    <h3 style="margin-top:14px">Wann hast du Zeit?</h3><p class="muted small">Minuten pro Tag, 0 = frei. Mindestens ein freier Tag pro Woche muss sein.</p>
+    <div class="avail">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((d, i) => `<div><b>${d}</b>${numI(`pd${i}`, n.days[i].min || 0, `aria-label="${d}: Minuten"`)}<input type="time" name="pt${i}" value="${n.days[i].time || (i > 4 ? '10:00' : '16:30')}" aria-label="${d}: Beginn"><label class="chk" data-wasser><input type="checkbox" name="pw${i}"${n.days[i].water ? ' checked' : ''}> Boot</label></div>`).join('')}</div>
+    <div class="note">Trainingslager, Trainingswettkämpfe (Priorität B oder C) und Ferien trägst du als <b>Termin</b> ein. Der Plan passt sich dann an. Einheiten, die du selbst eingetragen, geändert oder erledigt hast, bleiben erhalten.</div>`, `<button class="btn pri" data-save>${p ? 'Neu berechnen' : 'Plan erstellen'}</button>${p ? '<button class="btn bad" data-del>Plan löschen</button>' : ''}`, () => {
+    const boat = () => dlg.querySelectorAll('[data-wasser]').forEach((x) => { x.hidden = val('psport') !== 'sail'; }); boat(); dlg.querySelector('[name=psport]').onchange = boat;
+    on('[data-save]', async () => {
+      const e = S.events.get(val('pev')), days = Array.from({ length: 7 }, (_, i) => ({ min: nval(`pd${i}`) || 0, time: val(`pt${i}`), water: dlg.querySelector(`[name=pw${i}]`).checked })), hours = nval('phours');
+      need1(days.every((d) => d.min >= 0 && d.min <= 300), 'Höchstens 300 Minuten pro Tag'); need1(days.filter((d) => d.min >= 20).length >= 2, 'Bitte mindestens zwei Tage mit Zeit angeben'); need1(days.some((d) => !d.min), 'Bitte mindestens einen Tag pro Woche frei lassen'); need1(hours > 0 && hours <= 30, 'Bitte die Stunden pro Woche angeben');
+      const same = p && p.eventId === e.id && p.target >= today(), other = all('phases').some((x) => !x.plan && x.from <= e.date && x.to >= week0); if (other && !confirm('Deine eigenen Phasen in diesem Zeitraum werden durch den Plan ersetzt. Weiter?')) return;
+      const r = await replan({ start: same ? p.start : week0, target: e.date, eventId: e.id, sport: val('psport'), hours, days, skip: same ? p.skip || {} : {} }); close(); st.cal = 'plan'; render(); toast(`${r.workouts.length} Einheiten geplant`);
+    });
+    on('[data-del]', async () => { if (!confirm('Plan und alle künftigen, noch unveränderten Plan-Einheiten löschen?')) return; for (const w of all('workouts')) if (w.auto && !w.done && w.date >= today()) await del('workouts', w.id); for (const x of all('phases')) if (x.plan) await del('phases', x.id); await del('kv', 'plan'); close(); render(); });
+  });
+}
+// ---- Jahresplan aus Excel ----
+function yearSheet(err = '') {
+  sheet('Jahresplan laden', `<p>Wähle die Excel-Datei eurer Jahresplanung (.xlsx). Erkannt wird ein Kalender mit einer Zeile Tage pro Monat, farbigen Balken und einer Farblegende.</p>${err ? `<p class="note bad"><b>${esc(err)}</b></p>` : ''}<label class="btn pri" style="margin:12px 0">Datei wählen<input type="file" accept=".xlsx" data-year></label><p class="muted small">Die Datei wird nur auf diesem Gerät gelesen und nirgends hochgeladen. Du siehst zuerst, was erkannt wurde.</p>`, '', () => {
+    dlg.querySelector('[data-year]').onchange = async (e) => { const f = e.target.files[0], g = sheetGen; if (!f) return; let r; try { r = await readYearPlan(await f.arrayBuffer()); } catch (x) { console.warn(x); if (g === sheetGen) yearSheet(x.message); return; } if (g === sheetGen) yearPick(r); };
+  });
+}
+function yearPick(r) {
+  const t = today(), id = (e) => `jp:${e.kind}:${e.date}`, l = r.events.filter((e) => P.endOf(e) >= t), old = r.events.length - l.length; if (!l.length) return yearSheet('In diesem Plan liegen alle Termine in der Vergangenheit');
+  const mine = evs().filter((e) => !e.src), dup = (e) => mine.some((x) => P.typeOf(x) === e.kind && x.date <= P.endOf(e) && P.endOf(x) >= e.date), main = guessMain(l.filter((e) => e.kind === 'race' && C.daysBetween(C.monday(t), C.monday(e.date)) >= 21)), cur = S.events.get(plan()?.eventId);
+  const races = l.filter((e) => e.kind === 'race'), big = l.filter((e) => ['camp', 'race'].includes(e.kind)), rest = Object.keys(P.EVENTS).filter((k) => !['camp', 'race', 'hol'].includes(k)).map((k) => [k, l.filter((e) => e.kind === k)]).filter(([, x]) => x.length);
+  const span = (e) => (e.days > 1 ? `${dShort(e.date)} – ${dShort(P.endOf(e))}` : dShort(e.date));
+  sheet('Das habe ich erkannt', `<p class="muted">${l.length} kommende Termine${old ? `, ${old} vergangene werden weggelassen` : ''}. Hake ab, was nicht für dich gilt.</p>
+    ${r.groups.length ? field('Zu welcher Gruppe gehörst du?', sel('ygrp', kv('yearGroup', ''), [['', 'Bitte wählen'], ...r.groups.map((g) => [g.code, g.code || g.label])]), 'Danach richten sich Schulferien und Termine „nur für …“.') : ''}
+    ${races.length ? field('Hauptwettkampf', sel('ymain', cur && races.some((e) => id(e) === cur.id) ? cur.id : main ? id(main) : '', [['', 'Keiner'], ...races.map((e) => [id(e), `${e.name}, ${dShort(e.date)}`])]), 'Nur ein Vorschlag. Frag im Zweifel deinen Trainer.') : ''}
+    <h3 style="margin:14px 0 4px">Lager und Regatten</h3>${big.map((e) => `<label class="chk"><input type="checkbox" data-y="${l.indexOf(e)}"${dup(e) ? '' : ' checked'}><span>${P.EVENTS[e.kind][1]} <b>${esc(e.name)}</b> <span class="muted small">${span(e)}${dup(e) ? ' · schon eingetragen' : ''}${e.unsure ? ' · <b>noch unsicher</b>' : ''}${e.note ? `<br>${esc(e.note)}` : ''}</span></span></label>`).join('')}
+    ${rest.length ? `<h3 style="margin:14px 0 4px">Weitere Tage</h3>${rest.map(([k, x]) => `<label class="chk"><input type="checkbox" data-k="${k}" checked><span>${P.EVENTS[k][1]} <b>${k === 'off' ? 'Layday / frei' : P.EVENTS[k][0]}</b> <span class="muted small">${x.length} × · ${x.slice(0, 12).map(span).join(', ')}${x.length > 12 ? ' …' : ''}</span></span></label>`).join('')}` : ''}
+    <div class="note">Lädst du später eine neue Version, ersetzt sie die kommenden Termine aus der alten. Was du selbst eingetragen oder geändert hast, bleibt.</div>`, '<button class="btn pri" data-save>Übernehmen</button><button class="btn" data-back>Andere Datei</button>', () => {
+    const g = dlg.querySelector('[name=ygrp]'), only = () => { for (const c of dlg.querySelectorAll('[data-y]')) { const e = l[+c.dataset.y]; if (e.only.length && g?.value) c.checked = e.only.includes(g.value) && !dup(e); } }; if (g) { g.onchange = only; only(); }
+    on('[data-back]', () => yearSheet());
+    on('[data-save]', async (_, b) => {
+      need1(!g || g.value || !r.groups.some((x) => x.code), 'Bitte zuerst deine Gruppe wählen'); const m = races.length ? val('ymain') : '', pick = new Set([...dlg.querySelectorAll('[data-y]:checked')].map((c) => l[+c.dataset.y])), ks = new Set([...dlg.querySelectorAll('[data-k]:checked')].map((c) => c.dataset.k));
+      const take = l.filter((e) => pick.has(e) || ks.has(e.kind) || (e.kind === 'hol' && r.groups.some((x) => x.label === e.label && x.code === g?.value))); need1(take.length, 'Noch nichts ausgewählt'); need1(!m || take.some((e) => id(e) === m), 'Der Hauptwettkampf ist nicht angehakt'); b.disabled = true;
+      const recs = new Map(); for (const e of take) recs.set(id(e), { id: id(e), src: 'jp', type: e.kind, name: ['camp', 'race', 'off', 'hol'].includes(e.kind) ? e.name : P.EVENTS[e.kind][0], date: e.date, days: e.days, note: [e.unsure && 'Noch unsicher', e.note].filter(Boolean).join(' · '), prio: e.kind === 'race' ? (id(e) === m ? 'A' : 'C') : null });
+      const p = plan(), was = S.events.get(p?.eventId); for (const e of evs()) if (e.src === 'jp' && P.endOf(e) >= t && !recs.has(e.id)) await del('events', e.id);
+      await putMany('events', [...recs.values()].filter((x) => !S.events.get(x.id) || S.events.get(x.id).src === 'jp')); if (g) await setKv('yearGroup', g.value);
+      let msg = ''; if (p) { const a = recs.get(m); if (a && (!was || was.src === 'jp' || !S.events.has(p.eventId))) await setKv('plan', { ...p, eventId: a.id, target: a.date }); try { msg = await replanNote(); } catch (x) { msg = ` · ${x.message}`; } }
+      close(); st.cal = 'plan'; render(); scrollTo(0, 0); toast(`${recs.size} Termine übernommen${msg}`);
+    });
+  });
+}
+const skipDay = async (d) => { const p = plan(); if (p) await setKv('plan', { ...p, skip: { ...p.skip, [d]: 1 } }); };
 function openWk(w, d) {
   const n = w || { date: d || st.date, sport: prof().sport || 'sail', min: 90, rpe: 5, time: '16:00', title: '' }, dn = n.done;
   const rpe = (name, v) => `<select name="${name}">${['', 'sehr leicht', 'leicht', 'locker', 'etwas anstrengend', 'mittel', 'anstrengend', 'hart', 'sehr hart', 'extrem', 'maximal'].map((t, i) => (i ? `<option value="${i}"${i === Math.round(v) ? ' selected' : ''}>${i} – ${t}</option>` : '')).join('')}</select>`;
   sheet(w ? 'Einheit' : 'Neue Einheit', `<div class="g2">${field('Sportart', sel('sport', n.sport, Object.entries(C.SPORTS).map(([k, v]) => [k, v[0]])))}${field('Titel', inp('title', n.title, 'maxlength="80"'))}</div>
     <div class="g2">${field('Tag', inp('date', n.date, 'type="date"'))}${field('Beginn', inp('time', n.time, 'type="time"'))}</div>
     <div class="g2">${field('Geplante Dauer (min)', numI('min', n.min))}${field('Geplante Anstrengung', rpe('rpe', n.rpe))}</div>
-    ${field('Inhalt', `<textarea name="note" rows="3" placeholder="z. B. 15 min einfahren, 3 Startübungen, 4 kurze Kreuzen">${esc(n.note)}</textarea>`)}
+    ${field('Inhalt', `<textarea name="note" rows="${n.note ? 7 : 3}" placeholder="z. B. 15 min einfahren, 3 Startübungen, 4 kurze Kreuzen">${esc(n.note)}</textarea>`)}
     ${w ? '' : field('Wiederholen', sel('rep', 1, [[1, 'Einmalig'], [4, 'Jede Woche, 4 Wochen'], [8, 'Jede Woche, 8 Wochen'], [12, 'Jede Woche, 12 Wochen']]))}
     <label class="chk"><input type="checkbox" name="done"${dn ? ' checked' : ''}> Erledigt</label>
     <div id="dn"${dn ? '' : ' hidden'}><div class="g2">${field('Tatsächliche Dauer (min)', numI('dmin', dn?.min ?? n.min))}${field('Wie anstrengend war es?', rpe('drpe', dn?.rpe ?? n.rpe))}${field('Kalorien laut Uhr', numI('dkcal', dn?.kcal), 'Leer = Schätzung')}</div>${field('Notiz danach', `<textarea name="dnote" rows="2">${esc(dn?.note)}</textarea>`)}${dn?.src ? `<p class="muted small">Quelle: ${esc(dn.src)}${dn.hr ? ` · Ø Puls ${dn.hr}` : ''}${dn.sweatMl ? ` · Schweißverlust ${de(dn.sweatMl / 1000, 1)} l` : ''}</p>` : ''}</div>`,
@@ -314,25 +456,29 @@ function openWk(w, d) {
       const sport = val('sport'), r = { ...n, sport, title: val('title') || C.SPORTS[sport][0], date: val('date'), time: val('time'), min: nval('min') || 0, rpe: +val('rpe'), note: val('note') };
       const dd = dlg.querySelector('[name=done]').checked; need1(r.date, 'Bitte einen Tag wählen'); need1(dd || (r.min > 0 && r.min <= 1440), 'Bitte die Dauer in Minuten eingeben');
       if (dd) { r.done = { ...dn, min: nval('dmin') || r.min, rpe: +val('drpe'), kcal: nval('dkcal'), note: val('dnote') }; need1(r.done.min > 0 && r.done.min <= 1440, 'Bitte die tatsächliche Dauer eingeben'); } else delete r.done;
+      if (r.auto) { delete r.auto; if (r.date !== n.date) await skipDay(n.date); }
       const rep = +val('rep') || 1; await putMany('workouts', Array.from({ length: rep }, (_, i) => ({ ...r, id: i || !r.id ? uid() : r.id, date: C.addDays(r.date, 7 * i), ...(i ? { done: undefined } : {}) })));
       close(); render(); toast('Gespeichert');
     });
-    on('[data-del]', async () => { if (!confirm('Einheit löschen?')) return; await del('workouts', n.id); close(); render(); });
+    on('[data-del]', async () => { if (!confirm('Einheit löschen?')) return; if (n.auto) await skipDay(n.date); await del('workouts', n.id); close(); render(); });
   });
 }
-function openEv(e) {
-  const n = e || { prio: 'A', days: 1, date: C.addDays(today(), 56) };
-  sheet(e ? 'Wettkampf' : 'Neuer Wettkampf', `${field('Name', inp('name', n.name, 'maxlength="80"'))}<div class="g2">${field('Erster Tag', inp('date', n.date, 'type="date"'))}${field('Anzahl Tage', numI('days', n.days))}${field('Priorität', sel('prio', n.prio, [['A', 'A – Hauptziel'], ['B', 'B – wichtig'], ['C', 'C – zum Üben']]))}</div>
-    <div class="note"><b>Essen am Wettkampftag:</b> nur Bekanntes, 2–3 h vor dem Start kohlenhydratreich frühstücken, für jede Stunde 30–60 g Kohlenhydrate und genug zu trinken einpacken, direkt danach essen.</div>`, `<button class="btn pri" data-save>Speichern</button>${e ? '<button class="btn bad" data-del>Löschen</button>' : ''}`, () => {
-    on('[data-save]', async () => { need1(val('name') && val('date'), 'Bitte Name und Tag eingeben'); await put('events', { ...n, name: val('name'), date: val('date'), days: nval('days') || 1, prio: val('prio') }); close(); render(); });
-    on('[data-del]', async () => { if (!confirm('Wettkampf löschen?')) return; await del('events', n.id); close(); render(); });
-  });
-}
-function openPhase(p) {
-  const n = p || { phase: 'base', from: C.monday(today()), to: C.addDays(C.monday(today()), 27) };
-  sheet('Trainingsphase', `${field('Phase', sel('phase', n.phase, Object.entries(C.PHASES).map(([k, v]) => [k, v[0]])))}<div class="g2">${field('Von', inp('from', n.from, 'type="date"'))}${field('Bis', inp('to', n.to, 'type="date"'))}</div>`, `<button class="btn pri" data-save>Speichern</button>${p ? '<button class="btn bad" data-del>Löschen</button>' : ''}`, () => {
-    on('[data-save]', async () => { need1(val('from') && val('to') >= val('from'), 'Das Ende muss nach dem Anfang liegen'); await put('phases', { ...n, phase: val('phase'), from: val('from'), to: val('to') }); close(); render(); });
-    on('[data-del]', async () => { await del('phases', n.id); close(); render(); });
+function openEv(e, type = 'race') {
+  const n = e || { type, prio: evs().some((x) => x.prio === 'A' && x.date >= today()) ? 'C' : 'A', days: { camp: 5, off: 7, sick: 3 }[type] || 1, date: type === 'sick' ? today() : C.addDays(today(), type === 'race' ? 56 : 14) };
+  sheet(e ? 'Termin' : 'Neuer Termin', `${field('Art', sel('etype', P.typeOf(n), Object.entries(P.EVENTS).map(([k, v]) => [k, `${v[1]} ${v[0]}`])))}${field('Name', inp('name', n.name, 'maxlength="80"'))}<div class="g2">${field('Erster Tag', inp('date', n.date, 'type="date"'))}${field('Anzahl Tage', numI('days', n.days))}<div data-for="race">${field('Priorität', sel('prio', n.prio || 'C', [['A', 'A – Hauptziel'], ['B', 'B – wichtig'], ['C', 'C – Trainingswettkampf']]))}</div></div>
+    ${field('Notiz', `<textarea name="enote" rows="2">${esc(n.note)}</textarea>`)}
+    <div class="note" data-for="hol">Schulferien sind nur ein Hinweis, das Training läuft weiter. Für trainingsfreie Tage nimm „Frei / Ferien“.</div>
+    <div class="note" data-for="race"><b>Essen am Wettkampftag:</b> nur Bekanntes, 2–3 h vor dem Start kohlenhydratreich frühstücken, für jede Stunde 30–60 g Kohlenhydrate und genug zu trinken einpacken, direkt danach essen.</div>
+    <div class="note" data-for="camp">Im Trainingslager plant die App meist zwei Einheiten am Tag, jeden vierten Tag nur eine kurze. Danach sind zwei Tage frei. Kläre das echte Programm mit deinem Trainer.</div>
+    <div class="note" data-for="sick"><b>Gute Besserung!</b> In dieser Zeit steht kein Training im Plan, danach geht es langsam los. Mit Fieber keinen Sport machen. Nach Fieber, bei Brustschmerzen oder wenn es nicht besser wird, vorher ärztlich abklären.</div>`, `<button class="btn pri" data-save>Speichern</button>${e ? '<button class="btn bad" data-del>Löschen</button>' : ''}`, () => {
+    const t = dlg.querySelector('[name=etype]'), show = () => dlg.querySelectorAll('[data-for]').forEach((x) => { x.hidden = x.dataset.for !== t.value; }); t.onchange = show; show();
+    on('[data-save]', async () => {
+      const type = val('etype'), days = Math.round(nval('days') || 1); need1(val('date') && (val('name') || type !== 'race'), 'Bitte Name und Tag eingeben'); need1(days >= 1 && days <= 60, 'Bitte 1 bis 60 Tage angeben');
+      const r = { ...n, type, src: undefined, note: val('enote'), name: val('name') || P.EVENTS[type][0], date: val('date'), days, prio: type === 'race' ? val('prio') : null }; await put('events', r); const p = plan();
+      if (p?.eventId === r.id) await setKv('plan', { ...p, target: r.date });
+      let m = ''; try { m = await replanNote(); } catch (x) { m = ` · ${x.message}`; } close(); render(); toast('Gespeichert' + m);
+    });
+    on('[data-del]', async () => { if (!confirm('Termin löschen?')) return; await del('events', n.id); let m = ''; try { m = await replanNote(); } catch { /* Plan bleibt */ } close(); render(); toast('Gelöscht' + m); });
   });
 }
 async function takeIn(list) { // Trainings übernehmen
@@ -405,7 +551,7 @@ function vMore() {
   </div><div>
     <section class="card"><h2>Lebensmittel</h2><div class="list">${item('recipes', 'Rezepte', `${S.recipes.size} gespeichert`)}${item('foods', 'Eigene Lebensmittel', `${S.foods.size} gespeichert`)}${item('bls', 'Lebensmitteltabelle laden', bls ? `${de(bls.foods.length)} Lebensmittel aus ${esc(bls.name)}` : `Eingebaut sind ${BASE.length} Grundlebensmittel; mit der BLS-Tabelle werden es über 7000`)}</div></section>
     <section class="card"><h2>Daten</h2><p class="muted small">Alles liegt nur auf diesem Gerät. Bitte regelmäßig sichern.</p><div class="row" style="margin-top:10px"><button class="btn" data-a="backup">Backup sichern</button><label class="btn">Backup laden<input type="file" accept=".json,application/json" data-c="restore"></label></div></section>
-    <section class="card"><h2>Grundlagen und Grenzen</h2><p class="small">Protein, Fett und Kohlenhydrate im Training nach Reber, Paediatrica 2022. Grundumsatz nach Schofield 1985. Kohlenhydrate je Trainingstag nach Burke 2011. Energieverfügbarkeit nach IOC 2023. Nährstoff-Richtwerte nach EFSA 2017, Kalzium für Jugendliche und Vitamin D nach DGE. Die eingebauten Nährwerte sind gerundete Richtwerte. Ladbare Tabelle: Bundeslebensmittelschlüssel 4.0, Max Rubner-Institut, CC BY 4.0.</p><p class="small" style="margin-top:8px">Die App ersetzt keine Ernährungsberatung und keinen Arzt. Wenn Essen Stress macht, die Periode ausbleibt oder du ständig müde bist, sprich mit jemandem, dem du vertraust. Hilfe zu Essstörungen: bzga-essstoerungen.de</p></section>
+    <section class="card"><h2>Grundlagen und Grenzen</h2><p class="small">Protein, Fett und Kohlenhydrate im Training nach Reber, Paediatrica 2022. Grundumsatz nach Schofield 1985. Kohlenhydrate je Trainingstag nach Burke 2011. Der Trainingsplan folgt der üblichen Einteilung in Blöcke mit leichten Wochen und ist ein Vorschlag, kein Trainerersatz. Energieverfügbarkeit nach IOC 2023. Nährstoff-Richtwerte nach EFSA 2017, Kalzium für Jugendliche und Vitamin D nach DGE. Die eingebauten Nährwerte sind gerundete Richtwerte. Ladbare Tabelle: Bundeslebensmittelschlüssel 4.0, Max Rubner-Institut, CC BY 4.0.</p><p class="small" style="margin-top:8px">Die App ersetzt keine Ernährungsberatung und keinen Arzt. Wenn Essen Stress macht, die Periode ausbleibt oder du ständig müde bist, sprich mit jemandem, dem du vertraust. Hilfe zu Essstörungen: bzga-essstoerungen.de</p></section>
   </div></div>`;
 }
 function profileSheet(first) {
@@ -492,12 +638,11 @@ const ACT = {
   first: () => profileSheet(true), profile: () => profileSheet(false), ai: aiSheet, icu: icuSheet, sweat: sweatSheet, recipes: () => listSheet('recipes'), foods: () => listSheet('foods'), bls: blsSheet, body: openBody, import: openImport, csv,
   go: (b) => { location.hash = b.dataset.v; }, day: (b) => { const n = +b.dataset.n; st.date = n ? C.addDays(st.date, n) : today(); render(); },
   add: (b) => openMeal(null, b.dataset.slot == null ? undefined : +b.dataset.slot), meal: (b) => openMeal(S.meals.get(b.dataset.id)), move: (b) => { if (Date.now() - dragged > 400) moveSheet(b.dataset.id); },
-  wk: (b) => openWk(S.workouts.get(b.dataset.id)), newwk: (b) => openWk(null, b.dataset.d), ev: (b) => openEv(S.events.get(b.dataset.id)), phase: (b) => openPhase(S.phases.get(b.dataset.id)), lab: (b) => openLab(S.labs.get(b.dataset.id)),
+  wk: (b) => openWk(S.workouts.get(b.dataset.id)), newwk: (b) => openWk(null, b.dataset.d), ev: (b) => openEv(S.events.get(b.dataset.id), b.dataset.t), planedit: planSheet, year: () => yearSheet(), toplan: () => { st.cal = 'plan'; render(); scrollTo(0, 0); }, ideas: () => ideaSheet(), lab: (b) => openLab(S.labs.get(b.dataset.id)),
   drink: async (b) => { const x = body(st.date); await put('body', { ...x, drink: Math.max(0, (x.drink || 0) + +b.dataset.n) }); render(); },
-  cal: (b) => { st.cal = b.dataset.v; render(); }, rng: (b) => { st.range = +b.dataset.n; render(); }, pick: (b) => { st.week = C.monday(b.dataset.d); st.cal = 'week'; render(); },
+  cal: (b) => { st.cal = b.dataset.v; render(); }, rng: (b) => { st.range = +b.dataset.n; render(); }, pick: (b) => { st.week = C.monday(b.dataset.d); st.cal = 'week'; render(); scrollTo(0, 0); },
   wknav: (b) => { const n = +b.dataset.n; if (!n) st.week = C.monday(today()); else if (st.cal === 'week') st.week = C.addDays(st.week, 7 * n); else { const m = C.fromIso(C.addDays(st.week, 3)); st.week = C.monday(C.iso(new Date(m.getFullYear(), m.getMonth() + n, 4, 12))); } render(); },
-  copyweek: async () => { const l = all('workouts').filter((w) => w.date >= st.week && w.date <= C.addDays(st.week, 6) && (w.min || 0) > 0); need1(l.length, 'In dieser Woche ist nichts geplant'); const nx = C.addDays(st.week, 7); if (all('workouts').some((w) => w.date >= nx && w.date <= C.addDays(nx, 6)) && !confirm('In der nächsten Woche steht schon Training. Trotzdem dazu kopieren?')) return; await putMany('workouts', l.map(({ done, ext, ...w }) => ({ ...w, id: uid(), date: C.addDays(w.date, 7) }))); st.week = nx; render(); toast(`${l.length} Einheiten kopiert`); },
-  season: async () => { const e = all('events').filter((x) => x.prio === 'A' && x.date >= today()).sort((a, b) => a.date.localeCompare(b.date))[0], pl = C.seasonPlan(today(), e.date); need1(pl.length, 'Bis dahin sind es weniger als drei Wochen – dafür lohnen sich keine Phasen'); const old = all('phases').filter((p) => p.to >= pl[0].from && p.from <= e.date); if (old.length && !confirm('Vorhandene Phasen in diesem Zeitraum ersetzen?')) return; for (const p of old) await del('phases', p.id); await putMany('phases', pl.map((p) => ({ ...p, id: uid() }))); render(); toast('Phasen eingetragen. Sprich sie mit deinem Trainer ab.'); },
+  copyweek: async () => { const l = all('workouts').filter((w) => w.date >= st.week && w.date <= C.addDays(st.week, 6) && (w.min || 0) > 0); need1(l.length, 'In dieser Woche ist nichts geplant'); const nx = C.addDays(st.week, 7); if (all('workouts').some((w) => w.date >= nx && w.date <= C.addDays(nx, 6)) && !confirm('In der nächsten Woche steht schon Training. Trotzdem dazu kopieren?')) return; await putMany('workouts', l.map(({ done, ext, auto, ...w }) => ({ ...w, id: uid(), date: C.addDays(w.date, 7) }))); st.week = nx; render(); toast(`${l.length} Einheiten kopiert`); },
   backup: () => save(`kombuese-backup-${today()}.json`, backup(), 'application/json'),
 };
 main.addEventListener('click', async (e) => { const b = e.target.closest('[data-a]'); if (!b) return; try { await ACT[b.dataset.a](b); } catch (x) { fail(x); } });

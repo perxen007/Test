@@ -118,6 +118,14 @@ summary { cursor: pointer; padding: 9px 0; min-height: 40px; font-weight: 550; }
 
 @media (max-width: 480px) { .head .row { gap: 6px; } .head .seg button, .head .row > .btn:not(.sq) { padding-inline: 10px; } }
 
+/* Plan und Rezeptideen */
+.avail > div { display: grid; grid-template-columns: 30px minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 8px; align-items: center; padding: 6px 0; border-top: 1px solid var(--line); }
+.avail > div:first-child { border: 0; }
+.tags { border: 0; padding: 0; margin: 12px 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.tags legend { font-weight: 550; font-size: .92rem; padding: 0; }
+.wk[aria-current] { box-shadow: inset 4px 0 0 var(--signal); padding-left: 12px; }
+[hidden] { display: none !important; }
+
 /* Diagramme und Tabellen */
 .chart { position: relative; touch-action: pan-y; }
 .chart svg { display: block; width: 100%; height: auto; overflow: visible; }

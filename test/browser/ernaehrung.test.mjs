@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { generate, file } from '../gen-data.mjs';
 import { playwright, server } from './helpers.mjs';
+import { yearXlsx } from '../zip.mjs';
+import { iso } from '../../ernaehrung/js/calc.js';
 
 const pw = await playwright(), skip = pw ? false : 'Playwright fehlt', SHOTS = process.env.SHOTS;
 let browser, srv, base;
@@ -90,6 +92,46 @@ test('OpenRouter: umschalten, richtige Anfrage, Fehler, Claude-Schlüssel bleibt
   assert.deepEqual(errs.filter((e) => !/40[23]/.test(e)), []); await ctx.close();
 });
 
+test('Rezeptideen: kostenlos ohne Anfrage, KI nur auf Knopfdruck, eintragen und speichern', { skip, timeout: 60000 }, async () => {
+  const { page, errs, calls, ctx } = await open(); await nav(page, 'mehr'); await page.click('[data-a=ai]'); await page.selectOption('[name=dienst]', 'or'); await page.fill('[name=key]', 'sk-or-x'); await page.click('[data-save]'); await nav(page, 'heute');
+  await page.click('[data-a=ideas]'); await page.selectOption('[name=ikind]', '1'); await page.waitForSelector('#ideas [data-r]'); assert.ok(await page.locator('#ideas [data-r]').count() >= 3);
+  await page.waitForSelector('[data-al=gluten]'); await page.check('[data-al=gluten]'); await page.fill('[name=idis]', 'Lachs'); await page.fill('[name=ihave]', 'Reis'); await page.waitForFunction(() => /Reis/.test(document.querySelector('#ideas [data-r]').textContent)); assert.ok(!/Nudeln|Wrap|Lachs/.test(await tx(page, '#ideas')));
+  const href = () => page.getAttribute('[data-web=chefkoch]', 'href'); assert.match(await href(), /^https:\/\/www\.chefkoch\.de\/rs\/s0\/.*Reis\/Rezepte\.html$/); assert.ok(!/luten/.test(await href())); await page.fill('[name=webq]', 'Curry'); await page.fill('[name=ihave]', 'Reis, Eier'); assert.match(await href(), /s0\/Curry\/R/); if (SHOTS) { await page.locator('[data-web=chefkoch]').scrollIntoViewIfNeeded(); await page.screenshot({ path: `${SHOTS}/web.png` }); }
+  await page.click('#ideas [data-r="0"]'); await page.click('[data-keep]'); await page.click('[data-back]'); assert.equal(calls.length, 0, 'ohne Knopf keine Anfrage'); assert.ok(await page.isChecked('[data-al=gluten]')); assert.match(await tx(page, 'dialog summary'), /ohne Gluten/);
+  ctx.mock = () => ({ json: { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ recipes: [{ name: 'Reis-<b>Bowl</b>', minutes: 15, steps: ['Kochen.'], items: ['Reis gekocht', 'Hühnerei'].map((n) => ({ name: n, search: n, grams: 150, grams_min: 150, grams_max: 150, per100: { kcal: 130, p: 5, c: 20, f: 2, fib: 1, ca: 5, fe: 1, mg: 9, vd: 0 } })) }] }) } }], usage: { cost: 0.01 } } });
+  await page.click('[data-ki]'); await page.click('#ki-s [data-r]'); assert.equal(calls.length, 1); const q = JSON.parse(calls[0].body).messages[1].content[0].text; assert.match(q, /strikt meiden: Gluten/); assert.match(q, /Nicht verwenden: Lachs/); assert.ok(!/62[.,]5|geboren|Jahre/.test(q));
+  await page.click('[data-eat]'); assert.equal(await page.inputValue('[name=kind]'), '1'); await page.click('[data-save]'); await page.waitForSelector('[data-kind="1"] .entry'); assert.match(await tx(page, '[data-kind="1"]'), /Reis-<b>Bowl/); await nav(page, 'mehr'); assert.match(await tx(page, 'main'), /1 gespeichert/); assert.match(await tx(page, 'main'), /0,01 \$/);
+  assert.deepEqual(errs, []); await ctx.close();
+});
+
+test('Trainingsplan: erstellen, Lager und Krankheit passen ihn an, Eigenes bleibt, löschen', { skip, timeout: 90000 }, async () => {
+  const { page, errs, ctx } = await open(); await nav(page, 'training'); await page.click('[data-v=plan]'); await page.click('[data-a=planedit]'); // ohne Wettkampf kommt zuerst der Termin
+  const day = (n) => page.evaluate(async (k) => { const c = await import('./js/calc.js'); return c.addDays(c.iso(Date.now()), k); }, n), W = () => page.evaluate(async () => (await import('./js/store.js')).all('workouts'));
+  await page.fill('[name=name]', 'Meisterschaft'); await page.fill('[name=date]', await day(110)); await page.click('[data-save]'); await page.waitForFunction(() => !document.querySelector('dialog').open);
+  await page.click('[data-a=planedit]'); await page.click('[data-save]'); await page.waitForSelector('.season'); assert.match(await tx(page, 'main'), /Block 1: Grundlage.*Block 5: Zuspitzen/); const n0 = await W(); assert.ok(n0.length > 40 && n0.every((w) => w.auto));
+  const pickd = n0.sort((a, b) => a.date.localeCompare(b.date))[3]; await page.evaluate(async (id) => { location.hash = 'heute'; }, 0); await nav(page, 'training');
+  await page.evaluate(async (d) => { const b = document.createElement('button'); b.dataset.a = 'pick'; b.dataset.d = d; document.querySelector('#main').append(b); b.click(); }, pickd.date); await page.click(`[data-a=wk][data-id="${pickd.id}"]`); assert.match(await page.inputValue('[name=note]'), /Hauptteil/); await page.fill('[name=title]', 'Mein Training'); await page.click('[data-save]'); await page.waitForFunction(() => !document.querySelector('dialog').open);
+  await page.click('[data-v=plan]'); await page.click('[data-t=camp]'); const c = await day(40); await page.fill('[name=date]', c); await page.click('[data-save]'); await page.waitForFunction(() => /Plan angepasst/.test(document.querySelector('#toast').textContent));
+  let l = await W(); assert.equal(l.filter((w) => w.date === c).length, 2); assert.equal(l.filter((w) => w.title === 'Mein Training').length, 1); assert.equal(l.filter((w) => w.date === pickd.date).length, 1);
+  await page.click('[data-t=sick]'); await page.click('[data-save]'); await page.waitForFunction(() => /Krank/.test(document.querySelector('main').textContent)); const t = await day(0), e = await day(2); l = await W(); assert.equal(l.filter((w) => w.auto && w.date >= t && w.date <= e).length, 0);
+  await page.click('[data-v=week]'); assert.match(await tx(page, 'main'), /Woche [12] von 1[67] · Grundlage/);
+  await page.click('[data-v=plan]'); await page.click('[data-a=planedit]'); await page.click('[data-del]'); await page.waitForFunction(() => /Plan erstellen/.test(document.querySelector('main').textContent)); l = await W(); assert.deepEqual(l.map((w) => w.title), ['Mein Training']);
+  assert.deepEqual(errs, []); await ctx.close();
+});
+
+test('Jahresplan laden: Auswahl, Hauptwettkampf, Plan daraus, neue Version ersetzt die alte', { skip, timeout: 90000 }, async () => {
+  const { page, errs, calls, ctx } = await open(), day = (n) => { const d = new Date(); d.setHours(12); d.setDate(d.getDate() + n); return iso(d); }, m0 = day(0).slice(0, 7), E = () => page.evaluate(async () => (await import('./js/store.js')).all('events')), W = () => page.evaluate(async () => (await import('./js/store.js')).all('workouts'));
+  const load = async (bars) => { await page.setInputFiles('[data-year]', { name: 'plan.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(yearXlsx(m0, 8, bars)) }); }, gone = () => page.waitForFunction(() => !document.querySelector('dialog').open);
+  const A = [[day(20), 5, 1, 1, 'Lager <b>Süd</b>'.replace(/</g, '&lt;')], [day(40), 4, 1, 1, 'Lager nur BB'], [day(60), 2, 1, 2, 'Pokal'], [day(120), 5, 1, 2, 'EM See TBC'], [day(30), 8, 0, 3], [day(19), 1, 1, 5]];
+  await nav(page, 'training'); await page.click('[data-a=year]'); await page.setInputFiles('[data-year]', { name: 'x.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('kaputt, aber lang genug für den Test') }); await page.waitForSelector('dialog .note.bad');
+  await load(A); await page.waitForSelector('[name=ygrp]'); assert.match(await tx(page, 'dialog'), /Lager <b>Süd<\/b>.*noch unsicher/); await page.click('[data-save]'); await page.waitForFunction(() => /Gruppe wählen/.test(document.querySelector('#toast').textContent)); await page.selectOption('[name=ygrp]', 'AA');
+  assert.equal(await page.locator('[data-y]:checked').count(), 3); assert.match(await page.locator('[name=ymain] option:checked').textContent(), /EM See/); await page.click('[data-save]'); await gone(); let e = await E(); assert.equal(e.length, 5); assert.deepEqual(e.filter((x) => x.prio === 'A').map((x) => x.name), ['EM See TBC']);
+  await page.click('[data-a=planedit]'); await page.click('[data-save]'); await page.waitForSelector('.season'); assert.equal((await W()).filter((w) => w.date === day(19)).length, 0); assert.equal((await W()).filter((w) => w.date === day(20)).length, 2);
+  await page.click(`[data-a=ev][data-id="jp:race:${day(60)}"]`); await page.fill('[name=name]', 'Mein Pokal'); await page.click('[data-save]'); await gone();
+  await page.click('[data-a=year]'); await load([[day(27), 5, 1, 1, 'Lager neu'], [day(60), 2, 1, 2, 'Pokal'], [day(127), 5, 1, 2, 'EM See']]); await page.waitForSelector('[data-y]'); assert.match(await tx(page, 'dialog'), /schon eingetragen/); await page.click('[data-save]'); await gone(); assert.match(await tx(page, '#toast'), /übernommen · Plan angepasst/);
+  e = await E(); assert.deepEqual(e.map((x) => x.name).sort(), ['EM See', 'Lager neu', 'Mein Pokal']); assert.equal((await W()).filter((w) => w.date === day(127)).length, 1); assert.equal(calls.length, 0, 'Datei bleibt auf dem Gerät'); assert.deepEqual(errs, []); await ctx.close();
+});
+
 test('Barcode: Produkt wird gefunden und gemerkt, unbekanntes lässt sich anlegen', { skip, timeout: 60000 }, async () => {
   const { page, ctx, calls } = await open();
   ctx.mock = (q) => (q.url().includes('4006381333931') ? { json: { product: { product_name: 'Riegel', brands: 'Test', serving_quantity: 40, nutriments: { 'energy-kcal_100g': 400, proteins_100g: 10, carbohydrates_100g: 60, fat_100g: 12 } } } } : { status: 404, json: {} });
@@ -120,7 +162,7 @@ test('Intervals.icu: holen, Werte ergänzen, Plan senden', { skip, timeout: 6000
 
 test('Saison, Rezept, Schweißtest, Blutwert, Backup ohne Schlüssel, zurückladen', { skip, timeout: 90000 }, async () => {
   const { page, errs, ctx } = await open();
-  await nav(page, 'training'); await page.click('[data-a=ev]'); await page.fill('[name=name]', 'Landesmeisterschaft'); await page.fill('[name=date]', `${new Date().getFullYear() + 1}-07-10`); await page.click('[data-save]'); await page.click('[data-a=season]'); await page.waitForSelector('.season button'); assert.equal(await page.locator('.season button').count(), 4);
+  await nav(page, 'training');
   await page.click('[data-a=newwk] >> nth=0'); await page.selectOption('[name=rep]', '4'); await page.click('[data-save]'); await page.click('[data-a=copyweek]'); await page.click('[data-a=cal][data-v=month]'); await page.waitForSelector('.month');
   await nav(page, 'mehr'); await page.click('[data-a=recipes]'); await page.click('[data-new]'); await addFood(page, 'Haferflocken', 80); await addFood(page, 'Banane', 100); await page.fill('[name=title]', 'Porridge'); await page.fill('[name=portions]', '1'); await page.click('[data-save]'); await page.waitForFunction(() => /1 gespeichert/.test(document.querySelector('main').textContent));
   await page.click('[data-a=sweat]'); await page.fill('[name=before]', '62,5'); await page.fill('[name=after]', '61,7'); await page.click('[data-save]'); await page.waitForFunction(() => /0,87 l je Stunde/.test(document.querySelector('dialog').textContent)); await page.click('[data-x]');
@@ -149,9 +191,10 @@ test('Handy und iPad: nichts ragt seitlich heraus', { skip, timeout: 90000 }, as
       w.push({ id: uid(), date: t, time: '15:30', sport: 'sail', title: 'Starttraining', min: 150, rpe: 7 }); await putMany('meals', m); await putMany('workouts', w); await putMany('body', b); await putMany('events', [{ id: uid(), name: 'Kieler Woche', date: addDays(t, 63), days: 4, prio: 'A' }]);
     });
     await page.reload(); await page.waitForSelector('.entry');
-    for (const v of ['heute', 'training', 'verlauf', 'mehr']) { await nav(page, v); await page.waitForTimeout(200); if (v === 'training') await page.click('[data-a=season]').catch(() => {}); if (v === 'verlauf') await page.click('[data-a=rng][data-n="28"]');
+    for (const v of ['heute', 'training', 'verlauf', 'mehr']) { await nav(page, v); await page.waitForTimeout(200); if (v === 'training') { await page.click('[data-v=plan]'); await page.click('[data-a=planedit]'); if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-planform.png` }); assert.ok(await page.evaluate(() => document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth)); await page.click('[data-save]'); await page.waitForSelector('.season'); if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-plan.png`, fullPage: true }); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await page.click('[data-v=week]'); } if (v === 'verlauf') await page.click('[data-a=rng][data-n="28"]');
       const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth); assert.ok(over <= 0, `${name}/${v}: ${over}px`); if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-${v}.png`, fullPage: true }); }
-    await nav(page, 'heute'); await page.click('.btn.pri[data-a=add]'); await page.fill('#q', 'brot'); await page.click('#hits [data-i="0"]'); await page.fill('#q', 'käse'); assert.ok(await page.evaluate(() => document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth)); if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-essen.png` });
+    await nav(page, 'heute'); await page.click('[data-a=ideas]'); assert.ok(await page.evaluate(() => document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth)); if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-ideen.png` }); await page.click('[data-x]');
+    await page.click('.btn.pri[data-a=add]'); await page.fill('#q', 'brot'); await page.click('#hits [data-i="0"]'); await page.fill('#q', 'käse'); assert.ok(await page.evaluate(() => document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth)); if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-essen.png` });
     assert.deepEqual(errs, []); await ctx.close();
   }
 });

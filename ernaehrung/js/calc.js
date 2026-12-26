@@ -152,17 +152,7 @@ export function rampWarning(workouts, mon) {
   return ratio > 1.3 ? { ratio, mean, now } : null;
 }
 
-export const PHASES = { base: ['Grundlage', '--s1'], build: ['Aufbau', '--s2'], race: ['Wettkampf', '--s4'], taper: ['Zuspitzen', '--s3'], rest: ['Pause', '--muted'] };
-// Saisonvorschlag rückwärts vom Hauptwettkampf
-export function seasonPlan(today, target) {
-  const weeks = Math.round(daysBetween(monday(today), monday(target)) / 7) + 1; // mit Wettkampfwoche
-  if (weeks < 4) return [];
-  const taper = weeks >= 8 ? 2 : 1, rest = weeks - taper, race = Math.round(rest * 0.2), build = Math.round(rest * 0.35), base = rest - race - build;
-  const out = []; let d = monday(today);
-  for (const [phase, n] of [['base', base], ['build', build], ['race', race], ['taper', taper]]) if (n > 0) { out.push({ phase, from: d, to: addDays(d, n * 7 - 1) }); d = addDays(d, n * 7); }
-  out[out.length - 1].to = target;
-  return out;
-}
+export const PHASES = { base: ['Grundlage', '--s1'], build: ['Aufbau', '--s2'], spec: ['Wettkampfnah', '--s4'], race: ['Wettkampf', '--s4'], peak: ['Feinschliff', '--fg'], taper: ['Zuspitzen', '--s3'], rest: ['Pause', '--muted'] };
 
 // ---- Nährstoffe ----
 export const NUTR = {

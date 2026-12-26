@@ -41,3 +41,23 @@ export async function readXlsx(buffer, onRow) {
     buf = buf.slice(a); if (done) return nr;
   }
 }
+
+// Kleine Tabelle ganz lesen, mit Hintergrundfarbe und verbundenen Zellen (für Jahrespläne).
+// → je Blatt { name, rows: Map(Zeile → Map(Spalte → { v, num, fill })) }, Zeilen ab 1, Spalten ab 0
+export async function readGrid(buffer) {
+  const list = entries(new Uint8Array(buffer)), text = async (n) => { const e = list.find((x) => x.name === n); if (!e) return ''; if (e.full > 3e7) throw new Error('Die Tabelle ist zu groß'); return new TextDecoder().decode(await bytes(e)); };
+  const at = (s, n) => s.match(new RegExp(`\\b${n}="([^"]*)"`))?.[1];
+  const S = [...(await text('xl/sharedStrings.xml')).matchAll(/<si>(.*?)<\/si>|<si\/>/gs)].map((m) => texts(m[1] || '')), st = await text('xl/styles.xml');
+  const fills = [...(st.match(/<fills\b.*?<\/fills>/s)?.[0] || '').matchAll(/<fill>(.*?)<\/fill>|<fill\/>/gs)].map((m) => { const c = m[1]?.match(/<fgColor\b[^>]*>/)?.[0]; if (!c || !/patternType="solid"/.test(m[1])) return ''; return at(c, 'rgb') ? at(c, 'rgb').slice(-6).toUpperCase() : at(c, 'theme') ? `t${at(c, 'theme')}${(+(at(c, 'tint') || 0)).toFixed(1)}` : `i${at(c, 'indexed')}`; });
+  const xf = [...(st.match(/<cellXfs\b.*?<\/cellXfs>/s)?.[0] || '').matchAll(/<xf\b[^>]*>/g)].map((m) => fills[+at(m[0], 'fillId')] || ''), out = [];
+  for (const e of list.filter((x) => /worksheets\/sheet\d+\.xml$/.test(x.name)).sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }))) {
+    const x = await text(e.name), rows = new Map();
+    for (const m of x.matchAll(/<c r="([A-Z]+)(\d+)"([^>]*?)(?:\/>|>(.*?)<\/c>)/gs)) {
+      const raw = m[4]?.match(/<v>([^<]*)<\/v>/)?.[1], t = at(m[3], 't'), v = t === 's' ? S[+raw] ?? '' : t === 'inlineStr' ? texts(m[4]) : plain(raw ?? ''), row = +m[2];
+      if (!rows.has(row)) rows.set(row, new Map()); rows.get(row).set(colNo(m[1]), { v: v.replace(/\s+/g, ' ').trim(), num: raw != null && (!t || t === 'n') ? +raw : null, fill: xf[+(at(m[3], 's') || 0)] || '' });
+    }
+    for (const m of x.matchAll(/<mergeCell ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g)) { const a = rows.get(+m[2])?.get(colNo(m[1])); if (!a || (+m[4] - m[2] + 1) * (colNo(m[3]) - colNo(m[1]) + 1) > 5000) continue; for (let r = +m[2]; r <= +m[4]; r++) for (let c = colNo(m[1]); c <= colNo(m[3]); c++) { if (!rows.has(r)) rows.set(r, new Map()); rows.get(r).set(c, r === +m[2] && c === colNo(m[1]) ? a : { ...a, m: true }); } }
+    out.push({ name: e.name, rows });
+  }
+  return out;
+}
