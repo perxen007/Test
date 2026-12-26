@@ -8,7 +8,7 @@ import * as L from './link.js';
 import * as P from './plan.js';
 import { readYearPlan, guessMain } from './yearplan.js';
 import { ALLERGENS, DIETS, mealTarget, suggest, scaled, webQuery, WEB } from './recipes.js';
-import { chart, resetCharts, wireCharts } from './charts.js';
+import { chart, resetCharts, wireCharts, formChart } from './charts.js';
 
 const $ = (s, r = document) => r.querySelector(s), main = $('#main'), dlg = $('#sheet');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -26,7 +26,7 @@ const slotOf = (t) => { const h = hOf(t) < 4 ? hOf(t) + 24 : hOf(t); return SLOT
 // Bereiche der Mahlzeitenliste. Ohne eigene Zuordnung (ältere Einträge) entscheidet die Uhrzeit; alles zwischen den Hauptmahlzeiten ist ein Snack.
 const KINDS = ['Frühstück', 'Mittagessen', 'Abendessen', 'Snacks'];
 const kindAt = (t) => [0, 3, 1, 3, 2, 3][slotOf(t)] ?? 3, kindOf = (m) => (KINDS[m.kind] ? m.kind : kindAt(m.time));
-const st = { view: 'heute', date: today(), week: C.monday(today()), cal: 'week', range: 7 };
+const st = { view: 'heute', date: today(), week: C.monday(today()), cal: 'week', range: 7, fit: 91 };
 
 let tt; const toast = (m) => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => t.classList.remove('on'), 3200); };
 const fail = (e) => { console.warn(e); toast(e?.name === 'QuotaExceededError' ? 'Der Speicher des Geräts ist voll' : e?.message || 'Das hat nicht geklappt'); };
@@ -521,19 +521,20 @@ function openEv(e, type = 'race') {
     on('[data-del]', async () => { if (!confirm('Termin löschen?')) return; await del('events', n.id); let m = ''; try { m = await replanNote(); } catch { /* Plan bleibt */ } close(); render(); toast('Gelöscht' + m); });
   });
 }
-async function takeIn(list) { // Trainings übernehmen
+async function takeIn(list, since = '') { // Trainings übernehmen; ältere als „since“ ergänzen nur schon vorhandene
   let added = 0, dup = 0;
-  for (const w of list) { const r = L.assign(w, all('workouts')); if (r.dup) { dup++; continue; } await put('workouts', r.rec); added++; }
+  for (const w of list) { const r = L.assign(w, all('workouts')); if (r.dup) { dup++; const d = r.dup.done; if (d && w.done.tl && d.tl !== w.done.tl) await put('workouts', { ...r.dup, done: { ...d, tl: w.done.tl } }); continue; } if (w.date < since) continue; await put('workouts', r.rec); added++; }
   return `${added} übernommen${dup ? `, ${dup} schon vorhanden` : ''}`;
 }
 // ---- Intervals.icu: holen (auf Knopfdruck beliebig weit zurück, sonst still beim Öffnen) ----
 const icuRange = () => sel('icudays', 365, [[28, 'Letzte 4 Wochen'], [90, 'Letzte 3 Monate'], [365, 'Letztes Jahr'], [1095, 'Letzte 3 Jahre']]);
 let icuBusy = false;
-async function icuSync(days, auto = false) {
-  const key = secrets().icu, t = today(), skip = auto ? kv('icuSkip', []) : [], r = await L.icuActivities(key, t, days), w = await L.icuWellness(key, t, days), list = r.list.filter((x) => !skip.includes(x.ext));
-  const n0 = all('workouts').filter((x) => x.done).length, msg = await takeIn(list), full = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== ''));
+async function icuSync(days, auto = false) { // einmalig ein Jahr zurück, um die Belastungswerte schon geholter Trainings zu ergänzen
+  const old = auto && !kv('icuTl'), since = old ? C.addDays(today(), -days) : ''; const wd = days; if (old) days = 365;
+  const key = secrets().icu, t = today(), skip = auto ? kv('icuSkip', []) : [], r = await L.icuActivities(key, t, days), w = await L.icuWellness(key, t, wd), list = r.list.filter((x) => !skip.includes(x.ext));
+  const n0 = all('workouts').filter((x) => x.done).length, msg = await takeIn(list, since), full = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== ''));
   if (w.length) await putMany('body', w.map((x) => ({ ...full(x), ...full(body(x.id)), id: x.id, date: x.id }))); // selbst Eingetragenes geht vor
-  await setKv('icuLast', Date.now()); return { msg, n: list.length, added: all('workouts').filter((x) => x.done).length - n0, hidden: r.hidden, last: list.map((x) => x.date).sort().at(-1) };
+  if (days >= 365) await setKv('icuTl', 1); await setKv('icuLast', Date.now()); return { msg, n: list.length, added: all('workouts').filter((x) => x.done).length - n0, hidden: r.hidden, last: list.map((x) => x.date).sort().at(-1) };
 }
 async function icuFetch(b) {
   if (icuBusy) return toast('Holt gerade schon Daten'); const days = +val('icudays'), g = sheetGen, name = b.textContent; icuBusy = b.disabled = true; b.textContent = 'Holt Daten …'; let r;
@@ -601,6 +602,16 @@ async function openImport() {
 }
 
 // ================= Verlauf =================
+// Fitness-Kurve wie bei Intervals.icu, mit Blick auf die nächsten zwei Wochen
+const fitRead = (p) => { const z = C.zoneOf(Math.round(p.form)); return `<div class="fitr"><span class="muted">${p.date === today() ? 'Heute' : dShort(p.date)}${p.date > today() ? '<br><span class="small">nach Plan</span>' : ''}</span>${[['Fitness', p.fit, '--s1'], ['Ermüdung', p.fat, '--s2'], ['Form', p.form, '--fg']].map(([n, v, c]) => `<span><i style="background:var(${c})"></i>${n}<br><b>${de(Math.round(v) || 0)}</b></span>`).join('')}</div><p class="small"><i class="zdot" style="background:var(${z[2]})"></i><b>${z[1]}:</b> ${z[3]}</p>`; };
+function fitCard() {
+  const n = st.fit, t = today(), all_ = all('workouts'), done = all_.filter(C.isDone).map((w) => w.date).sort(); if (!done.length) return '<section class="card"><h2>Fitness und Form</h2><p class="muted">Erscheint, sobald Trainings erledigt sind. Alte Trainings holst du unter „Training“ → „Training holen“.</p></section>';
+  const pts = C.formCurve(all_, C.addDays(t, 1 - n), C.addDays(t, 14)), now = pts.find((p) => p.date === t), own = all_.filter((w) => w.done && !(w.done.tl > 0) && w.date >= pts[0].date).length;
+  return `<section class="card fitc"><div class="row"><h2 class="grow" style="min-width:150px">Fitness und Form</h2><div class="seg">${[[42, '6 Wo.'], [91, '3 Mon.'], [182, '6 Mon.'], [365, '1 Jahr']].map(([k, l]) => `<button data-a="fitrng" data-n="${k}" aria-pressed="${k === n}">${l}</button>`).join('')}</div></div>
+    <div id="fitr" aria-live="polite">${fitRead(now)}</div>${formChart({ pts, today: t, zones: C.ZONES, narrow: innerWidth < 700 })}
+    <details><summary class="small muted">Was bedeutet das?</summary><p class="small"><b>Fitness</b> ist dein Training der letzten sechs Wochen, <b>Ermüdung</b> das der letzten Woche. <b>Form</b> ist der Unterschied. Tippe in die Kurve, um einen Tag abzulesen. Gestrichelt ist die Vorschau aus deinem Plan.</p><p class="small" style="margin-top:6px">${own ? `Bei ${own} ${own === 1 ? 'Training' : 'Trainings'} im Zeitraum ist die Belastung aus Dauer und Anstrengung geschätzt, der Rest kommt von Intervals.icu. ` : ''}Die Zahlen können deshalb leicht von Intervals.icu abweichen. Die Kurve kennt weder Schlaf noch Schule oder Stress. Wie du dich fühlst, zählt mehr.${C.daysBetween(done[0], t) < 42 ? ' Aussagekräftig wird sie nach etwa sechs Wochen mit Training.' : ''}</p></details>
+    <details><summary class="small muted">Zahlen anzeigen</summary><div class="scroll"><table><thead><tr><th>Tag</th><th>Fitness</th><th>Ermüdung</th><th>Form</th><th>Bereich</th></tr></thead><tbody>${pts.filter((p, i) => n <= 42 || (pts.length - 1 - i) % 7 === 0).map((p) => `<tr><td>${dShort(p.date)}</td><td>${de(Math.round(p.fit))}</td><td>${de(Math.round(p.fat))}</td><td>${de(Math.round(p.form) || 0)}</td><td>${C.zoneOf(Math.round(p.form))[1]}</td></tr>`).join('')}</tbody></table></div></details></section>`;
+}
 function sailHist(days) { // Werte aus der Analyse, ohne Trainingsvorschlag
   const l = all('workouts').filter((w) => w.done?.sail && w.date >= days[0] && w.date <= days.at(-1)); if (!l.length) return '';
   const v = (k, f = (x) => x) => days.map((d) => { const x = l.filter((w) => w.date === d && Number.isFinite(w.done.sail[k])).map((w) => f(w.done.sail[k])); return x.length ? x.reduce((a, b) => a + b, 0) / x.length : null; }), loss = v('tackLoss'), up = v('vmgUp', (x) => Math.abs(x));
@@ -613,10 +624,10 @@ function vHistory() {
   const labs = all('labs').sort((a, b) => b.date.localeCompare(a.date));
   const EA = { low: 'zu niedrig', watch: 'eher knapp', ok: 'in Ordnung', unknown: `noch offen, ${ea.n} von 4 nötigen vollständigen Tagen` }[ea.level];
   return `<div class="head"><div><h1>Verlauf</h1></div><div class="row"><div class="seg">${[7, 28, 90].map((x) => `<button data-a="rng" data-n="${x}" aria-pressed="${x === n}">${x} Tage</button>`).join('')}</div><button class="btn" data-a="csv">CSV</button></div></div>${eaNote()}
+  ${fitCard()}
   <div class="cols"><div>
     <section class="card"><h2>${hideK() ? 'Kohlenhydrate' : 'Energie'}</h2>${hideK() ? chart({ title: 'Kohlenhydrate je Tag', dates: days, unit: 'g', series: [{ name: 'Gegessen', color: '--s1', type: 'bar', v: inf.map((x) => (x.has ? x.e.c : null)) }], band: inf.map((x) => x.n.cRange) }) : chart({ title: 'Energie je Tag', dates: days, unit: 'kcal', series: [{ name: 'Gegessen', color: '--s1', type: 'bar', v: inf.map((x) => (x.has ? x.e.kcal : null)) }], band: inf.map((x) => x.n.range) })}</section>
     <section class="card"><h2>Trainingsbelastung</h2>${chart({ title: 'Belastung je Tag', dates: days, series: [{ name: 'Belastung (Minuten × Anstrengung)', color: '--s2', type: 'bar', v: F('load') }] })}</section>
-    <section class="card"><h2>Fitness, Ermüdung, Form</h2>${chart({ title: 'Fitness, Ermüdung und Form', dates: days, dec: 0, series: [{ name: 'Fitness (42 Tage)', color: '--s1', type: 'line', dots: false, v: F('fit') }, { name: 'Ermüdung (7 Tage)', color: '--s2', type: 'line', dots: false, v: F('fat') }, { name: 'Form', color: '--s3', type: 'line', dots: false, v: F('form') }] })}<p class="muted small">Form über 0 heißt erholt, deutlich unter 0 heißt viel Belastung. Aussagekräftig erst nach etwa sechs Wochen mit eingetragenem Training.</p></section>
     ${sailHist(days)}
     <section class="card"><h2>Schlaf</h2>${chart({ title: 'Schlaf je Tag', dates: days, unit: 'h', dec: 1, series: [{ name: 'Schlaf', color: '--s3', type: 'bar', v: B('sleep') }] })}</section>
     <section class="card"><h2>Ruhepuls</h2>${chart({ title: 'Ruhepuls', dates: days, unit: '/min', zero: false, series: [{ name: 'Ruhepuls', color: '--s4', type: 'line', join: true, v: B('hr') }] })}</section>
@@ -746,7 +757,7 @@ const ACT = {
   soften: async (b) => { await putMany('workouts', onDay('workouts', today()).filter((w) => !w.done && !w.was && w.min > 0).map((w) => C.soften(w, b.dataset.l))); render(); toast(b.dataset.l === 'rest' ? 'Training gestrichen. Gute Erholung!' : 'Training gekürzt und lockerer'); },
   unsoften: async () => { await putMany('workouts', onDay('workouts', today()).filter((w) => w.was).map(C.unsoften)); render(); }, water: waterSheet,
   drink: async (b) => { const x = body(st.date); await put('body', { ...x, drink: Math.max(0, (x.drink || 0) + +b.dataset.n) }); render(); },
-  cal: (b) => { st.cal = b.dataset.v; render(); }, rng: (b) => { st.range = +b.dataset.n; render(); }, pick: (b) => { st.week = C.monday(b.dataset.d); st.cal = 'week'; render(); scrollTo(0, 0); },
+  cal: (b) => { st.cal = b.dataset.v; render(); }, fitrng: (b) => { st.fit = +b.dataset.n; render(); }, rng: (b) => { st.range = +b.dataset.n; render(); }, pick: (b) => { st.week = C.monday(b.dataset.d); st.cal = 'week'; render(); scrollTo(0, 0); },
   wknav: (b) => { const n = +b.dataset.n; if (!n) st.week = C.monday(today()); else if (st.cal === 'week') st.week = C.addDays(st.week, 7 * n); else { const m = C.fromIso(C.addDays(st.week, 3)); st.week = C.monday(C.iso(new Date(m.getFullYear(), m.getMonth() + n, 4, 12))); } render(); },
   copyweek: async () => { const l = all('workouts').filter((w) => w.date >= st.week && w.date <= C.addDays(st.week, 6) && (w.min || 0) > 0); need1(l.length, 'In dieser Woche ist nichts geplant'); const nx = C.addDays(st.week, 7); if (all('workouts').some((w) => w.date >= nx && w.date <= C.addDays(nx, 6)) && !confirm('In der nächsten Woche steht schon Training. Trotzdem dazu kopieren?')) return; await putMany('workouts', l.map(({ done, ext, auto, ...w }) => ({ ...w, id: uid(), date: C.addDays(w.date, 7) }))); st.week = nx; render(); toast(`${l.length} Einheiten kopiert`); },
   backup: () => save(`kombuese-backup-${today()}.json`, backup(), 'application/json'),
@@ -764,7 +775,7 @@ main.addEventListener('change', async (e) => {
 function route() { const v = location.hash.slice(1); st.view = VIEWS[v] ? v : 'heute'; if (dlg.open) close(); render(); scrollTo(0, 0); }
 addEventListener('hashchange', route);
 let lastDay = today(); document.addEventListener('visibilitychange', () => { if (!document.hidden) { icuAuto(); vakAuto(); } if (!document.hidden && today() !== lastDay) { if (st.date === lastDay) st.date = today(); lastDay = today(); if (!dlg.open) render(); } });
-wireCharts(main, $('#tip'));
+wireCharts(main, $('#tip'), (p) => { $('#fitr').innerHTML = fitRead(p); });
 onOtherTab(async () => { await loadAll().catch(() => {}); useCache = null; if (!dlg.open) render(); });
 try { await loadAll(); route(); icuAuto(); setTimeout(vakAuto, 800); } catch (e) { console.error(e); main.innerHTML = '<div class="note bad"><b>Die Daten lassen sich nicht öffnen.</b> Im privaten Modus des Browsers kann die App nichts speichern. Sonst die App schließen und neu öffnen.</div>'; }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch((e) => console.warn(e));
