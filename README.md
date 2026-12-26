@@ -128,6 +128,7 @@ Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt
 - **Morgen-Check:** Schlaf, Müdigkeit, Muskelkater, Schmerzen, krank; schlägt bei Bedarf leichteres Training oder Pause vor (`readiness` in `calc.js`).
 - **Belastung einstellen:** 50 bis 120 % für eine Woche oder alles ab einer Woche, jederzeit zurück (`setEase`, `EASE` in `plan.js`). Schwerer heißt nur mehr Umfang, mit Grenze gegen Sprünge.
 - **Fitness und Form:** Kurve im Verlauf mit Bereichen und zwei Wochen Vorschau (`formCurve`, `ZONES` in `calc.js`, `formChart` in `charts.js`). Belastung von Intervals.icu, sonst aus Dauer und Anstrengung geschätzt.
+- **Wetter:** Vorhersage im Wochenplan mit Wind und Böen von Open-Meteo, Ort je Trainingslager und Wettkampf (`weather.js`).
 - **Plan senden:** geplante Einheiten der nächsten 14 Tage gehen auf Knopfdruck an den Kalender von Intervals.icu (von dort an Garmin); Gestrichenes wird dort gelöscht, nur Eigenes (`icuDiff` in `link.js`).
 - **Wassertage:** Tage mit erledigtem Segeln je Saison, dazu geplante. Kennzahlen aus der Vakaros Analyse stehen an der Einheit und im Verlauf; `../#s=<Kennung>` öffnet die Session.
 - **Jahresplan laden:** Excel-Kalender (.xlsx) mit Datumszeile je Monat, farbigen Balken und Farblegende; Vorschau vor dem Übernehmen, nur lokal.
