@@ -290,3 +290,32 @@ test('Wettkampf-Essen: Vortag, Wettkampftag, Erholung nach Priorität', async ()
   assert.deepEqual(R.racePlan(p, { prio: 'A' }).eve.c, [420, 480]); assert.deepEqual([R.raceWhen('eve', 2), R.raceWhen('eve', 1), R.raceWhen('race', 0), R.raceWhen('race', 2), R.raceWhen(undefined, 0)], ['before', null, 'before', 'after', null]);
   const m = K.fillMenu({ days: ['a'], kinds: [2], needOf: () => rest }).menu; assert.equal(K.resize(m, ['a'], () => rest).n, 0); const s = K.resize(m, ['a'], () => ({ ...rest, kcal: rest.kcal * 1.5 })); assert.equal(s.n, 1); assert.ok(s.menu.a[2].items[0].g > m.a[2].items[0].g);
 });
+
+test('Abgleich: neuere Änderung gewinnt, je Feld, Löschen, doppelte Aktivität', async () => {
+  const M = await import('../ernaehrung/js/merge.js'), st = (o) => Object.fromEntries(['kv', 'meals', 'workouts', 'body'].map((s) => [s, new Map((o[s] || []).map((r) => [r.id, r]))]));
+  const S1 = (s, r, old, t) => M.stamp(s, r, old, old && M.shot(s, old), t);
+  const b0 = S1('body', { id: 'd', drink: 250 }, null, 10), bA = S1('body', { ...b0, drink: 500 }, b0, 20), bB = S1('body', { ...b0, sleep: 8 }, b0, 30), m = M.mergeRec('body', bA, bB); assert.equal(m.drink, 500); assert.equal(m.sleep, 8); assert.equal(M.canon(m), M.canon(M.mergeRec('body', bB, bA)));
+  assert.equal(S1('body', { id: 'd', drink: 250 }, b0, 99).u, 10, 'Unverändertes behält die Zeit');
+  const g0 = S1('kv', { id: 'goals', v: [{ id: 'a', t: 1 }, { id: 'b', t: 1 }] }, null, 10), gA = S1('kv', { id: 'goals', v: [{ id: 'b', t: 1 }] }, g0, 20), gB = S1('kv', { id: 'goals', v: [...g0.v, { id: 'c', t: 1 }] }, g0, 15); assert.deepEqual(M.mergeRec('kv', gA, gB).v.map((x) => x.id).sort(), ['b', 'c'], 'gelöschtes Ziel kommt nicht zurück');
+  const p = M.mergeRec('kv', { id: 'plan', v: { a: 1, x: 1 }, u: 5 }, { id: 'plan', v: { b: 1 }, u: 6 }); assert.deepEqual(p.v, { b: 1 });
+  const L = st({ meals: [{ id: 'm', t: 1, u: 10 }] }), d = M.mergeState(L, { kv: [{ id: 'tomb', v: { 'meals|m': 20 } }] }); assert.deepEqual(d.del, [['meals', 'm']]);
+  assert.equal(M.mergeState(st({ meals: [{ id: 'm', u: 30 }] }), { kv: [{ id: 'tomb', v: { 'meals|m': 20 } }] }).del.length, 0, 'spätere Änderung überlebt'); assert.equal(M.mergeState(st({ kv: [{ id: 'tomb', v: { 'meals|m': 20 } }] }), { meals: [{ id: 'm', u: 10 }] }).put.length, 0);
+  const w = M.mergeState(st({ workouts: [{ id: 'z', ext: 'i:1', done: { min: 60 }, u: 1 }] }), { workouts: [{ id: 'q', ext: 'i:1', planned: false, done: { min: 60, sail: 1 }, u: 1 }] }, 50); assert.deepEqual(w.put.filter(([s]) => s === 'workouts').map(([, r]) => [r.id, r.done.sail]), [['z', 1]]); assert.ok(w.put.some(([, r]) => r.v?.['workouts|q'] === 50));
+});
+
+test('Abgleich: zufällige Änderungen, alle Geräte enden gleich', async () => {
+  const M = await import('../ernaehrung/js/merge.js'); let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n; };
+  const flat = (d) => M.canon(Object.fromEntries(Object.entries(d).map(([s, m]) => [s, [...m.values()].sort((a, b) => (a.id < b.id ? -1 : 1))])));
+  for (let run = 0; run < 60; run++) {
+    const D = [0, 1, 2].map(() => ({ kv: new Map(), meals: new Map(), workouts: new Map(), body: new Map() })); let t = 100;
+    const write = (d, s, r) => { const o = d[s].get(r.id), dead = d.kv.get('tomb')?.v[`${s}|${r.id}`] || 0; d[s].set(r.id, M.stamp(s, r, o, o && M.shot(s, o), Math.max(t, dead + 1))); };
+    const take = (d, from) => { const m = M.mergeState(d, Object.fromEntries(Object.entries(from).map(([s, x]) => [s, structuredClone([...x.values()])])), t); for (const [s, id] of m.del) d[s].delete(id); for (const [s, r] of m.put) d[s].set(r.id, r); };
+    for (let i = 0; i < 60; i++) {
+      t += rnd(3); const d = D[rnd(3)], id = 'x' + rnd(4), o = rnd(6);
+      if (o === 0) write(d, 'meals', { id, a: rnd(5) }); else if (o === 1) write(d, 'body', { ...d.body.get(id), id, ['f' + rnd(3)]: rnd(5) }); else if (o === 2) { const v = { ...d.kv.get('menu')?.v }; if (rnd(3)) v[id] = rnd(5); else delete v[id]; write(d, 'kv', { id: 'menu', v }); }
+      else if (o === 3) write(d, 'workouts', { id, ext: 'i:' + rnd(3), done: { min: rnd(4) } }); else if (o === 4) { const s = ['meals', 'workouts'][rnd(2)], r = d[s].get(id); if (r) { d[s].delete(id); d.kv.set('tomb', { id: 'tomb', v: { ...d.kv.get('tomb')?.v, [`${s}|${id}`]: Math.max(t, r.u) } }); } } else take(d, D[rnd(3)]);
+    }
+    for (let i = 0; i < 6; i++) { t += 5; for (const a of D) for (const b of D) if (a !== b) take(a, b); }
+    assert.equal(flat(D[0]), flat(D[1])); assert.equal(flat(D[1]), flat(D[2])); const ex = [...D[0].workouts.values()].map((x) => x.ext); assert.equal(new Set(ex).size, ex.length);
+  }
+});

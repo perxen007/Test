@@ -1,6 +1,7 @@
 // Oberfläche der Kombüse: Heute, Essen, Training, Wettkampf, Verlauf, Mehr. Alle Eingaben bleiben lokal (store.js).
 import * as C from './calc.js';
 import { BASE, search, matchAi, importTable, importXlsx } from './foods.js';
+import * as Y from './sync.js';
 import { S, all, kv, setKv, put, putMany, del, loadAll, onOtherTab, backup, restore, uid } from './store.js';
 import { MODELS, OR_MODELS, isOr, shrink, recognize, ideas } from './ai.js';
 import { checkEan, lookup, searchOff, scanCamera } from './barcode.js';
@@ -415,9 +416,11 @@ function planned(p) { // nur rechnen, nichts speichern
 async function replan(p0 = plan()) {
   if (!p0) return null; const { r, p, keep, ws, from } = planned(p0);
   need1(r.weeks.length, 'Der Hauptwettkampf muss 4 bis 60 Wochen nach dem Start liegen');
-  for (const w of ws) if (w.auto && !w.done && w.date >= from) await del('workouts', w.id);
-  for (const x of all('phases')) if (x.plan || (x.from <= p.target && x.to >= p.start)) await del('phases', x.id);
-  const used = new Set(keep.map((w) => w.id)); await putMany('workouts', r.workouts.map((w) => (used.has(w.id) ? { ...w, id: uid() } : w))); await putMany('phases', r.mesos.map((m) => ({ ...m, plan: true, id: uid() }))); await setKv('plan', p); return r;
+  // Feste Kennungen und nur echte Änderungen: So bleibt beim Abgleich erhalten, was am anderen Gerät schon erledigt ist
+  const used = new Set(keep.map((w) => w.id)), nw = r.workouts.map((w) => (used.has(w.id) ? { ...w, id: uid() } : w)), np = r.mesos.map((m) => ({ ...m, plan: true, id: `p:${m.from}` })), ids = new Set([...nw, ...np].map((x) => x.id));
+  for (const w of ws) if (w.auto && !w.done && w.date >= from && !ids.has(w.id)) await del('workouts', w.id);
+  for (const x of all('phases')) if ((x.plan || (x.from <= p.target && x.to >= p.start)) && !ids.has(x.id)) await del('phases', x.id);
+  await putMany('workouts', nw); await putMany('phases', np); await setKv('plan', p); return r;
 }
 const replanNote = async () => { if (!plan() || plan().target < today()) return ''; await replan(); return ' · Plan angepasst'; };
 function vPlan() {
@@ -951,9 +954,40 @@ function vMore() {
     <section class="card"><h2>Verbindungen</h2><div class="list">${item('ai', 'KI-Erkennung', aiKey() ? `${isOr(aiModel()) ? 'OpenRouter' : 'Claude'} eingerichtet · diesen Monat etwa ${de(cost, 2)} $ verbraucht` : 'Noch nicht eingerichtet, für Foto und Text nötig')}${item('wxset', 'Wetter', kv('wxHome') ? `Vorhersage für ${esc(kv('wxHome').name)} im Wochenplan` : 'Noch kein Ort gewählt')}${item('icu', 'Intervals.icu / Garmin', secrets().icu ? `Verbunden${kv('icuLast') ? ` · zuletzt geholt ${new Date(kv('icuLast')).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}` : ', noch nichts geholt'}` : 'Noch nicht eingerichtet')}<a class="wk" href="../" style="color:inherit;text-decoration:none"><b>Vakaros Analyse öffnen</b><br><span class="muted small">Segel-Sessions auswerten</span></a></div></section>
   </div><div>
     <section class="card"><h2>Lebensmittel</h2><div class="list">${item('recipes', 'Rezepte', `${S.recipes.size} gespeichert`)}${item('foods', 'Eigene Lebensmittel', `${S.foods.size} gespeichert`)}${item('bls', 'Lebensmitteltabelle laden', bls ? `${de(bls.foods.length)} Lebensmittel aus ${esc(bls.name)}` : `Eingebaut sind ${BASE.length} Grundlebensmittel; mit der BLS-Tabelle werden es über 7000`)}</div></section>
-    <section class="card"><h2>Daten</h2><p class="muted small">Alles liegt nur auf diesem Gerät. Bitte regelmäßig sichern.</p><div class="row" style="margin-top:10px"><button class="btn" data-a="backup">Backup sichern</button><label class="btn">Backup laden<input type="file" accept=".json,application/json" data-c="restore"></label></div></section>
+    <section class="card"><h2>Daten</h2><div class="list">${item('sync', 'Handy und iPad abgleichen', syncLine())}</div><p class="muted small" style="margin-top:10px">${kv('sync') ? 'Der Abgleich ersetzt kein Backup: Löschst du etwas, ist es auf allen Geräten weg.' : 'Alles liegt nur auf diesem Gerät. Bitte regelmäßig sichern.'}</p><div class="row" style="margin-top:10px"><button class="btn" data-a="backup">Backup sichern</button><label class="btn">Backup laden<input type="file" accept=".json,application/json" data-c="restore"></label></div></section>
     <section class="card"><h2>Grundlagen und Grenzen</h2><p class="small">Protein, Fett und Kohlenhydrate im Training nach Reber, Paediatrica 2022. Grundumsatz nach Schofield 1985. Kohlenhydrate je Trainingstag nach Burke 2011, für Jugendliche nur ein Anhaltspunkt. Der Trainingsplan folgt der üblichen Einteilung in Blöcke mit leichten Wochen und ist ein Vorschlag, kein Trainerersatz. Energieverfügbarkeit nach IOC 2023. Protein und Energieverfügbarkeit abgeglichen mit der Übersicht von Everett, Nutrients 2025. Nährstoff-Richtwerte nach EFSA 2017, dazu nach DGE: Eisen (2023), Jod (2025), Vitamin D und Kalzium für Jugendliche. Die 16 mg Eisen für Mädchen und Frauen gelten mit Periode, ohne sind es 11 mg. Eisenpräparate nur nach Bluttest und mit ärztlichem Rat. Die eingebauten Nährwerte sind gerundete Richtwerte. Ladbare Tabelle: Bundeslebensmittelschlüssel 4.0, Max Rubner-Institut, CC BY 4.0.</p><p class="small" style="margin-top:8px">Die App ersetzt keine Ernährungsberatung und keinen Arzt. Wenn Essen Stress macht, die Periode ausbleibt oder du ständig müde bist, sprich mit jemandem, dem du vertraust. Hilfe zu Essstörungen: bzga-essstoerungen.de</p><p style="margin-top:12px"><a class="btn" href="quellen.html">Alle Quellen mit Links</a></p></section>
   </div></div>`;
+}
+// ---- Abgleich zwischen Geräten ----
+const syncAt = () => { const t = Y.state.at || kv('sync')?.at; return t ? new Date(t).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : null; };
+const syncLine = () => (!kv('sync') ? 'Noch nicht eingerichtet' : Y.state.error && Y.state.error.code !== 'net' ? `⚠️ ${esc(Y.state.error.message)}` : syncAt() ? `Verbunden · zuletzt ${syncAt()}` : 'Verbunden');
+let syncTodo = false; // andere Geräte haben etwas geändert, aber gerade wird getippt
+function syncShow() { useCache = null; const a = document.activeElement; if (dlg.open || drag || (main.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && !['checkbox', 'radio'].includes(a.type))) { syncTodo = true; return; } syncTodo = false; render(); }
+const syncLater = () => setTimeout(() => { if (syncTodo) syncShow(); }, 50); main.addEventListener('focusout', syncLater); dlg.addEventListener('close', syncLater);
+function syncSheet(old = {}) {
+  const c = kv('sync');
+  if (c) return sheet('Handy und iPad abgleichen', `<p><b>${Y.state.error ? esc(Y.state.error.message) : 'Dieses Gerät ist verbunden.'}</b></p><p class="muted small">Speicher: ${esc(c.repo)}${syncAt() ? ` · zuletzt abgeglichen ${syncAt()}` : ''}</p><p style="margin-top:8px">Die App gleicht beim Öffnen und kurz nach Änderungen ab. Ohne Internet holt sie es später nach.</p><p class="muted small">Nicht übertragen werden die Schlüssel für KI und Intervals.icu, die geladene Lebensmitteltabelle und die Darstellung hell/dunkel.</p>`, '<button class="btn pri" data-now>Jetzt abgleichen</button><button class="btn bad" data-off>Gerät trennen</button>', () => {
+    on('[data-now]', async (_, b) => { b.disabled = true; b.textContent = 'Gleicht ab …'; const g = sheetGen; try { const r = await Y.syncNow(); toast(!r ? 'Der Abgleich läuft gerade schon' : r.n ? `Fertig, ${r.n} ${r.n === 1 ? 'Änderung' : 'Änderungen'} geholt` : 'Alles ist aktuell'); } finally { if (g === sheetGen) syncSheet(); } });
+    on('[data-off]', async () => { if (!confirm('Dieses Gerät trennen? Deine Einträge bleiben hier. Der Stand im Speicher bleibt auch.')) return; await Y.disconnect(); close(); render(); });
+  });
+  sheet('Handy und iPad abgleichen', `<p>Deine Daten werden auf dem Gerät verschlüsselt und in deinem privaten GitHub-Speicher abgelegt. Lesen kann sie nur, wer dein Passwort hat.</p>
+    <ol><li><a href="https://github.com/new?name=kombuese-daten&visibility=private" target="_blank" rel="noopener">Privaten Speicher anlegen</a>: Name <b>kombuese-daten</b>, <b>Private</b> wählen, unten bestätigen.</li><li><a href="https://github.com/settings/personal-access-tokens/new?name=Kombuese&contents=write" target="_blank" rel="noopener">Zugangsschlüssel anlegen</a>: bei „Repository access“ <b>„Only select repositories“</b> und nur kombuese-daten wählen. Bei „Permissions“ <b>Contents: Read and write</b>. Dann den Schlüssel kopieren.</li><li>Hier alles eintragen. Auf dem zweiten Gerät <b>dieselben drei Angaben</b> eintragen.</li></ol>
+    ${field('Speicher', inp('repo', old.repo, 'autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="dein-name/kombuese-daten"'))}${field('Zugangsschlüssel', `<input name="token" type="password" autocomplete="off" value="${esc(old.token || '')}" placeholder="github_pat_…">`)}${field('Passwort für deine Daten', `<input name="pass" type="password" autocomplete="off" value="${esc(old.pass || '')}">`, 'Mindestens 12 Zeichen, am besten mehrere Wörter. Nicht dein GitHub-Passwort.')}
+    <label class="chk"><input type="checkbox" data-see> Schlüssel und Passwort anzeigen</label><p class="note"><b>Schreib das Passwort auf.</b> Niemand kann es zurücksetzen. Ohne Passwort ist der Stand im Speicher nicht mehr lesbar.</p>`, '<button class="btn pri" data-go>Verbinden</button>', () => {
+    dlg.querySelector('[data-see]').onchange = (e) => ['token', 'pass'].forEach((n) => { dlg.querySelector(`[name=${n}]`).type = e.target.checked ? 'text' : 'password'; });
+    on('[data-go]', async (_, b) => {
+      const repo = Y.repoName(val('repo')), token = val('token'), pass = val('pass'); need1(repo, 'Der Speicher heißt so: dein-name/kombuese-daten'); need1(/^github_pat_\w+$/.test(token), 'Der Zugangsschlüssel beginnt mit „github_pat_“'); need1(pass.length >= 12, 'Das Passwort braucht mindestens 12 Zeichen');
+      b.disabled = true; b.textContent = 'Prüft …'; const g = sheetGen; let r; try { r = await Y.check({ repo, token, pass }); } finally { b.disabled = false; b.textContent = 'Verbinden'; } if (g === sheetGen) syncChoose(r, { repo, token, pass });
+    });
+  });
+}
+function syncChoose(r, x) {
+  const go = async (b, replace) => { dlg.querySelectorAll('.sf button').forEach((y) => { y.disabled = true; }); b.textContent = 'Gleicht ab …'; const g = sheetGen; let e; try { await Y.connect(r, replace); if (r.others && !replace) await replanNote().catch(() => ''); } catch (z) { e = z; } useCache = null; if (g === sheetGen) close(); render(); if (e) throw e; toast(r.others ? 'Verbunden. Beide Geräte haben jetzt denselben Stand.' : 'Verbunden. Richte jetzt das zweite Gerät ein.'); };
+  if (!r.others) return sheet('Erstes Gerät', `<p>Im Speicher liegt noch nichts. Der Stand von <b>diesem Gerät</b> wird hochgeladen.</p>${field('Passwort noch einmal eingeben', '<input name="pass2" type="password" autocomplete="off">')}`, '<button class="btn pri" data-go>Hochladen</button><button class="btn" data-back>Zurück</button>', () => { on('[data-go]', async (_, b) => { need1(val('pass2') === x.pass, 'Die Passwörter sind nicht gleich'); await go(b, false); }); on('[data-back]', () => syncSheet(x)); });
+  if (!Y.hasData()) return sheet('Zweites Gerät', '<p>Das Passwort stimmt. Der Stand aus dem Speicher wird jetzt geholt.</p>', '<button class="btn pri" data-go>Daten holen</button>', () => on('[data-go]', (_, b) => go(b, true)));
+  sheet('Welcher Stand soll gelten?', '<p>Im Speicher liegen schon Daten, und auf diesem Gerät auch.</p><div class="note"><b>Stand aus dem Speicher übernehmen</b><p>Richtig, wenn du hier nur etwas ausprobiert hast. Die Einträge auf <b>diesem Gerät</b> werden ersetzt.</p></div><div class="note"><b>Beides zusammenführen</b><p>Richtig, wenn du auf beiden Geräten echte Einträge hast. Bei demselben Eintrag gilt der neuere. Was du auf beiden Geräten von Hand eingetragen hast, steht danach doppelt da.</p></div>', '<button class="btn pri" data-take>Speicher übernehmen</button><button class="btn" data-both>Zusammenführen</button>', () => {
+    on('[data-take]', async (_, b) => { if (confirm('Die Einträge auf diesem Gerät werden ersetzt. Fortfahren?')) await go(b, true); }); on('[data-both]', (_, b) => go(b, false));
+  });
 }
 function profileSheet(first) {
   const p = prof() || { pal: 1.5, sport: 'sail' };
@@ -987,7 +1021,7 @@ function aiSheet(_, d = isOr(aiModel()) ? 'or' : 'ai') {
 function icuSheet() {
   const k = secrets().icu;
   sheet('Intervals.icu / Garmin', `<ol><li>Auf <b>intervals.icu</b> anmelden und in den Einstellungen Garmin verbinden.</li><li>Dort „Upload planned workouts“ einschalten, damit geplante Einheiten auf die Uhr kommen.</li><li>Ganz unten unter „Developer Settings“ den API-Schlüssel kopieren und hier einfügen.</li></ol>${field('API-Schlüssel', `<input name="key" type="password" autocomplete="off" placeholder="${k ? 'Gespeichert – zum Ändern neu einfügen' : ''}">`)}<p class="muted small">Der Schlüssel bleibt auf diesem Gerät und kommt nicht ins Backup.</p>${field('Alte Aktivitäten holen', icuRange())}`, `<button class="btn pri" data-save>Speichern und holen</button>${k ? '<button class="btn bad" data-del>Schlüssel löschen</button>' : ''}`, () => {
-    on('[data-save]', async (_, b) => { need1(val('key') || k, 'Bitte den Schlüssel einfügen'); if (val('key') && val('key') !== k) { await setKv('secrets', { ...secrets(), icu: val('key') }); await setKv('icuSent', {}); } await icuFetch(b); });
+    on('[data-save]', async (_, b) => { need1(val('key') || k, 'Bitte den Schlüssel einfügen'); if (val('key') && val('key') !== k) { await setKv('secrets', { ...secrets(), icu: val('key') }); if (k) await setKv('icuSent', {}); } await icuFetch(b); });
     on('[data-del]', async () => { const { icu, ...r } = secrets(); await setKv('secrets', r); await setKv('icuSent', {}); close(); render(); });
   });
 }
@@ -1036,13 +1070,13 @@ function render() {
   const th = sets().theme; if (th) document.documentElement.dataset.theme = th; else delete document.documentElement.dataset.theme;
   document.querySelectorAll('.nav a:not(.brand)').forEach((a) => (a.hash === '#' + st.view ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
   const sub = SUBS.find((l) => l.some(([k]) => k === st.view)); document.querySelectorAll('.nav a').forEach((a) => a.classList.toggle('in', !!sub && a.hash === '#' + sub[0][0]));
-  if (!prof() && st.view !== 'anleitung') { main.innerHTML = '<div class="card" style="max-width:560px;margin:8vh auto"><h1>Kombüse</h1><p style="margin:10px 0 16px">Essen, Trinken und Training für den Leistungssport an einem Ort. Zuerst brauchst du ein Profil.</p><div class="row"><button class="btn pri" data-a="first">Profil anlegen</button><label class="btn">Backup laden<input type="file" accept=".json,application/json" data-c="restore"></label></div><p style="margin-top:14px"><a href="#anleitung" style="color:var(--accent)">Erst die Anleitung lesen</a></p></div>'; return; }
+  if (!prof() && st.view !== 'anleitung') { main.innerHTML = '<div class="card" style="max-width:560px;margin:8vh auto"><h1>Kombüse</h1><p style="margin:10px 0 16px">Essen, Trinken und Training für den Leistungssport an einem Ort. Zuerst brauchst du ein Profil.</p><div class="row"><button class="btn pri" data-a="first">Profil anlegen</button><button class="btn" data-a="sync">Mit anderem Gerät abgleichen</button><label class="btn">Backup laden<input type="file" accept=".json,application/json" data-c="restore"></label></div><p style="margin-top:14px"><a href="#anleitung" style="color:var(--accent)">Erst die Anleitung lesen</a></p></div>'; return; }
   resetCharts(); main.innerHTML = (sub ? `<div class="subnav"><nav class="seg" aria-label="Unterbereiche">${sub.map(([k, t]) => `<a href="#${k}"${k === st.view ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav>${GEAR}</div>` : '') + VIEWS[st.view]();
   if (!sub && st.view !== 'mehr') { const h = $('.head', main); (h.querySelector('.tight') || h.firstElementChild).insertAdjacentHTML('afterend', GEAR); }
   if (st.view === 'ziele') cheer().catch(fail);
 }
 const ACT = {
-  icusend: icuSend, wx: wxSheet, wxset: wxSetup, first: () => profileSheet(true), profile: () => profileSheet(false), ai: aiSheet, icu: icuSheet, sweat: sweatSheet, recipes: () => listSheet('recipes'), foods: () => listSheet('foods'), bls: blsSheet, body: openBody, import: openImport, csv,
+  icusend: icuSend, wx: wxSheet, wxset: wxSetup, first: () => profileSheet(true), profile: () => profileSheet(false), ai: aiSheet, icu: icuSheet, sweat: sweatSheet, recipes: () => listSheet('recipes'), foods: () => listSheet('foods'), bls: blsSheet, sync: () => syncSheet(), body: openBody, import: openImport, csv,
   go: (b) => { location.hash = b.dataset.v; }, day: (b) => { const n = +b.dataset.n; st.date = n ? C.addDays(st.date, n) : today(); render(); },
   add: (b) => openMeal(null, b.dataset.slot == null ? undefined : +b.dataset.slot), meal: (b) => openMeal(S.meals.get(b.dataset.id)), move: (b) => { if (Date.now() - dragged > 400) moveSheet(b.dataset.id); },
   wk: (b) => openWk(S.workouts.get(b.dataset.id)), newwk: (b) => openWk(null, b.dataset.d), ev: (b) => openEv(S.events.get(b.dataset.id), b.dataset.t), planedit: planSheet, ease: easeSheet, year: () => yearSheet(), toplan: () => { st.cal = 'plan'; render(); scrollTo(0, 0); }, ideas: () => ideaSheet(), lab: (b) => openLab(S.labs.get(b.dataset.id)),
@@ -1088,5 +1122,5 @@ addEventListener('hashchange', route);
 let lastDay = today(); document.addEventListener('visibilitychange', () => { if (!document.hidden) { icuAuto(); vakAuto(); wxAuto(); } if (!document.hidden && today() !== lastDay) { if (st.date === lastDay) st.date = today(); lastDay = today(); if (!dlg.open) { render(); if (!$('#greet')) greet(); } } });
 wireCharts(main, $('#tip'), (p) => { $('#fitr').innerHTML = fitRead(p); });
 onOtherTab(async () => { await loadAll().catch(() => {}); useCache = null; if (!dlg.open) render(); });
-try { await loadAll(); route(); greet(); icuAuto(); wxAuto(); setTimeout(vakAuto, 800); } catch (e) { console.error(e); main.innerHTML = '<div class="note bad"><b>Die Daten lassen sich nicht öffnen.</b> Im privaten Modus des Browsers kann die App nichts speichern. Sonst die App schließen und neu öffnen.</div>'; }
+try { await loadAll(); route(); greet(); icuAuto(); wxAuto(); setTimeout(vakAuto, 800); Y.startSync({ data: syncShow, state: () => { if (st.view === 'mehr' && prof()) syncShow(); } }); } catch (e) { console.error(e); main.innerHTML = '<div class="note bad"><b>Die Daten lassen sich nicht öffnen.</b> Im privaten Modus des Browsers kann die App nichts speichern. Sonst die App schließen und neu öffnen.</div>'; }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch((e) => console.warn(e));
