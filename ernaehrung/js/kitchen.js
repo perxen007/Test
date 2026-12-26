@@ -24,13 +24,13 @@ export const fits = (m, prefs) => (isBuiltIn(m) ? allowed(byName.get(m.name), pr
 export const entry = (r, scale = 1) => ({ name: r.name, min: r.min, steps: r.steps, allergens: r.allergens, items: scaled(r, scale), ...(r.own ? { own: true } : {}) });
 
 // Freie Felder füllen. menu = { Tag: { Bereich: Gericht } }, needOf(Tag) → dayNeed, whenOf(Tag, Bereich) → 'before' | 'after' | null
-export function fillMenu({ menu = {}, days, kinds, needOf, whenOf = () => null, prefs = {} }) {
+export function fillMenu({ menu = {}, days, kinds, needOf, whenOf = () => null, goOf = () => false, prefs = {} }) {
   const out = structuredClone(menu), zero = { kcal: 0, p: 0, c: 0, f: 0 }, used = Object.entries(out).flatMap(([d, m]) => Object.values(m).map((x) => [x.name, d])); let n = 0;
   for (const d of days) {
     const need = needOf(d);
     for (const kind of [...kinds].sort()) {
       if (out[d]?.[kind]) continue;
-      const l = suggest({ kind, target: mealTarget(need, zero, kind), when: whenOf(d, kind), prefs }); if (!l.length) continue;
+      const l = suggest({ kind, target: mealTarget(need, zero, kind), when: whenOf(d, kind), prefs, go: goOf(d, kind) }); if (!l.length) continue; if (goOf(d, kind) && l[0].r.go) l.splice(0, l.length, ...l.filter((x) => x.r.go));
       const tired = (x) => used.reduce((s, [name, u]) => s + (name !== x.r.name ? 0 : Math.abs(daysBetween(u, d)) <= 3 ? 1.2 : 0.35), 0), best = l.map((x) => ({ x, s: x.score + tired(x) })).sort((a, b) => a.s - b.s)[0].x;
       (out[d] ??= {})[kind] = entry(best.r, best.scale); used.push([best.r.name, d]); n++;
     }

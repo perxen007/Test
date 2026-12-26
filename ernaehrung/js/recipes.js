@@ -47,14 +47,23 @@ const RAW = [
   ['Reiswaffeln mit Banane', '3', 3, 'Reiswaffel 32, Banane 120, Honig 15', ['Banane in Scheiben auf die Reiswaffeln legen.', 'Etwas Honig darüber. Leicht verdaulich, gut kurz vor dem Training.']],
   ['Erdnuss-Bananen-Brot', '3 0', 5, 'Vollkornbrot 80, Erdnussbutter 25, Banane 100', ['Brot mit Erdnussbutter bestreichen.', 'Mit Bananenscheiben belegen.']],
   ['Dattel-Hafer-Kugeln', '3', 15, 'Datteln, getrocknet 40, Haferflocken 30, Mandeln 10', ['Datteln kurz in warmem Wasser einweichen.', 'Mit Haferflocken und Mandeln fein mixen.', 'Kugeln formen, 1 Stunde kühlen. Gut für die Bordtasche.']],
+  ['Nudelsalat mit Erbsen und Feta', '1 2', 20, 'Nudeln, roh 100, Erbsen, gegart 80, Tomaten 100, Feta 50, Olivenöl 10', ['Nudeln und Erbsen kochen, kalt abspülen und abtropfen lassen.', 'Mit Tomaten, Feta, Öl, Salz und etwas Essig mischen.', 'In eine Dose füllen und bis zur Abfahrt in den Kühlschrank stellen.']],
+  ['Reissalat mit Mais und Kidneybohnen', '1 2', 25, 'Reis, roh 90, Kidneybohnen, gekocht 120, Mais 80, Paprika, rot 80, Olivenöl 10', ['Reis kochen, flach ausbreiten und schnell abkühlen lassen.', 'Mit Bohnen, Mais, Paprika, Öl, Salz und etwas Essig mischen.', 'In eine Dose füllen, gleich in den Kühlschrank stellen und am nächsten Tag essen.']],
+  ['Käsebrot mit Gurke', '1 3', 5, 'Vollkornbrot 120, Gouda 50, Gurke 80', ['Brot mit Käse und Gurkenscheiben belegen.', 'Zusammenklappen und in eine Dose legen.']],
+  ['Hummusbrot mit Karotten', '1 3', 5, 'Vollkornbrot 120, Hummus 60, Karotten 100', ['Brot mit Hummus bestreichen und zusammenklappen.', 'Karotten in Stifte schneiden und dazu einpacken.']],
+  ['Reiswaffeln, Datteln und Banane', '3', 3, 'Reiswaffel 32, Datteln, getrocknet 30, Banane 120', ['Alles einpacken, die Banane am besten in einer festen Dose.', 'Braucht keine Kühlung.']],
+  ['Mandeln, Rosinen und Apfel', '3', 3, 'Mandeln 25, Rosinen 30, Apfel 150', ['Mandeln und Rosinen in einer kleinen Dose mischen.', 'Mit dem Apfel einpacken. Braucht keine Kühlung.']],
 ];
+// Lässt sich gut einpacken und kalt essen (Reisetag)
+const GO = new Set(['Overnight Oats mit Beeren', 'Wraps mit Pute und Hummus', 'Kichererbsen-Couscous', 'Thunfisch-Brot mit Hüttenkäse', 'Belegtes Brötchen mit Schinken', 'Erdnuss-Bananen-Brot', 'Dattel-Hafer-Kugeln', 'Nudelsalat mit Erbsen und Feta', 'Reissalat mit Mais und Kidneybohnen', 'Käsebrot mit Gurke', 'Hummusbrot mit Karotten', 'Reiswaffeln, Datteln und Banane', 'Mandeln, Rosinen und Apfel']);
+export const isGo = (name) => GO.has(name);
 const byName = new Map(BASE.map((f) => [f.name, f]));
 function parse(s) { // „Name Menge, Name Menge“ – Namen dürfen selbst Kommas und Zahlen enthalten
   const out = []; let rest = s;
   while (rest) { const n = Object.keys(INGR).filter((k) => rest.startsWith(k + ' ')).sort((a, b) => b.length - a.length)[0], m = n && rest.slice(n.length).match(/^ (\d+)(?:, |$)/); if (!m || !byName.has(n)) throw new Error('Zutat unbekannt: ' + rest); const f = byName.get(n); out.push({ name: n, g: +m[1], n: f.n, fid: f.id, src: f.src }); rest = rest.slice(n.length + m[0].length); }
   return out;
 }
-export const RECIPES = RAW.map(([name, k, min, z, steps], i) => { const items = parse(z), t = total(items); return { id: 'v' + i, name, kinds: k.split(' ').map(Number), min, items, steps, sum: { kcal: t.kcal, p: t.p, c: t.c, f: t.f, fib: t.fib }, allergens: [...new Set(items.flatMap((x) => INGR[x.name][0].split(' ').filter(Boolean)))], kinds_: items.map((x) => INGR[x.name][1]).join('') }; });
+export const RECIPES = RAW.map(([name, k, min, z, steps], i) => { const items = parse(z), t = total(items); return { id: 'v' + i, name, go: GO.has(name), kinds: k.split(' ').map(Number), min, items, steps, sum: { kcal: t.kcal, p: t.p, c: t.c, f: t.f, fib: t.fib }, allergens: [...new Set(items.flatMap((x) => INGR[x.name][0].split(' ').filter(Boolean)))], kinds_: items.map((x) => INGR[x.name][1]).join('') }; });
 
 export function allowed(r, { diet = 'alles', allergy = [], dislike = '' } = {}) {
   if (r.allergens.some((a) => allergy.includes(a))) return false;
@@ -87,7 +96,7 @@ export function mealTarget(need, eaten, kind, doneKinds = []) {
 }
 export const portion = (r, kcal) => Math.min(1.75, Math.max(0.75, Math.round(kcal / r.sum.kcal * 4) / 4)); // Portionsgröße in Viertelschritten
 // when: 'before' = Training in den nächsten Stunden (fettarm, wenig Ballaststoffe), 'after' = danach (Kohlenhydrate + Protein)
-export function suggest({ kind, target, when = null, maxMin = 0, have = '', prefs = {} }, list = RECIPES) {
+export function suggest({ kind, target, when = null, maxMin = 0, have = '', prefs = {}, go = false }, list = RECIPES) {
   const h = words(have), out = [];
   for (const r of list) {
     if (!r.kinds.includes(kind) || (maxMin && r.min > maxMin) || !allowed(r, prefs)) continue;
@@ -98,7 +107,7 @@ export function suggest({ kind, target, when = null, maxMin = 0, have = '', pref
     const txt = norm(r.items.map((i) => i.name).join(' ')), hits = h.filter((w) => txt.includes(w)).length; x -= hits * 0.5;
     out.push({ r, scale: s, score: x, hits, sum: { kcal: k, p, c, f: r.sum.f * s } });
   }
-  return out.sort((a, b) => a.score - b.score);
+  return out.sort((a, b) => (go ? b.r.go - a.r.go : 0) || a.score - b.score); // Reisetag: Gerichte zum Mitnehmen zuerst
 }
 export const scaled = (r, s) => r.items.map((i) => ({ ...i, g: Math.max(1, i.g * s >= 20 ? Math.round(i.g * s / 5) * 5 : Math.round(i.g * s)) }));
 
