@@ -396,3 +396,17 @@ test('Packliste auf zwei Geräten gleichzeitig, Regatta verschoben, gelöschtes 
   assert.deepEqual(Y.moved([e('1', '2027-05-01', 'Cup'), e('2', '2027-06-01', 'Cup')], [e('3', '2027-06-03', 'Cup'), e('4', '2027-05-03', 'Cup')]).sort(), [['1', '4'], ['2', '3']]);
   const w = { ext: 'f:abc', date: '2026-01-02', time: '16:00' }, k = L.skipKey(w), i = (time, date = w.date) => ({ ext: 'i:9', date, time }); assert.ok(L.skipped(i('16:03'), [k])); assert.ok(!L.skipped(i('18:00'), [k])); assert.ok(!L.skipped(i('16:00', '2026-01-03'), [k])); assert.ok(L.skipped(i('08:00'), ['i:9'])); assert.equal(L.skipKey({}), null);
 });
+
+test('To-dos: Frist, Gruppen, nächstes Training; Boatwork zählt nicht als Training', async () => {
+  const T = await import('../ernaehrung/js/todo.js'), C = await import('../ernaehrung/js/calc.js'), L = await import('../ernaehrung/js/link.js'), M = await import('../ernaehrung/js/merge.js'), now = '2026-01-05T17:30', w = (id, date, time, sport = 'run', o = {}) => ({ id, date, time, sport, min: 60, rpe: 5, ...o });
+  const ws = [w('a', '2026-01-05', '16:00'), w('b', '2026-01-06', '08:00', 'boat'), w('p', '2026-01-06', '09:00', 'run', { min: 0 }), w('c', '2026-01-07', '16:00'), w('d', '2026-01-09', '10:00', 'sail')], x = (by, at = now) => ({ id: '1', t: 'x', at, by });
+  assert.equal(T.nextTrain(now, ws, '').id, 'c'); assert.equal(T.nextTrain(now, ws, 'sail').id, 'd'); assert.equal(T.nextTrain('2026-01-05T15:00', ws, '').id, 'a'); assert.equal(T.due(x({ train: '' }), []), null); assert.equal(T.due(x(null), ws), null);
+  const g = (by, at) => T.groupOf(T.due(x(by, at), ws), now); assert.deepEqual([g({ date: '2026-01-04' }), g({ date: '2026-01-05', time: '17:00' }), g({ date: '2026-01-05' }), g(T.byOf('eve', '2026-01-05')), g(T.byOf('morn', '2026-01-05')), g({ train: '' }), g({ date: '2026-02-01' }), g(null), g({ train: '' }, '2026-01-05T15:00')], ['over', 'over', 'today', 'today', 'tom', 'week', 'later', 'none', 'over']);
+  assert.deepEqual(T.sorted([{ id: '1', t: 'o', at: now, by: null }, { id: '2', t: 'f', at: now, by: { date: '2026-01-06' } }, { id: '3', t: 'e', at: now, by: { date: '2026-01-06', time: '08:00' } }, { id: '4', t: 'x', at: now, by: null, done: now }], ws, now).map((o) => o.x.id), ['3', '2', '1']); for (const [k] of T.WHEN) assert.equal(k === 'none', T.byOf(k, '2026-01-05', '2026-01-08') === null);
+  const boat = w('b', '2026-01-06', '08:00', 'boat', { done: { min: 180, rpe: 9 } }); assert.equal(C.load(boat), 0); assert.equal(C.carbCorridor([boat]).h, 0); assert.equal(C.weekStats([boat], '2026-01-05').n, 0); assert.ok(C.workoutKcal(boat, { sex: 'm', age: 16, weight: 62, height: 175, pal: 1.5 }) > 0); assert.equal(C.goalState({ kind: 'week', n: 2, sport: '' }, { workouts: [boat], today: '2026-01-07' }).now, 0); assert.equal(L.icuDiff([w('b', '2026-01-06', '08:00', 'boat')], {}, '2026-01-05').events.length, 0);
+  const s0 = M.stamp('kv', { id: 'todos', v: [x(null)] }, null, null, 1), up = (v, t) => M.stamp('kv', { id: 'todos', v }, s0, M.shot('kv', s0), t), r = M.mergeRec('kv', up([{ ...x(null), done: now }], 5), up([x(null), { ...x(null), id: '2' }], 6)); assert.deepEqual(r.v.map((y) => [y.id, !!y.done]).sort(), [['1', true], ['2', false]]);
+});
+
+test('Jede Datei der App steht im Offline-Speicher', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs'), sw = readFileSync(new URL('../ernaehrung/sw.js', import.meta.url), 'utf8'); for (const f of readdirSync(new URL('../ernaehrung/js/', import.meta.url))) assert.ok(sw.includes(`'js/${f}'`), f);
+});

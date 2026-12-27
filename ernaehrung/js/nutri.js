@@ -6,8 +6,8 @@ import { INGR, allowed, allergensOf } from './recipes.js';
 export function sources(days, k) {
   const by = new Map(), none = new Set(), n = days.length || 1;
   days.forEach((items, d) => { for (const i of items) {
-    const x = i.n?.[k]; if (x == null || !Number.isFinite(+x)) { none.add(i.name); continue; }
-    const v = x * (i.g || 0) / 100; if (!(v > 0)) continue; const o = by.get(i.name) || { name: i.name, g: 0, v: 0, d: new Set() }; o.g += i.g / n; o.v += v / n; o.d.add(d); by.set(i.name, o);
+    const x = i.n?.[k]; if (x == null || !Number.isFinite(+x)) { none.add(i.name || 'Ohne Namen'); continue; }
+    const v = x * (i.g || 0) / 100; if (!(v > 0)) continue; const o = by.get(i.name) || { name: String(i.name || 'Ohne Namen'), g: 0, v: 0, d: new Set() }; o.g += i.g / n; o.v += v / n; o.d.add(d); by.set(i.name, o);
   } });
   const sum = [...by.values()].reduce((s, x) => s + x.v, 0);
   return { list: [...by.values()].sort((a, b) => b.v - a.v || a.name.localeCompare(b.name, 'de')).map(({ d, ...x }) => ({ ...x, q: x.v / sum, days: d.size })), none: [...none], sum };

@@ -101,7 +101,7 @@ export async function icuWellness(key, today, days = 28) {
 export const icuEvent = (w) => ({ category: 'WORKOUT', external_id: 'et-' + w.id, start_date_local: `${w.date}T${w.time || '00:00'}:00`, type: ICU_TYPE[w.sport] || 'Workout', name: w.title || SPORTS[w.sport][0], description: w.note || '', moving_time: (w.min || 0) * 60 });
 // Was ist zu senden, was zu löschen? sent = { Kennung: { d: Datum, s: Inhalt } }, nur von diesem Gerät Gesendetes. Erledigtes und Vergangenes bleibt drüben stehen.
 export function icuDiff(workouts, sent, today, days = 14) {
-  const to = addDays(today, days), list = workouts.filter((w) => !w.done && w.min > 0 && w.date >= today && w.date <= to), events = list.map(icuEvent), now = Object.fromEntries(events.map((e, i) => [e.external_id, { d: list[i].date, s: JSON.stringify(e) }]));
+  const to = addDays(today, days), list = workouts.filter((w) => !w.done && w.sport !== 'boat' && w.min > 0 && w.date >= today && w.date <= to), events = list.map(icuEvent), now = Object.fromEntries(events.map((e, i) => [e.external_id, { d: list[i].date, s: JSON.stringify(e) }]));
   const done = new Set(workouts.filter((w) => w.done).map((w) => 'et-' + w.id)), old = Object.entries(sent).filter(([k, v]) => v.d >= today && !done.has(k)), gone = old.filter(([k]) => !now[k]).map(([k]) => k);
   return { events, now, gone, changed: old.filter(([k, v]) => !now[k] || now[k].s !== v.s).length };
 }
