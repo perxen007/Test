@@ -39,8 +39,9 @@ export const PAL = { 1.4: 'Fast nur sitzen', 1.5: 'Schule/Büro, wenig zu Fuß',
 export const SPORTS = {
   sail: ['Segeln', '⛵', [3, 4.5, 7]], run: ['Laufen', '🏃', [7, 9.5, 12]], bike: ['Rad', '🚴', [5.5, 8, 11]], row: ['Rudern', '🚣', [5, 7.5, 11]],
   swim: ['Schwimmen', '🏊', [5.5, 7.5, 10]], gym: ['Kraft', '🏋️', [3.5, 5, 6]], hiit: ['Intervalle/HIIT', '⚡', [6, 8, 10]], ball: ['Ballsport', '⚽', [5, 7, 10]],
-  mob: ['Mobilität/Yoga', '🧘', [2.3, 2.8, 3.5]], other: ['Anderes', '🎯', [4, 6, 8]],
+  mob: ['Mobilität/Yoga', '🧘', [2.3, 2.8, 3.5]], boat: ['Boatwork', '🔧', [2.5, 3, 3.5]], other: ['Anderes', '🎯', [4, 6, 8]],
 };
+export const isBoat = (w) => w.sport === 'boat'; // Arbeit am Boot: kostet etwas Energie, zählt aber nicht als Training
 export const INTENS = ['Locker', 'Mittel', 'Hart'];
 export const intensOf = (rpe) => (rpe <= 3 ? 0 : rpe <= 6 ? 1 : 2);
 
@@ -65,7 +66,7 @@ export function exerciseEnergy(w, p) {
 
 // [B] Kohlenhydrat-Korridor in g/kg nach Trainingszeit des Tages (locker zählt halb)
 export function carbCorridor(workouts) {
-  const h = sum(workouts, (w) => minutes(w) / 60 * [0.5, 1, 1.15][intensOf(rpeOf(w))]);
+  const h = sum(workouts, (w) => (isBoat(w) ? 0 : minutes(w)) / 60 * [0.5, 1, 1.15][intensOf(rpeOf(w))]);
   if (h < 0.5) return { h, range: [3, 5], label: 'Ruhetag / sehr leicht' };
   if (h < 1.5) return { h, range: [5, 7], label: 'Normaler Trainingstag' };
   if (h < 4) return { h, range: [6, 10], label: 'Harter Trainingstag' };
@@ -154,7 +155,7 @@ export function eaStatus(days) {
 }
 
 // ---- Trainingsbelastung (Session-RPE nach Foster: Minuten × Anstrengung 1–10) ----
-export const load = (w) => minutes(w) * rpeOf(w);
+export const load = (w) => (isBoat(w) ? 0 : minutes(w) * rpeOf(w));
 export const plannedLoad = (w) => (w.min || 0) * (w.rpe ?? 5);
 // Belastungspunkte für die Fitness-Kurve: der Wert von Intervals.icu, sonst geschätzt aus Minuten × Anstrengung.
 // Der Umrechnungsfaktor kommt aus den eigenen Trainings, die beides haben (ab 5 Stück), sonst 6 (1 h mittel ≈ 50 Punkte).
@@ -176,7 +177,7 @@ export function formCurve(workouts, from, to, today = iso(Date.now())) {
 export const ZONES = [[20, 'Übergang', '--z1', 'Du hast länger wenig trainiert, die Fitness sinkt.'], [5, 'Frisch', '--z2', 'Du bist ausgeruht. Gut für Wettkämpfe.'], [-10, 'Grauzone', '--z3', 'Weder besonders frisch noch besonders belastet.'], [-30, 'Optimal', '--z4', 'Belastung, die dich besser macht, wenn du dich auch erholst.'], [-Infinity, 'Hohes Risiko', '--z5', 'Sehr viel Belastung in kurzer Zeit. Plane jetzt Erholung ein.']];
 export const zoneOf = (form) => ZONES.find(([v]) => form >= v);
 export function weekStats(workouts, mon) {
-  const end = addDays(mon, 6), l = workouts.filter((w) => w.date >= mon && w.date <= end), done = l.filter(isDone);
+  const end = addDays(mon, 6), l = workouts.filter((w) => !isBoat(w) && w.date >= mon && w.date <= end), done = l.filter(isDone);
   return { n: l.length, nDone: done.length, planMin: sum(l, (w) => w.min || 0), doneMin: sum(done, minutes), planLoad: sum(l, plannedLoad), doneLoad: sum(done, load) };
 }
 // Sprung gegenüber dem Mittel der vier Wochen davor
@@ -304,7 +305,7 @@ export function bests(list) { // [{ name, value, unit, date }] → je Übung Bes
 export function goalState(g, { workouts = [], events = [], best = [], today }) {
   const out = { q: 0 };
   if (g.kind === 'week') {
-    const mon = monday(today), cnt = (m) => workouts.filter((w) => w.done && w.date >= m && w.date <= addDays(m, 6) && (!g.sport || w.sport === g.sport)).length;
+    const mon = monday(today), cnt = (m) => workouts.filter((w) => w.done && w.date >= m && w.date <= addDays(m, 6) && (g.sport ? w.sport === g.sport : !isBoat(w))).length;
     const from = g.from || today, first = monday(from) === from ? from : addDays(monday(from), 7), free = (m) => [0, 1, 2, 3, 4, 5, 6].filter((i) => events.some((e) => ['sick', 'off'].includes(e.type) && e.date <= addDays(m, i) && addDays(e.date, Math.max(1, e.days || 1) - 1) >= addDays(m, i))).length >= 3;
     out.weeks = []; for (let m = addDays(mon, -84); m < mon; m = addDays(m, 7)) if (m >= first) { const n = cnt(m); out.weeks.push({ mon: m, n, ok: n >= g.n, free: n < g.n && free(m) }); }
     const c = out.weeks.filter((w) => !w.free); out.now = cnt(mon); out.hits = c.filter((w) => w.ok).length; out.counted = c.length; out.free = free(mon); out.q = clamp(out.now / g.n, 0, 1);
