@@ -41,6 +41,13 @@ test('Analyse in der App: Wenden, Halsen, Wind', { skip, timeout: 60000 }, async
   noErrors(errs); await ctx.close();
 });
 
+test('Verweis aus der Kombüse öffnet die Session', { skip, timeout: 60000 }, async () => {
+  const { page, errs, ctx } = await openApp(browser, srv); await importFiles(page, [file('alpha'), file('bravo')]);
+  const [id, name] = await page.evaluate(async () => { const l = await (await import('./js/db.js')).db.list(), x = l.find((s) => /alpha/.test(s.fileName)); return [x.id, x.name]; });
+  await page.evaluate((x) => { location.hash = '#s=' + encodeURIComponent(x); }, id); await page.waitForFunction((n) => document.querySelector('#current-label').textContent.startsWith(n), name); assert.equal(await page.evaluate(() => location.hash), ''); assert.notEqual(await page.evaluate(() => document.body.dataset.view), 'sessions');
+  await page.evaluate(() => { location.hash = '#s=gibtsnicht'; }); await page.waitForFunction(() => /nicht gespeichert/.test(document.body.textContent)); noErrors(errs); await ctx.close();
+});
+
 test('Datenqualität: Hinweis bei unplausiblem Kompass und GPS-Lücken', { skip, timeout: 60000 }, async () => {
   const { page, errs, ctx } = await openApp(browser, srv);
   await importFiles(page, [file('compass'), file('gaps')]);

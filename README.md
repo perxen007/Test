@@ -100,6 +100,7 @@ Dann die Seite in Safari öffnen → Teilen → **„Zum Home-Bildschirm“**. D
 | `js/fitness.js`, `js/bio.js` | Garmin/Brustgurt-Import (FIT, ZIP, TCX, GPX) und Belastungs-Analyse |
 | `js/db.js` | Lokale Datenbank (IndexedDB) und Backup |
 | `sw.js`, `manifest.webmanifest` | Offline-Fähigkeit / installierbare App |
+| `ernaehrung/` | Eigene App „Kombüse“ für Ernährung und Training (siehe unten) |
 | `vendor/` | Leaflet 1.9.4, uPlot 1.6.30 (lokal, damit offline nutzbar) |
 
 Synthetische Garmin-FIT-Datei (Uhr + Brustgurt) zu einer Session erzeugen, z. B. zum Testen:
@@ -115,6 +116,55 @@ node test/run.mjs pfad/zur/datei.vkx
 ```
 
 Eigene Messdaten unter `test/data/` werden per `.gitignore` nicht ins Repository übernommen.
+
+## Kombüse – Ernährung & Training (`ernaehrung/`)
+
+Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt und offline nutzbar. Verlinkt unter „Sessions“.
+
+- **Heute:** Bedarf aus Grundumsatz, Alltag, Wachstum und Training, Makros als Zielbereich, Essen und Trinken rund ums Training.
+- **Essen eintragen:** Foto oder Text (Claude-API oder OpenRouter mit eigenem Schlüssel), Barcode, Suche, eigene Lebensmittel, Rezepte.
+- **Was kann ich essen?** Feste Rezepte (kostenlos, offline) passend zu Bedarf, Training, Allergien und Vorräten. Links zu Chefkoch und Google mit ausgefülltem Suchwort. Neue Ideen per KI nur auf Knopfdruck.
+- **Training:** Woche/Monat, geplant und erledigt, Belastung, Termine. Übernahme aus Garmin-Dateien, Vakaros-Sessions
+  (nur im selben Browser) und Intervals.icu.
+- **Trainingsplan:** rückwärts vom Hauptwettkampf in Blöcken mit leichten Wochen, mit Trainingslager, Trainingswettkampf, Ferien und Krankheit.
+- **Morgen-Check:** Schlaf, Müdigkeit, Muskelkater, Schmerzen, krank; schlägt bei Bedarf leichteres Training oder Pause vor (`readiness` in `calc.js`).
+- **Belastung einstellen:** 50 bis 120 % für eine Woche oder alles ab einer Woche, jederzeit zurück (`setEase`, `EASE` in `plan.js`). Schwerer heißt nur mehr Umfang, mit Grenze gegen Sprünge.
+- **Fitness und Form:** Kurve im Verlauf mit Bereichen und zwei Wochen Vorschau (`formCurve`, `ZONES` in `calc.js`, `formChart` in `charts.js`). Belastung von Intervals.icu, sonst aus Dauer und Anstrengung geschätzt.
+- **Wetter:** Vorhersage im Wochenplan mit Wind und Böen von Open-Meteo, Ort je Trainingslager und Wettkampf (`weather.js`).
+- **Nährwerte:** eigener Reiter mit Kreisdiagrammen für Energie, Makros, Vitamine und Mineralstoffe, je Tag oder als Schnitt (`nutrients` in `calc.js`).
+- **Aufteilung:** am Handy fünf Bereiche unten (Heute, Essen, Training, Wettkampf, Verlauf) mit Umschalter oben, „Mehr“ oben rechts; ab 900 px alles in der Leiste links (`VIEWS`, `SUBS` in `app.js`).
+- **Küche:** Essensplan je Woche aus den festen Rezepten passend zu Training, Allergien und Abwechslung, Einkaufsliste für mehrere Personen (`kitchen.js`; gespeichert in `kv` `menu`, `menuSet`, `shop`).
+- **Wettkampf:** Countdown, Wetter am Ort, Essen und Trinken nach Startzeit, eine gemeinsame Packliste (`packList`) mit Haken und Abweichungen je Termin (`race`), im Kalender am Tag vor dem Reisetag (`race.js`).
+- **Erholung:** Schlaf, Müdigkeit, Muskelkater, Ruhepuls und Morgen-Check im Vergleich zu den drei Wochen davor (`recovery` in `calc.js`).
+- **Kraftprogramme:** `gym.js`; Programme in `kv` `gymP`, abgehakte Sätze an der Einheit (`workouts.gym`). Eine Aufzeichnung der Uhr vom selben Tag wird damit zusammengeführt (`assign` in `link.js`).
+- **Reisetag:** Gerichte mit `go` (zum Mitnehmen) kommen mittags und bei Snacks zuerst.
+- **Essensplan:** Tages- und Wochenansicht, Gerichte tauschen per Ziehen (`swap`/`dropAt` in `kitchen.js`), Gericht als eigenes Rezept speichern.
+- **Wettkampf-Essen:** `racePhase` (`race.js`) erkennt Vortag, Wettkampftag und Tag danach, `dayNeed` hebt die Kohlenhydrate nach Priorität an (`RACE_C`).
+- **Ziele mit Fortschritt:** eigene Einschätzung, Regelmäßigkeit oder Bestwert (`goalState` in `calc.js`).
+- **Begrüßung:** Countdown zum nächsten Wettkampf und zum Hauptziel, einmal je Sitzung (`greet` in `app.js`).
+- **Anleitung:** `js/help.js`, bei neuen Funktionen mitpflegen.
+- **Abgleich:** Jedes Gerät schreibt nur seinen Zweig `geraet-…` im privaten Speicher des Nutzers (AES-GCM, PBKDF2) und liest die anderen. Je Datensatz gewinnt die neuere Änderung (`u`), bei Tageswerten und Einstellungen je Feld (`k`); Löschungen stehen in `kv` `tomb`. Nur auf dem Gerät: `NOSYNC` in `store.js`.
+- **Pulszonen:** Zeit in Zonen von Intervals.icu, zusammengefasst zu locker, mittel, hart (`hrSplit` in `calc.js`), an der Einheit und unter Erholung.
+- **Trinken:** eigene Schweißtests gehen vor, sonst die Schätzung der Uhr aus Garmin-Datei oder Vakaros Analyse (`sweatBasis`).
+- **Allergene:** Barcode-Produkte werden gegen Allergien und Vorlieben geprüft (`allergyCheck` in `recipes.js`); fehlende Angaben werden gemeldet, nie „frei von“ behauptet.
+- **Ziele:** eigene Ziele (keine Abnehmziele), Wassertage, Bestwerte, Wochenrückblick (`kv` `goals`, `best`).
+- **Plan senden:** geplante Einheiten der nächsten 14 Tage gehen auf Knopfdruck an den Kalender von Intervals.icu (von dort an Garmin); Gestrichenes wird dort gelöscht, nur Eigenes (`icuDiff` in `link.js`).
+- **Wassertage:** Tage mit erledigtem Segeln je Saison, dazu geplante. Kennzahlen aus der Vakaros Analyse stehen an der Einheit und im Verlauf; `../#s=<Kennung>` öffnet die Session.
+- **Jahresplan laden:** Excel-Kalender (.xlsx) mit Datumszeile je Monat, farbigen Balken und Farblegende; Vorschau vor dem Übernehmen, nur lokal.
+  Neu berechnet werden nur künftige, unveränderte Plan-Einheiten (`auto`); Eigenes, Geändertes und Erledigtes bleibt.
+- **Verlauf:** Energie, Belastung, Form, Schlaf, Nährstoffe, Blutwerte, CSV-Export.
+
+| Datei | Inhalt |
+|---|---|
+| `js/calc.js` | Alle Rechnungen (ohne DOM, in Node testbar) |
+| `js/foods.js`, `js/barcode.js`, `js/ai.js` | Lebensmittel und Tabellen-Import, EAN-Leser und Open Food Facts, KI-Erkennung |
+| `js/recipes.js`, `js/kitchen.js`, `js/race.js`, `js/plan.js`, `js/yearplan.js` | Rezeptsammlung mit Allergenen und Auswahl, Essensplan und Einkauf, Wettkampftag, Trainingsplan, Jahresplan aus Excel (alles ohne DOM) |
+| `js/link.js` | Verknüpfung mit Vakaros, Garmin, Intervals.icu |
+| `js/store.js` | IndexedDB `ernaehrung-training`, Backup (ohne Schlüssel), Änderungszeiten |
+| `js/merge.js`, `js/sync.js` | Abgleich zwischen Geräten: Zusammenführen (ohne DOM) und verschlüsselter GitHub-Speicher |
+
+Grenzen: Die eingebauten Nährwerte sind gerundete Richtwerte; genauer wird es mit der BLS-Tabelle (ZIP von blsdb.de, Import unter „Mehr“).
+Die App ersetzt keine Beratung. Beide Service Worker löschen nur Caches mit eigenem Präfix (`va-`, `et-`).
 
 ## Offene Punkte / Ideen
 
@@ -186,6 +236,7 @@ npm run test:all
 - `npm run test:browser` – bedient die App in Chromium (ca. 1–2 min): alle Reiter in beiden Modi, Datenqualität, Vergleich mit
   Abschnittskarten, Start von Hand setzen, Garmin-Uhr, Video (Manöververgleich, Videos unter den Karten, Speicher-Übersicht).
   Jeder JavaScript-Fehler der App lässt den Test fehlschlagen. Videotests nur mit installiertem `ffmpeg` (`brew install ffmpeg`).
+- `test/ernaehrung.test.mjs` und `test/browser/ernaehrung.test.mjs` prüfen die Kombüse; KI, Open Food Facts und Intervals.icu sind nachgestellt.
 - Testdaten werden künstlich erzeugt (`test/gen-data.mjs` → `test/data/synth/`, nicht eingecheckt): zwei Boote, kaputter Kompass,
   GPS-Lücken, Garmin-Uhr mit Brustgurt, zwei Videos. Eigene Messdaten gehören nicht ins Repository.
 - `node test/run.mjs <datei>` gibt die Analyse einer echten Datei als Text aus; `node test/make-fit.mjs` baut FIT-Dateien.
