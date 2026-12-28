@@ -4,6 +4,7 @@
 //   compass.csv            wie alpha, aber Kompass zeigt Unsinn (Prüfung „Kompass unplausibel“)
 //   gaps.csv               wie alpha, mit zwei GPS-Lücken
 //   alpha_watch.fit        Garmin-Uhr + Brustgurt auf alpha (Puls, GPS, Kalorien, Body Battery)
+//   crew_watch.fit         zweite Uhr, GPS weit weg von alpha (wird beim Import eigenes Boot – zum Zusammenführen)
 //   vid_alpha.mp4 / vid_bravo.mp4  Testvideos mit Aufnahmezeit (nur wenn ffmpeg installiert ist)
 import { mkdirSync, existsSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -14,7 +15,7 @@ import { makeFit } from './make-fit.mjs';
 
 export const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'data', 'synth');
 export const T0 = Date.UTC(2026, 5, 6, 10, 0, 0);
-export const FILES = { alpha: 'alpha.csv', bravo: 'bravo.csv', compass: 'compass.csv', gaps: 'gaps.csv', watch: 'alpha_watch.fit', vidAlpha: 'vid_alpha.mp4', vidBravo: 'vid_bravo.mp4' };
+export const FILES = { alpha: 'alpha.csv', bravo: 'bravo.csv', compass: 'compass.csv', gaps: 'gaps.csv', watch: 'alpha_watch.fit', watch2: 'crew_watch.fit', vidAlpha: 'vid_alpha.mp4', vidBravo: 'vid_bravo.mp4' };
 export const file = (k) => path.join(DIR, FILES[k]);
 
 // reproduzierbarer Zufall
@@ -66,6 +67,7 @@ export function generate({ force = false, videos = true } = {}) {
   put('compass', () => boat({ seed: 1, badCompass: true }));
   put('gaps', () => boat({ seed: 1, gaps: [[300, 320], [900, 930]] }));
   put('watch', () => makeFit(parseFile('alpha.csv', boat({ seed: 1 })), { gps: true, summary: true }).buf);
+  put('watch2', () => makeFit(parseFile('crew.csv', boat({ seed: 3, dlat: 0.004 })), { gps: true, summary: true, hrbase: 118 }).buf);
   const vids = videos && hasFfmpeg();
   if (vids) {
     if (force || !existsSync(file('vidAlpha'))) video(file('vidAlpha'), T0 + 60000, 'testsrc');

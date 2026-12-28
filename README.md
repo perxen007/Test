@@ -54,7 +54,9 @@ Es wird **kein Apple-Entwickler-Account** benötigt, und es gibt keinen Server: 
   - Crew nur mit Garmin: Uhr-GPS > 100 m von allen Booten → automatisch eigenes Boot (Uhr-Session, ohne Krängung);
     weitere Uhren dieser Crew werden ihm zugeordnet. „✂ Abtrennen“ in „Belastung“ macht aus einer angehängten Uhr
     ein eigenes Boot. Doppelte Importe werden über Start, Ende und Puls-Signatur erkannt.
-  - Manuell: Uhr-Session „Bearbeiten“ → „Mit Vakaros-Session verbinden“.
+  - Manuell: Uhr-Session „Bearbeiten“ → „Mit anderer Session verbinden“ (Vakaros-Boot oder Garmin-Session derselben Crew).
+  - Zwei Personen als eine Einheit: In „Belastung“ stehen zeitgleiche Garmin-Sessions mit „👥 In diese Session holen“;
+    daraus wird eine Session mit beiden Personen. Gegenstück: „✂ Abtrennen“.
   - Ohne passende Vakaros-Session wird aus dem Uhr-GPS eine eigene Session (ohne Krängung).
     Die Uhrpunkte werden auf 1 Hz interpoliert. Bei „Intelligenter Aufzeichnung“ (Punkte nur alle 3–8 s)
     erscheint ein Hinweis – besser „Aufzeichnung: jede Sekunde“ einstellen.

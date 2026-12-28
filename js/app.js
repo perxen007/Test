@@ -330,6 +330,16 @@ async function moveExtra(extraId) {
   setView('fitness', false);
 }
 
+// Andere Garmin-Session (zweite Person derselben Crew) in die aktuelle Session holen – Gegenstück zu „✂ Abtrennen“
+async function joinCrew(watchId) {
+  const c = state.cur, w = state.sessions.find((s) => s.id === watchId); if (!c || !w) return;
+  if (!confirm(`„${w.name}“ (${boatName(w)}) als weitere Person in „${c.rec.name}“ holen?\nDie Session „${w.name}“ verschwindet aus der Liste; Puls, Kalorien und Videos kommen hierher. Mit „✂ Abtrennen“ lässt sich das wieder trennen.`)) return;
+  const id = c.rec.id;
+  busy(true, 'Führe zusammen …'); await nextFrame();
+  let msg; try { msg = await mergeWatchSession(watchId, id); } finally { busy(false); }
+  await refreshSessions(); toast(msg, 6000);
+  await openSession(id, 'fitness');
+}
 // Person / Uhr abtrennen: wird ein eigenes Boot nur mit Garmin-Daten (z. B. Trainingspartner ohne Vakaros)
 async function detachExtra(extraId, sure = false) {
   const c = state.cur; if (!c) return;
@@ -375,11 +385,12 @@ async function mergeWatchSession(watchId, targetId) {
     const extras = [...(t.extras || [])];
     for (const e of add) if (!extras.some((x) => x.id === e.id || (x.sig && x.sig === e.sig))) extras.push({ ...e, label: /^Person \d+$/.test(e.label) ? `Person ${extras.length + 1}` : e.label });
     const notes = w.notes?.trim() ? [t.notes, `(aus „${w.name}“) ${w.notes}`].filter(Boolean).join('\n\n') : t.notes;
-    return { extras, notes, spot: t.spot || w.spot || '', tags: [...new Set([...(t.tags || []), ...(w.tags || []).filter((x) => x !== 'Uhr')])], videos: [...(t.videos || []), ...(w.videos || [])] };
+    return { extras, notes, spot: t.spot || w.spot || '', tags: [...new Set([...(t.tags || []), ...(w.tags || []).filter((x) => x !== 'Uhr' || isWatchRec(t))])], videos: [...(t.videos || []), ...(w.videos || [])],
+      starts: [...new Set([...(t.starts || []), ...(w.starts || [])])].sort((a, b) => a - b) };
   });
   await db.remove(watchId); state.cache.delete(watchId); state.cache.delete(targetId);
   if (state.cur?.rec.id === watchId || state.cur?.rec.id === targetId) { state.cur = null; $('#current-label').textContent = ''; updateTabs(); }
-  return `❤️ ${f.device} → „${rec.name}“ zusammengeführt`;
+  return `❤️ ${f.device} → „${rec.name}“ zusammengeführt${isWatchRec(rec) ? ' – jetzt eine Crew' : ''}`;
 }
 
 // Garmin-/Puls-Datei einer Session zuordnen (zeitgleich) oder als eigene Session anlegen (nur Uhr-GPS)
@@ -1042,11 +1053,13 @@ async function sessionAction(id, act, target) {
         <label>Zeitversatz (s)<input data-f="offsetSec" type="number" step="1" value="${e.offsetSec || 0}" title="Positiv = Uhr geht nach"></label>
         <label class="check"><input data-f="remove" type="checkbox"> entfernen</label></div></fieldset>`).join('')}
         <p class="muted small">HFmax bestimmt die Pulszonen (ohne Angabe: höchster gemessener Wert). Zeitversatz nur nötig, wenn die Uhrzeit der Uhr abweicht.</p>` : '';
-    const boats = rec.fileType === 'fit' ? state.sessions.filter((s) => !FITNESS_RE.test(s.fileName) && s.summary)
+    // Ziel: Vakaros-Sessions (auch mit Zeitzonen-Versatz) oder zeitgleiche andere Garmin-Sessions (gleiche Crew ohne Vakaros)
+    const rEnd = rec.summary?.end ?? rec.start;
+    const boats = isWatchRec(rec) ? state.sessions.filter((s) => s.id !== id && s.summary && (!isWatchRec(s) || overlap(s.summary.start, s.summary.end, rec.start, rEnd) >= 60000))
       .map((s) => ({ s, d: Math.abs(s.summary.start - rec.start) })).sort((a, b) => a.d - b.d) : [];
-    if (boats.length) $('#extras-edit').insertAdjacentHTML('beforeend', `<label>🔗 Mit Vakaros-Session verbinden<select data-f="merge"><option value="">– nein, eigene Session behalten –</option>
-      ${boats.map(({ s }) => `<option value="${esc(s.id)}">${esc(s.name)} · ${fmt.date(s.summary.start)} ${fmt.time(s.summary.start).slice(0, 5)}–${fmt.time(s.summary.end).slice(0, 5)}</option>`).join('')}</select></label>
-      <p class="muted small">Puls und Uhr-Daten werden an die gewählte Vakaros-Session angehängt, die Uhr-Session verschwindet aus der Liste. Weicht die Uhrzeit um ganze Stunden ab (Zeitzone), wird das automatisch ausgeglichen.</p>`);
+    if (boats.length) $('#extras-edit').insertAdjacentHTML('beforeend', `<label>🔗 Mit anderer Session verbinden (Boot oder Crew)<select data-f="merge"><option value="">– nein, eigene Session behalten –</option>
+      ${boats.map(({ s }) => `<option value="${esc(s.id)}">${isWatchRec(s) ? '⌚ ' : '⛵ '}${esc(s.name)} · ${fmt.date(s.summary.start)} ${fmt.time(s.summary.start).slice(0, 5)}–${fmt.time(s.summary.end).slice(0, 5)}</option>`).join('')}</select></label>
+      <p class="muted small">Puls und Uhr-Daten werden an die gewählte Session angehängt (⛵ Vakaros-Boot oder ⌚ Garmin-Session einer zweiten Person derselben Crew), diese Uhr-Session verschwindet aus der Liste. Weicht die Uhrzeit um ganze Stunden ab (Zeitzone), wird das automatisch ausgeglichen. Getrennt werden kann später wieder mit „✂ Abtrennen“ im Reiter Belastung.</p>`);
     dlg.returnValue = ''; dlg.showModal();
     dlg.onclose = safe(async () => {
       if (dlg.returnValue !== 'ok') return;
@@ -1468,8 +1481,11 @@ function renderFitness() {
   const canMove = otherBoats(c).length > 0, selfIds = new Set((c.rec.extras || []).filter((e) => e.self).map((e) => e.id));
   const mvBtn = (id) => (selfIds.has(id) ? '' : (canMove ? `<button class="btn sm" data-mv="${esc(id)}" title="Gehört zu einem anderen, zeitgleich segelnden Boot? Dorthin verschieben">⇄ Anderes Boot</button>` : '')
     + `<button class="btn sm" data-dt="${esc(id)}" title="Gehört zu einer Crew ohne Vakaros? Als eigenes Boot nur mit Garmin-Daten abtrennen">✂ Abtrennen</button>`);
-  const unusedHtml = unused.length ? `<div class="card fit-unused"><h3>Angehängt, aber ohne Puls in dieser Session</h3>${unused.map((e) => `<div class="fit-unused-row"><span>❤️ ${esc(e.label)} <span class="muted small">${esc(e.device || '')} · ${esc(e.fileName)}</span></span><span>${mvBtn(e.id)} <button class="btn sm danger" data-rm="${esc(e.id)}">✕ Entfernen</button></span></div>`).join('')}
-    <p class="muted small">Keine Pulswerte im Zeitraum der Session – falsche Datei oder Zeitversatz (unter „Bearbeiten“ prüfen).</p></div>` : '';
+  const crew = otherBoats(c).filter((s) => isWatchRec(s));
+  const crewHtml = crew.length ? `<div class="card fit-unused"><h3>👥 Zur selben Zeit: weitere Garmin-Aufzeichnungen als eigene Session</h3>${crew.map((s) => `<div class="fit-unused-row"><span>⌚ ${esc(s.name)} <span class="muted small">${esc(boatName(s))} · ${fmt.time(s.summary.start).slice(0, 5)}–${fmt.time(s.summary.end).slice(0, 5)}</span></span><span><button class="btn sm" data-crew="${esc(s.id)}" title="Gehört zur selben Crew / zum selben Boot? Als weitere Person in diese Session holen">👥 In diese Session holen</button></span></div>`).join('')}
+    <p class="muted small">Zwei Personen derselben Crew (z. B. ohne Vakaros) werden so <b>eine Einheit</b> mit beiden Pulskurven. Getrennt werden kann wieder mit „✂ Abtrennen“.</p></div>` : '';
+  const unusedHtml = crewHtml + (unused.length ? `<div class="card fit-unused"><h3>Angehängt, aber ohne Puls in dieser Session</h3>${unused.map((e) => `<div class="fit-unused-row"><span>❤️ ${esc(e.label)} <span class="muted small">${esc(e.device || '')} · ${esc(e.fileName)}</span></span><span>${mvBtn(e.id)} <button class="btn sm danger" data-rm="${esc(e.id)}">✕ Entfernen</button></span></div>`).join('')}
+    <p class="muted small">Keine Pulswerte im Zeitraum der Session – falsche Datei oder Zeitversatz (unter „Bearbeiten“ prüfen).</p></div>` : '');
   if (!bio.length) {
     body.innerHTML = unusedHtml + `<div class="empty">Für diese Session sind noch keine Puls-Daten vorhanden.<br><br>
       Garmin Connect (Web) → Aktivität → ⚙︎ → <b>„Datei exportieren“</b> (früher „Original exportieren“, ZIP mit .fit – nicht GPX/TCX, die enthalten weniger) oder in der Garmin-Connect-App teilen → Datei sichern.
@@ -2152,7 +2168,7 @@ function bind() {
     if (state.cur && (!target || state.cur.rec.id === target)) { state.cur = await loadSession(state.cur.rec.id); setView(state.view, false); }
   });
   $('#fit-attach').onclick = () => { state.attachTarget = state.cur?.rec.id; $('#hr-input').click(); };
-  $('#fit-body').onclick = (e) => { const rm = e.target.closest('[data-rm]'); if (rm) return safe(removeExtra)(rm.dataset.rm); const mv = e.target.closest('[data-mv]'); if (mv) return safe(moveExtra)(mv.dataset.mv); const dt = e.target.closest('[data-dt]'); if (dt) return safe(detachExtra)(dt.dataset.dt); const tr = e.target.closest('tr[data-i]'); if (tr) { setView('map'); setCursor(+tr.dataset.i, 'map'); mapView.zoomTo(state.cur.A.track.lat[+tr.dataset.i], state.cur.A.track.lon[+tr.dataset.i], 15); } };
+  $('#fit-body').onclick = (e) => { const rm = e.target.closest('[data-rm]'); if (rm) return safe(removeExtra)(rm.dataset.rm); const mv = e.target.closest('[data-mv]'); if (mv) return safe(moveExtra)(mv.dataset.mv); const dt = e.target.closest('[data-dt]'); if (dt) return safe(detachExtra)(dt.dataset.dt); const cr = e.target.closest('[data-crew]'); if (cr) return safe(joinCrew)(cr.dataset.crew); const tr = e.target.closest('tr[data-i]'); if (tr) { setView('map'); setCursor(+tr.dataset.i, 'map'); mapView.zoomTo(state.cur.A.track.lat[+tr.dataset.i], state.cur.A.track.lon[+tr.dataset.i], 15); } };
   $('#psel-tl-toggle').onclick = () => { state.pTlOpen = !state.pTlOpen; localStore('ptlopen', state.pTlOpen ? '1' : '0'); if (state.cur) renderPolar(); };
   $('#psel-list').onclick = (e) => { const cu = e.target.closest('button[data-cu]'); if (cu && state.cur) { state.cur.pcust.splice(+cu.dataset.cu, 1); return renderPolar(); } const b = e.target.closest('button[data-s]'); const c = state.cur; if (!b || !c?.secs) return; const k = +b.dataset.s; c.psel.has(k) ? c.psel.delete(k) : c.psel.add(k); renderPolar(); };
   $('#psel-quick').onclick = (e) => {

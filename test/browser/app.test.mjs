@@ -185,6 +185,25 @@ test('Neue Ansicht: Erkenntnisse, Rennen-Auswahl für alle Reiter, Manöver-Ampe
   noErrors(errs); await ctx.close();
 });
 
+test('Garmin: zwei Uhren als getrennte Sessions → zu einer Crew zusammenführen und wieder abtrennen', { skip, timeout: 120000 }, async () => {
+  const { page, errs, ctx } = await openApp(browser, srv);
+  await page.setInputFiles('#file-input', [file('watch'), file('watch2')]);
+  await page.waitForFunction(() => document.querySelectorAll('.s-card').length >= 2, null, { timeout: 30000 }); await page.waitForTimeout(1500);
+  await page.click('[data-view=sessions]'); await page.waitForTimeout(300);
+  await page.click('.s-card:has-text("alpha watch") [data-act=open]'); await page.waitForTimeout(2000);
+  await page.click('[data-view=fitness]'); await page.waitForTimeout(1200);
+  assert.match(await text(page, '#fit-body'), /weitere Garmin-Aufzeichnungen.*crew watch/);
+  await page.click('[data-crew]'); // Bestätigung wird automatisch angenommen
+  await page.waitForFunction(() => document.querySelectorAll('.s-card').length === 1, null, { timeout: 30000 }); await page.waitForTimeout(1500);
+  assert.equal(await page.getAttribute('body', 'data-view'), 'fitness');
+  assert.match(await text(page, '#fit-body'), /Person 1.*Person 2/);
+  assert.doesNotMatch(await text(page, '#fit-body'), /weitere Garmin-Aufzeichnungen/);
+  // wieder trennen
+  await page.click('[data-dt]'); await page.waitForTimeout(3000);
+  assert.equal(await page.$$eval('.s-card', (e) => e.length), 2);
+  noErrors(errs); await ctx.close();
+});
+
 test('Video: laden, Manöververgleich, Videos unter den Karten, Speicher-Übersicht', { skip: skip || (data && !data.videos ? 'ffmpeg fehlt – keine Testvideos' : false), timeout: 180000 }, async () => {
   const { page, errs, ctx } = await openApp(browser, srv);
   await importFiles(page, [file('alpha'), file('bravo')]);
