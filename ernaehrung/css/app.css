@@ -237,3 +237,9 @@ dialog .sb a:not(.btn, .wk) { color: var(--accent); }
 .gx { border: 0; border-top: 1px solid var(--line); padding: 10px 0; margin: 8px 0 0; min-width: 0; } .gx legend { float: left; width: 100%; font-weight: 650; padding: 0; margin-bottom: 6px; } .gx legend + * { clear: both; }
 .g4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 8px; } .g4 input, .g4 select { padding-inline: 8px; min-width: 0; }
 .gs { display: grid; grid-template-columns: 18px minmax(0, 1fr) minmax(0, 1fr) 44px; gap: 8px; align-items: center; min-height: 48px; } .gs label { display: flex; align-items: center; gap: 6px; font-size: .88rem; } .gs label input { width: 100%; min-width: 0; max-width: 90px; } .gs > input { width: 28px; height: 28px; justify-self: center; }
+
+/* Statistik einer Aktivität */
+.stseg { display: flex; margin-bottom: 12px; } .stseg button { flex: 1; } .sth { margin: 0 0 10px; overflow-wrap: anywhere; }
+.stt { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; margin: 0 0 12px; } .stt > div { background: var(--soft); border-radius: 10px; padding: 8px 10px; } .stt dt { color: var(--muted); font-size: .8rem; } .stt dd { margin: 0; font-weight: 650; font-size: 1.1rem; }
+.cv { margin: 14px 0; } .cv h3 { margin: 0; } .cv output { font-weight: 650; font-variant-numeric: tabular-nums; text-align: right; } .cv .map { background: var(--soft); border-radius: 12px; margin: 6px 0; }
+.kms .kb { width: 45%; } .kms .kb i { display: block; height: 10px; border-radius: 0 4px 4px 0; background: var(--s1); }

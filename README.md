@@ -160,6 +160,7 @@ Eigenständige App auf derselben Adresse (`…/ernaehrung/`), ohne Build-Schritt
 | `js/foods.js`, `js/barcode.js`, `js/ai.js` | Lebensmittel und Tabellen-Import, EAN-Leser und Open Food Facts, KI-Erkennung |
 | `js/recipes.js`, `js/kitchen.js`, `js/race.js`, `js/plan.js`, `js/yearplan.js` | Rezeptsammlung mit Allergenen und Auswahl, Essensplan und Einkauf, Wettkampftag, Trainingsplan, Jahresplan aus Excel (alles ohne DOM) |
 | `js/link.js` | Verknüpfung mit Vakaros, Garmin, Intervals.icu |
+| `js/stats.js` | Statistik einer Aktivität: Messkurven verdichten, Kennzahlen, Diagramme, Strecke (ohne DB und Netz) |
 | `js/store.js` | IndexedDB `ernaehrung-training`, Backup (ohne Schlüssel), Änderungszeiten |
 | `js/merge.js`, `js/sync.js` | Abgleich zwischen Geräten: Zusammenführen (ohne DOM) und verschlüsselter GitHub-Speicher |
 

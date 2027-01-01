@@ -26,7 +26,7 @@ async function tx(stores, mode, fn) {
 }
 const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(NAME);
 // Fingerabdrücke des gespeicherten Stands und eine Warteschlange: Schreiben und Abgleichen laufen nie gleichzeitig
-const SH = Object.fromEntries(STORES.map((s) => [s, new Map()])), local = (s, id) => s === 'kv' && NOSYNC.includes(id);
+const SH = Object.fromEntries(STORES.map((s) => [s, new Map()])), local = (s, id) => s === 'kv' && (NOSYNC.includes(id) || id.startsWith('st:')); // st: = Messkurven einer Aktivität
 let queue = Promise.resolve(), heard = null;
 const lock = (fn) => { const r = queue.then(fn); queue = r.catch(() => {}); return r; };
 const keep = (s, r) => { S[s].set(r.id, r); if (!local(s, r.id)) SH[s].set(r.id, shot(s, r)); }, drop = (s, id) => { S[s].delete(id); SH[s].delete(id); };
@@ -78,7 +78,7 @@ export const incoming = (remote, replace = false) => lock(async () => {
 });
 
 export function backup() {
-  return JSON.stringify({ app: NAME, version: 1, exported: Date.now(), data: Object.fromEntries(STORES.map((s) => [s, all(s).filter((r) => s !== 'kv' || !LOCAL_ONLY.includes(r.id))])) });
+  return JSON.stringify({ app: NAME, version: 1, exported: Date.now(), data: Object.fromEntries(STORES.map((s) => [s, all(s).filter((r) => s !== 'kv' || !(LOCAL_ONLY.includes(r.id) || r.id.startsWith('st:i:')))])) });
 }
 // Backup einlesen: vorhandene Einträge mit gleicher Kennung werden ersetzt, alle anderen bleiben
 export async function restore(text) {
