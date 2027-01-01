@@ -1,6 +1,7 @@
 // Verknüpfungen: Vakaros Analyse (gleicher Browser), Garmin-Dateien, Intervals.icu
 import { parseFitnessFile, zipEntries } from '../../js/fitness.js';
 import { iso, addDays, SPORTS } from './calc.js';
+import { fromFile, fromIcu, fitExtra } from './stats.js';
 
 const hhmm = (t) => new Date(t).toTimeString().slice(0, 5);
 
@@ -42,7 +43,7 @@ export async function fromFitness(file) {
   for (const [name, b] of parts) {
     const f = await parseFitnessFile(name, b), s = f.summary || {}, hr = f.hr.filter((x) => x > 0), min = Math.round((f.end - f.start) / 60000);
     const sport = FIT_SPORT[f.sport] || 'other';
-    out.push({ date: iso(f.start), time: hhmm(f.start), sport, title: SPORTS[sport][0], min, rpe: 5, ext: 'f:' + Math.round(f.start / 60000), done: { min, kcal: s.kcal ? Math.round(s.kcal) : null, sweatMl: s.sweatMl ? Math.round(s.sweatMl) : null, hr: hr.length ? Math.round(hr.reduce((a, x) => a + x, 0) / hr.length) : null, src: f.device } });
+    out.push({ ser: fromFile(f, sport), date: iso(f.start), time: hhmm(f.start), sport, title: SPORTS[sport][0], min, rpe: 5, ext: 'f:' + Math.round(f.start / 60000), done: { min, kcal: s.kcal ? Math.round(s.kcal) : null, sweatMl: s.sweatMl ? Math.round(s.sweatMl) : null, hr: hr.length ? Math.round(hr.reduce((a, x) => a + x, 0) / hr.length) : null, src: f.device } });
   }
   return out;
 }
@@ -75,12 +76,12 @@ export function gymPairs(list) {
 }
 
 // ---- Intervals.icu ----
-const ICU = 'https://intervals.icu/api/v1/athlete/0';
+const API = 'https://intervals.icu/api/v1', ICU = API + '/athlete/0';
 async function icu(key, path, opt = {}) {
-  let r; try { r = await fetch(ICU + path, { ...opt, headers: { Authorization: 'Basic ' + btoa('API_KEY:' + key), ...(opt.body ? { 'Content-Type': 'application/json' } : {}) } }); }
+  let r; try { r = await fetch((path.startsWith('/activity/') ? API : ICU) + path, { ...opt, headers: { Authorization: 'Basic ' + btoa('API_KEY:' + key), ...(opt.body ? { 'Content-Type': 'application/json' } : {}) } }); }
   catch { throw new Error('Intervals.icu ist nicht erreichbar (Internet prüfen; möglich ist auch, dass der Dienst Zugriffe aus dem Browser nicht zulässt)'); }
   if (r.status === 401 || r.status === 403) throw new Error('Intervals.icu lehnt den Schlüssel ab'); if (!r.ok) throw new Error(`Intervals.icu meldet Fehler ${r.status}`);
-  return r.json();
+  return opt.raw ? r.arrayBuffer() : r.json();
 }
 const ICU_TYPE = { sail: 'Sail', run: 'Run', bike: 'Ride', row: 'Rowing', swim: 'Swim', gym: 'WeightTraining', hiit: 'HighIntensityIntervalTraining', ball: 'Soccer', mob: 'Yoga', other: 'Workout' };
 const icuSport = (t = '') => (/run/i.test(t) ? 'run' : /ride|cycl/i.test(t) ? 'bike' : /sail/i.test(t) ? 'sail' : /row/i.test(t) ? 'row' : /swim/i.test(t) ? 'swim' : /weight/i.test(t) ? 'gym' : /yoga|pilates/i.test(t) ? 'mob' : /interval/i.test(t) ? 'hiit' : /soccer|ball|tennis|hockey/i.test(t) ? 'ball' : 'other');
@@ -93,6 +94,17 @@ export function icuList(l) {
   const secs = (a) => (a.type === 'Sail' ? a.elapsed_time || a.moving_time : a.moving_time || a.elapsed_time) || 0, ok = l.filter((a) => a.start_date_local && secs(a) >= 30);
   return { hidden: l.filter((a) => !secs(a) && (a._note || /strava/i.test(a.source || '') || !a.start_date_local)).length, list: ok.map((a) => { const min = Math.max(1, Math.round(secs(a) / 60));
     return { date: a.start_date_local.slice(0, 10), time: a.start_date_local.slice(11, 16), sport: icuSport(a.type), title: a.name || a.type, min, rpe: a.icu_rpe || 5, ext: 'i:' + a.id, done: { min, kcal: a.calories || null, tl: a.icu_training_load || undefined, rpe: a.icu_rpe || undefined, hr: a.average_heartrate ? Math.round(a.average_heartrate) : null, hrMax: a.max_heartrate || undefined, ...(Array.isArray(a.icu_hr_zone_times) && a.icu_hr_zone_times.some((x) => x > 0) ? { hrz: a.icu_hr_zone_times, hrb: a.icu_hr_zones || undefined } : {}), src: 'Intervals.icu' } }; }) };
+}
+// Alle Messwerte einer Aktivität. Die Originaldatei der Uhr ist eine Zugabe (Trainingseffekt, Body Battery): klappt sie nicht, geht es ohne.
+export async function icuDetail(key, id, sport) {
+  const p = `/activity/${encodeURIComponent(id)}`, sig = () => AbortSignal.timeout(30000);
+  const [act, streams, fit] = await Promise.all([icu(key, `${p}?intervals=true`, { signal: sig() }), icu(key, `${p}/streams.json?types=time,heartrate,velocity_smooth,distance,altitude,cadence,watts,temp,latlng`, { signal: sig() }).catch((e) => { if (/Fehler 4(04|22)/.test(e.message)) return []; throw e; }), icuFit(key, p).catch(() => null)]);
+  return { data: fromIcu(act, streams, fit, sport), strava: !!act?._note || /strava/i.test(act?.source || '') };
+}
+async function icuFit(key, p) {
+  let b = await icu(key, `${p}/file`, { raw: true, signal: AbortSignal.timeout(12000) }); const u = new Uint8Array(b);
+  if (u[0] === 0x1f && u[1] === 0x8b) b = await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  return String.fromCharCode(...new Uint8Array(b, 8, 4)) === '.FIT' ? fitExtra(await parseFitnessFile('a.fit', b)) : null;
 }
 export async function icuWellness(key, today, days = 28) {
   const l = await icu(key, `/wellness?oldest=${addDays(today, -days)}&newest=${today}`);

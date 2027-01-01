@@ -16,6 +16,7 @@ import * as T from './todo.js';
 import { readYearPlan, guessMain, moved } from './yearplan.js';
 import { ALLERGENS, DIETS, mealTarget, suggest, scaled, webQuery, WEB, allergyCheck, allergensOf, isGo } from './recipes.js';
 import { HELP } from './help.js';
+import * as ST from './stats.js';
 import { chart, resetCharts, wireCharts, formChart } from './charts.js';
 
 const $ = (s, r = document) => r.querySelector(s), main = $('#main'), dlg = $('#sheet');
@@ -660,19 +661,49 @@ function gymEnd(g, id, save) {
   const b = S.workouts.get(id), m = Math.round((Date.now() - (g.at || 0)) / 60000);
   sheet('Training beenden', `<p><b>${G.doneSets(g)} von ${G.allSets(g)} Sätzen geschafft</b></p><div class="g2">${field('Dauer (min)', numI('gmin', b?.done?.min || (m >= 10 && m <= 180 ? m : b?.min || 60)))}${field('Wie anstrengend war es?', sel('grpe', b?.rpe || 6, [[2, '2 – leicht'], [3, '3 – locker'], [4, '4 – etwas anstrengend'], [5, '5 – mittel'], [6, '6 – anstrengend'], [7, '7 – hart'], [8, '8 – sehr hart'], [9, '9 – extrem'], [10, '10 – maximal']]))}</div><p class="muted small">Hast du auch mit der Uhr aufgezeichnet, übernimmt die App später Dauer und Puls von dort.</p>`, '<button class="btn pri" data-save>Speichern</button>', () => on('[data-save]', async () => { const min = nval('gmin'); need1(min > 0 && min <= 600, 'Bitte die Dauer in Minuten eingeben'); await save({ done: { kcal: null, note: '', ...S.workouts.get(id)?.done, min, rpe: +val('grpe') } }); await joinGym(); close(); render(); toast('Stark, Training gespeichert 💪'); }), () => render());
 }
+// Messkurven einer Aktivität: einmal geladen bleiben sie auf diesem Gerät. Nur die letzten 80 von Intervals.icu, Dateien alle.
+const icuId = (w) => (w.ext?.startsWith('i:') ? w.ext.slice(2) : w.done?.iid), stKey = (w) => 'st:' + (icuId(w) ? 'i:' + icuId(w) : w.ext);
+async function stKeep(k, v) { await setKv(k, { ...v, at: Date.now() }); const l = all('kv').filter((r) => r.id.startsWith('st:i:')).sort((a, b) => b.v.at - a.v.at); for (const r of l.slice(80)) await del('kv', r.id); }
+async function stLoad(w, fresh) {
+  const box = $('#wst'), g = sheetGen, id = icuId(w), key = secrets().icu, k = stKey(w), say = (t, b = '') => { box.innerHTML = `<p class="note">${t}</p>${b}`; on('[data-stn]', () => stLoad(w, true)); on('[data-sti]', icuSheet); }, again = '<button class="btn sm" data-stn>Noch einmal versuchen</button>';
+  let d = fresh ? null : kv(k) || kv('st:' + w.ext);
+  if (!d && id && key) {
+    box.innerHTML = '<p class="muted" role="status">Lädt die Messwerte …</p>'; let r;
+    try { r = await L.icuDetail(key, id, w.sport); } catch (e) { if (g === sheetGen) say(esc(e.name === 'TimeoutError' ? 'Intervals.icu antwortet gerade nicht' : e.message), again); return; }
+    if (ST.hasData(r.data)) { d = r.data; await stKeep(k, d); } else { if (g === sheetGen) say(r.strava ? 'Diese Aktivität kommt von Strava. Intervals.icu gibt solche Daten nicht weiter.' : 'Zu dieser Aktivität gibt es bei Intervals.icu keine Messwerte.', again); return; }
+    if (g !== sheetGen) return;
+  }
+  if (!d) return id ? say('Die Messwerte liegen bei Intervals.icu. Auf diesem Gerät fehlt noch der Schlüssel dafür.', '<button class="btn sm" data-sti>Schlüssel eintragen</button>') : say(w.ext?.startsWith('v:') ? 'Alle Kurven dieser Session findest du in der Vakaros Analyse.' : 'Die Kurven sind auf diesem Gerät nicht gespeichert. Hol die Datei hier noch einmal unter „Training“ → „Training holen“, dann erscheinen sie.');
+  box.innerHTML = ST.view(d, w.sport, innerWidth < 700) + (id && key ? '<button class="link small" data-stn>Messwerte neu laden</button>' : ''); ST.wire(box, d, w.sport); on('[data-stn]', () => stLoad(w, true));
+}
+// Einheit auf einen anderen Tag kopieren: neu geplant, ohne Messwerte und ohne Haken
+function copyWk(w0) {
+  const { done, ext, auto, gym, u, k, planned, ...w } = C.unsoften(w0), t = today(), nx = C.addDays(w0.date, 1);
+  sheet('Auf anderen Tag kopieren', `<p><b>${C.SPORTS[w.sport][1]} ${esc(w.title)}</b> <span class="muted">vom ${dShort(w0.date)}</span></p><div class="g2">${field('Neuer Tag', inp('cdate', nx < t ? t : nx, 'type="date"'))}${field('Beginn', inp('ctime', w.time, 'type="time"'))}</div><label class="chk" id="cdn" hidden><input type="checkbox" name="cdone"> Habe ich schon gemacht</label><p class="muted small">Die Einheit vom ${dShort(w0.date)} bleibt, wie sie ist. Messwerte der Uhr werden nicht mitkopiert.</p>`, '<button class="btn pri" data-save>Kopieren</button>', () => {
+    const i = dlg.querySelector('[name=cdate]'), see = () => { $('#cdn').hidden = !(i.value && i.value <= today()) || w.sport === 'boat'; }; i.onchange = i.oninput = see; see();
+    on('[data-save]', async () => {
+      const date = val('cdate'); need1(/^\d{4}-\d\d-\d\d$/.test(date), 'Bitte einen Tag wählen'); const did = !$('#cdn').hidden && dlg.querySelector('[name=cdone]').checked, min = w.min || done?.min || 60;
+      await put('workouts', { ...w, id: uid(), date, time: val('ctime'), min, ...(w.list ? { list: w.list.map((x) => ({ t: x.t, ok: false })) } : {}), ...(did ? { done: { min, rpe: w.rpe, kcal: null, note: '' } } : {}) });
+      if (st.view === 'training') st.week = C.monday(date); close(); render(); toast(`Kopiert auf ${dShort(date)}`);
+    });
+  });
+}
 function openWk(w, d) {
   const n = w || { date: d || st.date, sport: prof().sport || 'sail', min: 90, rpe: 5, time: '16:00', title: '' }, dn = n.done, list = structuredClone(n.list || []); let wq = Promise.resolve();
   const rpe = (name, v) => `<select name="${name}">${['', 'sehr leicht', 'leicht', 'locker', 'etwas anstrengend', 'mittel', 'anstrengend', 'hart', 'sehr hart', 'extrem', 'maximal'].map((t, i) => (i ? `<option value="${i}"${i === Math.round(v) ? ' selected' : ''}>${i} – ${t}</option>` : '')).join('')}</select>`;
-  sheet(w ? 'Einheit' : 'Neue Einheit', `${dn?.sail ? sailBox(dn.sail) : ''}${w ? hrBox(w) + gymBox(w) : ''}<div class="g2">${field('Sportart', sel('sport', n.sport, Object.entries(C.SPORTS).map(([k, v]) => [k, v[0]])))}${field('Titel', inp('title', n.title, 'maxlength="80"'))}</div>
+  const stat = !!(w && dn && w.ext);
+  sheet(w ? 'Einheit' : 'Neue Einheit', `${stat ? `<div class="seg stseg"><button data-tab="1" aria-pressed="true">Statistik</button><button data-tab="0" aria-pressed="false">Bearbeiten</button></div><div id="stp"><p class="sth"><b>${C.SPORTS[w.sport][1]} ${esc(w.title)}</b><br><span class="muted small">${dShort(w.date)}${w.time ? `, ${esc(w.time)} Uhr` : ''}${dn.src ? ` · ${esc(dn.src)}` : ''}</span></p><div id="wst"></div>` : ''}${dn?.sail ? sailBox(dn.sail) : ''}${w ? hrBox(w) + gymBox(w) : ''}${stat ? '</div><div id="edp" hidden>' : ''}${dn && !stat && !dn.sail && !w.gym && !C.isBoat(w) ? '<p class="muted small">Statistik und Diagramme gibt es bei Trainings, die von der Uhr kommen.</p>' : ''}<div class="g2">${field('Sportart', sel('sport', n.sport, Object.entries(C.SPORTS).map(([k, v]) => [k, v[0]])))}${field('Titel', inp('title', n.title, 'maxlength="80"'))}</div>
     <div class="g2">${field('Tag', inp('date', n.date, 'type="date"'))}${field('Beginn', inp('time', n.time, 'type="time"'))}</div>
     <div class="g2">${field('Geplante Dauer (min)', numI('min', n.min))}<div data-nb>${field('Geplante Anstrengung', rpe('rpe', n.rpe))}</div></div>
     <div id="wl" hidden><h3>Inhalt zum Abhaken</h3><p class="muted small" id="wln" aria-live="polite"></p><div id="wli"></div><div class="row nowrap"><input class="grow" id="wlt" maxlength="120" list="wll" autocomplete="off" enterkeyhint="done" aria-label="Neuer Punkt" placeholder="z. B. Schoten prüfen"><button class="btn" data-wa>Hinzufügen</button></div><datalist id="wll">${['Rumpf putzen', 'Schoten und Leinen prüfen', 'Blöcke mit Süßwasser spülen', 'Segel auf Risse prüfen', 'Segel trocknen', 'Ruder und Schwert prüfen', 'Schrauben und Schäkel nachziehen', 'Mast und Wanten prüfen', 'Kaputte Teile aufschreiben'].map((t) => `<option>${t}`).join('')}</datalist></div>
     ${field('Inhalt', `<textarea name="note" rows="${n.note ? 7 : 3}" placeholder="z. B. 15 min einfahren, 3 Startübungen, 4 kurze Kreuzen">${esc(n.note)}</textarea>`)}
     ${w ? '' : field('Wiederholen', sel('rep', 1, [[1, 'Einmalig'], [4, 'Jede Woche, 4 Wochen'], [8, 'Jede Woche, 8 Wochen'], [12, 'Jede Woche, 12 Wochen']]))}
     <label class="chk"><input type="checkbox" name="done"${dn ? ' checked' : ''}> Erledigt</label>
-    <div id="dn"${dn ? '' : ' hidden'}><div class="g2">${field('Tatsächliche Dauer (min)', numI('dmin', dn?.min ?? n.min))}<div data-nb>${field('Wie anstrengend war es?', rpe('drpe', dn?.rpe ?? n.rpe))}</div>${field('Kalorien laut Uhr', numI('dkcal', dn?.kcal), 'Leer = Schätzung')}</div>${field('Notiz danach', `<textarea name="dnote" rows="2">${esc(dn?.note)}</textarea>`)}${dn?.src ? `<p class="muted small">Quelle: ${esc(dn.src)}${dn.hr ? ` · Ø Puls ${dn.hr}` : ''}${dn.sweatMl ? ` · Schweißverlust ${de(dn.sweatMl / 1000, 1)} l` : ''}</p>` : ''}</div>`,
-  `<button class="btn pri" data-save>Speichern</button>${w ? '<button class="btn bad" data-del>Löschen</button>' : ''}`, () => {
+    <div id="dn"${dn ? '' : ' hidden'}><div class="g2">${field('Tatsächliche Dauer (min)', numI('dmin', dn?.min ?? n.min))}<div data-nb>${field('Wie anstrengend war es?', rpe('drpe', dn?.rpe ?? n.rpe))}</div>${field('Kalorien laut Uhr', numI('dkcal', dn?.kcal), 'Leer = Schätzung')}</div>${field('Notiz danach', `<textarea name="dnote" rows="2">${esc(dn?.note)}</textarea>`)}${dn?.src ? `<p class="muted small">Quelle: ${esc(dn.src)}${dn.hr ? ` · Ø Puls ${dn.hr}` : ''}${dn.sweatMl ? ` · Schweißverlust ${de(dn.sweatMl / 1000, 1)} l` : ''}</p>` : ''}</div>${stat ? '</div>' : ''}`,
+  `<button class="btn pri" data-save${stat ? ' hidden' : ''}>Speichern</button>${w ? '<button class="btn" data-cp>Kopieren</button><button class="btn bad" data-del>Löschen</button>' : ''}`, () => {
     on('[data-gp]', (_, b) => gymRun(progs().find((p) => p.id === b.dataset.gp), S.workouts.get(w.id) || w)); on('[data-gy]', () => gymRun(null, S.workouts.get(w.id) || w)); on('[data-gn]', () => progEdit());
+    on('[data-tab]', (_, b) => { const s = b.dataset.tab === '1'; dlg.querySelectorAll('[data-tab]').forEach((x) => x.setAttribute('aria-pressed', x === b)); $('#stp').hidden = !s; $('#edp').hidden = s; dlg.querySelector('[data-save]').hidden = s; dlg.scrollTop = 0; }); if (stat) stLoad(w).catch(fail);
+    on('[data-cp]', async () => { await wq; copyWk(S.workouts.get(w.id) || w); });
     dlg.querySelector('[name=done]').onchange = (e) => { $('#dn').hidden = !e.target.checked; };
     // Boatwork: Liste statt Freitext. Haken an einer gespeicherten Einheit gelten sofort.
     const sp = dlg.querySelector('[name=sport]'), area = dlg.querySelector('[name=note]'), wlNow = () => { const l = structuredClone(list); return (wq = wq.catch(() => {}).then(async () => { const o = w && S.workouts.get(w.id); if (o && C.isBoat(o)) await put('workouts', { ...o, list: l }); })); };
@@ -690,7 +721,7 @@ function openWk(w, d) {
       const rep = +val('rep') || 1; await putMany('workouts', Array.from({ length: rep }, (_, i) => ({ ...r, id: i || !r.id ? uid() : r.id, date: C.addDays(r.date, 7 * i), ...(i ? { done: undefined, gym: undefined, list: r.list?.map((x) => ({ t: x.t, ok: false })) } : {}) })));
       close(); render(); toast('Gespeichert');
     });
-    on('[data-del]', async () => { if (!confirm('Einheit löschen?')) return; if (n.auto) await skipDay(n.date); if (L.skipKey(n)) await setKv('icuSkip', [...kv('icuSkip', []), L.skipKey(n)].slice(-500)); await del('workouts', n.id); close(); render(); });
+    on('[data-del]', async () => { if (!confirm('Einheit löschen?')) return; if (n.auto) await skipDay(n.date); if (L.skipKey(n)) await setKv('icuSkip', [...kv('icuSkip', []), L.skipKey(n)].slice(-500)); await del('workouts', n.id); if (n.ext) for (const k of new Set([stKey(n), 'st:' + n.ext])) if (kv(k)) await del('kv', k); close(); render(); });
   }, w && C.isBoat(w) ? () => wq.catch(() => {}).then(render) : undefined);
 }
 function openEv(e, type = 'race') {
@@ -714,7 +745,7 @@ function openEv(e, type = 'race') {
 async function joinGym() { for (const { rec, gone } of L.gymPairs(all('workouts'))) { await put('workouts', rec); await del('workouts', gone); } }
 async function takeIn(list, since = '') { // Trainings übernehmen; ältere als „since“ ergänzen nur schon vorhandene
   let added = 0, dup = 0;
-  for (const w of list) { const r = L.assign(w, all('workouts')); if (r.dup) { dup++; const d = r.dup.done, neu = d && { ...d, ...(w.done.tl ? { tl: w.done.tl } : {}), ...(w.done.hrz ? { hrz: w.done.hrz, hrb: w.done.hrb } : {}), ...Object.fromEntries(['sweatMl', 'hrMax', 'hr'].filter((k) => d[k] == null && w.done[k] != null).map((k) => [k, w.done[k]])) }; if (d && JSON.stringify(neu) !== JSON.stringify(d)) await put('workouts', { ...r.dup, done: neu }); continue; } if (w.date < since) continue; await put('workouts', r.rec); added++; }
+  for (const { ser, ...w } of list) { const r = L.assign(w, all('workouts')), sk = stKey(r.dup || w); if (ser && (r.dup || w.date >= since) && !kv(sk)) await stKeep(sk, ser); if (r.dup) { dup++; const d = r.dup.done, neu = d && { ...d, ...(w.ext?.startsWith('i:') && r.dup.ext !== w.ext ? { iid: w.ext.slice(2) } : {}), ...(w.done.tl ? { tl: w.done.tl } : {}), ...(w.done.hrz ? { hrz: w.done.hrz, hrb: w.done.hrb } : {}), ...Object.fromEntries(['sweatMl', 'hrMax', 'hr'].filter((k) => d[k] == null && w.done[k] != null).map((k) => [k, w.done[k]])) }; if (d && JSON.stringify(neu) !== JSON.stringify(d)) await put('workouts', { ...r.dup, done: neu }); continue; } if (w.date < since) continue; await put('workouts', r.rec); added++; }
   await joinGym(); return `${added} übernommen${dup ? `, ${dup} schon vorhanden` : ''}`;
 }
 // ---- Intervals.icu: holen (auf Knopfdruck beliebig weit zurück, sonst still beim Öffnen) ----

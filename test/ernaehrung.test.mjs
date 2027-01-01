@@ -410,3 +410,15 @@ test('To-dos: Frist, Gruppen, nächstes Training; Boatwork zählt nicht als Trai
 test('Jede Datei der App steht im Offline-Speicher', async () => {
   const { readdirSync, readFileSync } = await import('node:fs'), sw = readFileSync(new URL('../ernaehrung/sw.js', import.meta.url), 'utf8'); for (const f of readdirSync(new URL('../ernaehrung/js/', import.meta.url))) assert.ok(sw.includes(`'js/${f}'`), f);
 });
+
+test('Statistik: Kilometerzeiten, Pausen, Verdichten, Einheiten', async () => {
+  const ST = await import('../ernaehrung/js/stats.js'), t = [], dist = [], hr = []; for (let i = 0; i <= 1000; i++) { const s = i > 500 ? i + 300 : i; t.push(s); dist.push(i * 2.5); hr.push(150); }
+  const k = ST.splits(t, dist, hr); assert.deepEqual(k.map((x) => [x.m, Math.round(x.sec), x.hr]), [[1000, 400, 150], [1000, 400, 150], [500, 200, 150]].map((x, i) => (i === 1 ? [1000, 399, 150] : x)));
+  assert.equal(ST.pack({ t: [] }, 'run'), null); assert.equal(ST.pack({ t: [0, 0] }, 'run'), null);
+  const p = ST.pack({ t, hr: hr.map((x, i) => (i % 2 ? x : null)), v: t.map(() => 2.5), dist, alt: t.map(() => null), cad: t.map(() => 84), temp: t.map(() => 0) }, 'run'); assert.ok(p.t.length <= 400 && p.s.hr.length === p.t.length); assert.ok(!p.s.alt && !p.s.temp && !p.geo); assert.equal(p.s.cad.find((x) => x), 168); assert.ok(p.s.hr.every((x) => x === null || x === 150)); assert.ok(p.s.v.includes(null), 'Pause bleibt Lücke');
+  assert.equal(ST.speedTxt(1000 / 300, 'run'), '5:00 min/km'); assert.equal(ST.speedTxt(1, 'swim'), '1:40 min/100 m'); assert.equal(ST.speedTxt(0, 'run'), 'steht'); assert.equal(ST.speedTxt(5.14444, 'sail'), '10 kn'); assert.equal(ST.speedTxt(10, 'bike'), '36 km/h'); assert.equal(ST.clock(3599.6), '1:00:00');
+  const g = ST.pack({ t: [0, 10, 20], lat: [54, 54.001, 54.002], lon: [10, 10, 10] }, 'sail'); assert.ok(Math.abs(g.sum.dist - 222) < 2); const xy = ST.routeXY(g.geo, 300, 200); assert.ok(xy[0][1] > xy[2][1], 'Norden oben');
+  for (const x of [ST.fromIcu(null, null, null, 'gym'), ST.fromIcu({}, [{ type: 'time', data: null }], null, 'run')]) { assert.ok(!ST.hasData(x)); assert.equal(ST.view(x, 'run', true).includes('NaN'), false); }
+  const all0 = ST.fromIcu({}, [{ type: 'time', data: [0, 1, 2] }, { type: 'velocity_smooth', data: [0, 0.1, 0.1] }, { type: 'heartrate', data: [90, 90, 90] }], null, 'run'); assert.ok(!/NaN|Infinity|undefined/.test(ST.view(all0, 'run', true)));
+  for (const sp of ['run', 'bike', 'sail', 'swim', 'gym', 'other']) for (const n of [true, false]) assert.ok(!/NaN|Infinity|undefined/.test(ST.view({ ...p, laps: [], sum: p.sum }, sp, n)), sp);
+});

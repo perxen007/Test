@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 import { generate, file } from '../gen-data.mjs';
 import { playwright, server } from './helpers.mjs';
 import { yearXlsx } from '../zip.mjs';
-import { iso } from '../../ernaehrung/js/calc.js';
+import { iso, addDays } from '../../ernaehrung/js/calc.js';
+import { gzipSync } from 'node:zlib';
 
 process.env.TZ = 'Europe/Berlin'; // wie der Browser, sonst liegt „heute“ nachts einen Tag auseinander
 const pw = await playwright(), skip = pw ? false : 'Playwright fehlt', SHOTS = process.env.SHOTS;
@@ -18,7 +19,7 @@ const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers
 async function open({ width = 1200, height = 900, profile = true, sw = 'block', dark = false, greet = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, timezoneId: 'Europe/Berlin', locale: 'de-DE', serviceWorkers: sw, colorScheme: dark ? 'dark' : 'light', deviceScaleFactor: SHOTS ? 2 : 1 }), page = await ctx.newPage(), errs = [], calls = [];
   page.on('pageerror', (e) => errs.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); }); page.on('dialog', (d) => d.accept());
-  await ctx.route(/^https:/, (r) => { const q = r.request(); if (q.method() !== 'OPTIONS') calls.push({ url: q.url(), headers: q.headers(), body: q.postData() }); const h = ctx.mock?.(q); return h ? r.fulfill({ status: h.status || 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify(h.json) }) : r.abort(); });
+  await ctx.route(/^https:/, (r) => { const q = r.request(); if (q.method() !== 'OPTIONS') calls.push({ url: q.url(), headers: q.headers(), body: q.postData() }); const h = ctx.mock?.(q); return h ? r.fulfill({ status: h.status || 200, headers: { ...cors, 'content-type': 'application/json' }, body: h.body || JSON.stringify(h.json) }) : r.abort(); });
   if (!greet) await ctx.addInitScript((d) => sessionStorage.setItem('greet', d), iso(Date.now())); // Begrüßung nur im eigenen Test
   await page.goto(base);
   if (profile) { await page.click('[data-a=first]'); await page.fill('[name=birth]', `${new Date().getFullYear() - 16}-01-01`); await page.selectOption('[name=sex]', 'm'); await page.fill('[name=height]', '175'); await page.fill('[name=weight]', '62,5'); await page.click('[data-save]'); await page.waitForSelector('.tape'); }
@@ -556,4 +557,47 @@ test('Neue Version: beim Öffnen gleich neu laden, später nur ein Hinweis', { s
   const { page, ctx } = await open(); await ctx.addInitScript(() => { Object.defineProperty(navigator.serviceWorker, 'controller', { get: () => ({}) }); }); await page.reload(); await page.waitForSelector('.tape');
   const fire = () => page.evaluate(() => { window.alt = 1; navigator.serviceWorker.dispatchEvent(new Event('controllerchange')); }); await fire(); await page.waitForFunction(() => !window.alt); await page.waitForSelector('.tape'); assert.equal(await page.locator('[data-a=reload]').count(), 0);
   await page.click('[data-a=add]'); await fire(); assert.ok(await page.evaluate(() => window.alt && document.querySelector('dialog').open)); await page.keyboard.press('Escape'); await page.waitForSelector('[data-a=reload]'); await page.click('[data-a=reload]'); await page.waitForFunction(() => !window.alt); await ctx.close();
+});
+
+// Lauf mit 5,4 km: Kurven, Höhe, GPS-Runde, eine Pause ohne Messwerte
+const runStreams = () => { const t = [], hr = [], v = [], m = [], alt = [], cad = [], la = [], lo = []; let d = 0; for (let i = 0; i <= 1800; i++) { if (i > 900 && i < 1000) continue; const q = i > 1500 ? 2 : 3 + Math.sin(i / 120) / 2; d += q; t.push(i); hr.push(i < 5 ? null : Math.round(140 + 20 * Math.sin(i / 200) + i / 100)); v.push(q); m.push(d); alt.push(20 + 15 * Math.sin(i / 300)); cad.push(85); la.push(54.3 + 0.006 * Math.sin(i / 1800 * 6.28)); lo.push(10.1 + 0.012 * Math.cos(i / 1800 * 6.28)); } return [['time', t], ['heartrate', hr], ['velocity_smooth', v], ['distance', m], ['altitude', alt], ['cadence', cad], ['latlng', la, lo]].map(([type, data, data2]) => ({ type, data, data2 })); };
+test('Statistik einer Aktivität: laden, ablesen, offline, Fehler', { skip, timeout: 110000 }, async () => {
+  for (const [name, o] of VIEWS2) {
+    const { page, errs, calls, ctx } = await open(o), d = iso(Date.now()); await db(page, `async (s, d) => { await s.putMany('workouts', [{ id: 'r', date: d, time: '08:00', sport: 'run', title: 'Dauer<b>lauf', min: 30, rpe: 4, ext: 'i:i77', planned: false, done: { min: 30, hr: 150, src: 'Intervals.icu', hrz: [300, 900, 400, 100, 0] } }, { id: 'v', date: d, time: '12:00', sport: 'sail', title: 'Segeln', min: 60, rpe: 5, ext: 'f:1', done: { min: 60, iid: 'i88', src: 'Garmin' } }, { id: 'e', date: d, time: '17:00', sport: 'mob', title: 'Dehnen', min: 20, rpe: 2, done: { min: 20, rpe: 2 } }]); }`, d);
+    const go = async (t) => { await nav(page, 'training'); await page.locator('.wk', { hasText: t }).first().click(); await page.waitForSelector('dialog[open]'); }, act = () => calls.filter((c) => c.url.includes('/activity/'));
+    await page.reload(); await page.waitForSelector('.head'); await go('Dauer'); await page.waitForSelector('[data-sti]'); assert.match(await tx(page, '#wst'), /fehlt noch der Schlüssel/); await page.click('[data-x]'); assert.equal(act().length, 0);
+    await db(page, `(s) => s.setKv('secrets', { icu: 'geheim' })`); await db(page, `(s) => s.setKv('icuLast', Date.now())`); await page.reload(); await page.waitForSelector('.head');
+    let bad = true; ctx.mock = (q) => { const u = q.url(); return bad ? { status: 500, json: {} } : /i88/.test(u) ? (/streams/.test(u) ? { status: 404, json: {} } : /file/.test(u) ? { status: 404, json: {} } : { json: { _note: 'x', source: 'STRAVA' } }) : /streams/.test(u) ? { json: runStreams() } : /\/file$/.test(u) ? { body: gzipSync(readFileSync(file('watch'))) } : { json: { id: 'i77', distance: 5400, moving_time: 1700, elapsed_time: 1800, average_speed: 3.18, average_heartrate: 152, max_heartrate: 176, calories: 410, total_elevation_gain: 44, average_cadence: 85, icu_training_load: 38, average_stance_time: 244, icu_intervals: [{ type: 'WORK', moving_time: 900, distance: 2800, average_speed: 3.1, average_heartrate: 149 }, { type: 'RECOVERY', moving_time: 120, distance: 200, average_speed: 1.7, average_heartrate: 130 }] } }; };
+    await go('Dauer'); await page.waitForSelector('[data-stn]'); assert.match(await tx(page, '#wst'), /Fehler 500/); bad = false; await page.click('[data-stn]'); await page.waitForSelector('.stt'); const t = await tx(page, '#wst');
+    assert.match(t, /Strecke5,4 km.*Zeit in Bewegung28:20.*Zeit gesamt30:00.*Ø Tempo5:14 min\/km.*Ø Puls152.*Höchster Puls176.*410 kcal.*Bergauf44 m.*Ø Schritte170 pro min.*244 ms.*Belastung38.*aerob2,4 von 5/); assert.match(t, /Kilometer für Kilometer.*Abschnitte \(2\)/); assert.match(await tx(page, '#stp'), /Dauer<b>lauf.*Pulszonen/);
+    assert.deepEqual(await page.$$eval('[data-cx]', (l) => l.map((x) => x.dataset.cx)), ['hr', 'v', 'alt', 'cad']); assert.ok(await page.$('.map path')); assert.ok(await wide(page)); assert.ok(!(await page.isVisible('[name=title]'))); assert.ok(!/NaN|undefined|Infinity/.test(await page.innerHTML('#wst')));
+    assert.match(await tx(page, '[data-cv=hr]'), /Ø 152/); await page.locator('[data-cx=hr]').scrollIntoViewIfNeeded(); const b = await page.locator('[data-cx=hr]').boundingBox(); await page.mouse.move(b.x + b.width * 0.3, b.y + 40); assert.match(await tx(page, '[data-cv=hr]'), /^\d+:\d\d · \d{3}$/); assert.match(await tx(page, '[data-cv=v]'), /min\/km/); assert.equal(await page.getAttribute('.pos', 'visibility'), 'visible');
+    if (SHOTS) { await page.screenshot({ path: `${SHOTS}/st-${name}.png` }); await page.evaluate(() => { const x = document.querySelector('dialog'); x.style.maxHeight = 'none'; x.style.overflow = 'visible'; }); const H = await page.evaluate(() => document.querySelector('dialog').scrollHeight); const vp = page.viewportSize(); await page.setViewportSize({ width: vp.width, height: H + 40 }); await page.locator('dialog').screenshot({ path: `${SHOTS}/stall-${name}.png` }); await page.setViewportSize(vp); await page.evaluate(() => { document.querySelector('dialog').style = ''; }); }
+    await page.click('[data-tab="0"]'); assert.ok(await page.isVisible('[name=title]')); assert.ok(!(await page.isVisible('.stt'))); if (SHOTS) await page.screenshot({ path: `${SHOTS}/sted-${name}.png` }); await page.fill('[name=title]', 'Dauerlauf neu'); await page.click('[data-save]'); await shut(page);
+    const n = act().length; ctx.mock = null; await page.reload(); await page.waitForSelector('.head'); await go('Dauerlauf neu'); await page.waitForSelector('.stt'); assert.equal(act().length, n, 'zweites Öffnen lädt nicht neu'); await page.click('[data-x]');
+    assert.ok(await db(page, `async (s) => { const o = await s.outgoing(); return !JSON.stringify(o).includes('st:i') && !s.backup().includes('st:i:') && !!s.kv('st:i:i77'); }`));
+    ctx.mock = (q) => (/streams|file/.test(q.url()) ? { status: 404, json: {} } : { json: { _note: 'x', source: 'STRAVA' } }); await go('Segeln'); await page.waitForSelector('[data-stn]'); assert.match(await tx(page, '#wst'), /kommt von Strava/); await page.click('[data-x]');
+    await go('Dehnen'); assert.ok(!(await page.$('#wst'))); assert.match(await tx(page, 'dialog'), /die von der Uhr kommen/); assert.ok(await page.isVisible('[data-save]')); await page.click('[data-x]');
+    await go('Dauerlauf neu'); await page.click('[data-del]'); await shut(page); assert.equal(await db(page, `(s) => s.kv('st:i:i77')`), null);
+    assert.ok(errs.every((e) => /status of (500|404)/.test(e)), errs.join()); await ctx.close();
+  }
+});
+
+test('Statistik aus der Garmin-Datei', { skip, timeout: 60000 }, async () => {
+  const { page, errs, ctx } = await open({ width: 390, height: 800 }); await nav(page, 'training'); await page.click('[data-a=import]'); await page.setInputFiles('[data-fit]', file('watch')); await page.waitForFunction(() => /1 übernommen/.test(document.querySelector('#toast').textContent));
+  await page.locator('.wk', { hasText: 'erledigt' }).first().click(); await page.waitForSelector('.stt'); assert.match(await tx(page, '#wst'), /Ø Puls\d+.*Trainingseffekt aerob2,4/); assert.ok(await page.$('[data-cx=hr]')); if (SHOTS) await page.screenshot({ path: `${SHOTS}/st-datei.png` }); assert.ok(!(await db(page, `(s) => JSON.stringify(s.all('workouts'))`)).includes('"ser"'));
+  assert.deepEqual(errs, []); await ctx.close();
+});
+
+test('Kopieren: Einheit auf einen anderen Tag', { skip, timeout: 90000 }, async () => {
+  const d = iso(Date.now());
+  for (const [name, o] of VIEWS2) {
+    const { page, errs, ctx } = await open(o), W = () => db(page, `(s) => s.all('workouts')`); await db(page, `async (s, d) => { await s.putMany('workouts', [{ id: 'a', date: d, time: '08:00', sport: 'run', title: 'Lauf', min: 40, rpe: 4, note: 'locker', ext: 'i:i5', planned: false, auto: 1, done: { min: 42, rpe: 5, hr: 150 } }, { id: 'b', date: d, time: '15:00', sport: 'boat', title: 'Boot', min: 30, rpe: 2, list: [{ t: 'Rumpf', ok: true }] }]); }`, d);
+    await page.reload(); await page.waitForSelector('.head'); await nav(page, 'training'); await page.locator('.wk', { hasText: 'Lauf' }).first().click(); if (SHOTS) await page.screenshot({ path: `${SHOTS}/kp0-${name}.png` }); await page.click('[data-cp]'); assert.equal(await page.inputValue('[name=cdate]'), addDays(d, 1)); assert.ok(!(await page.isVisible('#cdn'))); if (SHOTS) await page.screenshot({ path: `${SHOTS}/kp-${name}.png` });
+    await page.fill('[name=cdate]', ''); await page.click('[data-save]'); await page.waitForFunction(() => /Bitte einen Tag/.test(document.querySelector('#toast').textContent)); await page.fill('[name=cdate]', addDays(d, 9)); await page.fill('[name=ctime]', '18:30'); await page.click('[data-save]'); await shut(page); assert.match(await tx(page, 'main'), /Lauf.*18:30.*geplant/);
+    let l = await W(), c = l.find((x) => x.date === addDays(d, 9)), a = l.find((x) => x.id === 'a'); assert.equal(l.length, 3); assert.deepEqual([c.sport, c.title, c.min, c.rpe, c.note, c.time, c.done, c.ext, c.auto, c.planned], ['run', 'Lauf', 40, 4, 'locker', '18:30', undefined, undefined, undefined, undefined]); assert.equal(a.done.hr, 150); assert.equal(a.date, d);
+    await page.locator('.wk', { hasText: 'Lauf' }).first().click(); await page.click('[data-cp]'); await page.fill('[name=cdate]', addDays(d, -2)); await page.check('[name=cdone]'); await page.click('[data-save]'); await shut(page); c = (await W()).find((x) => x.date === addDays(d, -2)); assert.deepEqual([c.done.min, c.done.rpe], [40, 4]);
+    await nav(page, 'heute'); await page.locator('[data-a=wk]', { hasText: 'Boot' }).first().click(); await page.click('[data-cp]'); await page.click('[data-save]'); await shut(page); l = (await W()).filter((x) => x.sport === 'boat'); assert.deepEqual(l.map((x) => x.list[0].ok).sort(), [false, true]);
+    assert.ok(await wide(page)); assert.deepEqual(errs, []); await ctx.close();
+  }
 });
